@@ -5,10 +5,10 @@ Locust, una campagna di attacco dal container `attacker` e un rilevatore di anom
 addestrato solo sul traffico normale. Il piano completo è in `PLAN.md`; lo stato di
 avanzamento in `docs/log_fasi.md`.
 
-> **Stato:** Fase 1 chiusa. Le sezioni «Esperimento completo» sono segnaposto finché
-> `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh` e
-> `rigenera.sh` non sono implementati (Fasi 2, 3, 8, 9). Vengono completate a ogni
-> chiusura di fase: qui devono finire **tutti** i passi manuali per condurre l'esperimento.
+> **Stato:** Fase 5 chiusa. Restano da implementare la valutazione (Fase 6), la
+> spiegazione (Fase 7), la riproducibilità (Fase 8) e la relazione (Fase 9). Le sezioni
+> «Esperimento completo» vengono completate a ogni chiusura di fase: qui devono finire
+> **tutti** i passi manuali per condurre l'esperimento.
 
 ## Requisiti
 
@@ -120,6 +120,19 @@ costruisce finestre da 60 secondi; `ip` e `user_agent` restano metadati non-feat
 `scarica_dati.py` si ferma se un file manca o un byte è cambiato. Finché
 `GITHUB_REPO` è il segnaposto, `03_pubblica.sh` si ferma senza pubblicare.
 
+### Comandi della Fase 5
+
+```bash
+python3 -m unittest tests/test_fase5_rilevatori.py -v
+# con sklearn reale, in un container isolato che non tocca le run in corso:
+docker run --rm --network none --platform linux/amd64 \
+  -v "$PWD:/progetto:ro" cyberai-valutazione:local \
+  python3 -m unittest discover -s /progetto/tests -p 'test_fase5_rilevatori.py' -v
+```
+
+I quattro rilevatori sono in `src/tentativo*.py`; score, soglie e parametri regolabili
+sono spiegati nella sezione «Soglie e parametri dei rilevatori» più avanti.
+
 ### Contenuto di `data/`
 
 - `train_nginx.log`, `val_nginx.log`, `test_nginx.log`: log JSONL grezzi copiati da
@@ -138,6 +151,64 @@ costruisce finestre da 60 secondi; `ip` e `user_agent` restano metadati non-feat
   usare `prod` per tutte e tre.
 4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
    tabelle, figure e `relazione.pdf` in `results/`.
+
+## Soglie e parametri dei rilevatori (Fase 5)
+
+### Il protocollo in tre tempi
+
+1. **Fit su `train`** (solo traffico normale): si impara com'è il normale.
+2. **Calibrazione su `val`** (ancora solo normale): per A, B e C si calcola lo score di
+   ogni osservazione di val e si prende il percentile `T*_VAL_PERCENTILE` (= 99,5) di
+   quei score. È la soglia θ: il 99,5% del normale sta sotto, quindi ci aspettiamo circa
+   lo 0,5% di falsi allarmi. `calibra_soglia()` fa interpolazione lineare come
+   `numpy.percentile`, senza dipendenze esterne.
+3. **Scoring su `test`**: si calcola lo score e si allarma se `score > θ`. Il test non
+   influenza mai la soglia: contiene gli attacchi e il confronto sarebbe truccato.
+
+Ogni allarme porta `score`, `features` e `valori_normali`, usati dopo dalla spiegazione
+(Fase 7).
+
+| Tentativo | Score | Soglia di allarme | Granularità |
+| --- | --- | --- | --- |
+| T0 | scarto dalla mediana, in unità MAD | `T0_MAD_K` = 5 (regola fissa del laboratorio) | per richiesta |
+| A | −log-verosimiglianza dei caratteri dei parametri | percentile 99,5 degli score di val | per richiesta |
+| B | −`score_samples` di Isolation Forest | percentile 99,5 degli score di val | per finestra/IP |
+| C | endpoint interni senza ingresso + path mai visti | percentile 99,5 degli score di val | per finestra/IP |
+
+T0 è l'eccezione: la regola è «oltre 5 MAD», quindi `val` non entra nella decisione.
+`T0_VAL_PERCENTILE` resta in config solo per la baseline di confronto con il percentile
+del normale nella tabella della Fase 6. Il Tentativo C segue la sequenza di endpoint
+delle slide del corso (`POST /login → GET /a → /b → /c`), senza n-grammi.
+
+### Su quali parametri si gioca l'esperimento
+
+Tutto si cambia in `config.env` (mai nel codice) e ogni modifica va annotata in
+`docs/log_fasi.md`. Si varia **una manopola alla volta**, senza mai guardare il test.
+
+| Parametro | Tentativo | Effetto se lo si aumenta |
+| --- | --- | --- |
+| `T0_MAD_K` (5.0) | 0 | Soglia più alta: meno falsi allarmi, ma si perdono le anomalie deboli. È la manopola principale di T0. |
+| `TA_SMOOTHING_ALPHA` (1e-3) | A | Caratteri rari diventano meno sorprendenti: meno allarmi e minore sensibilità a `'` e metacaratteri SQL/XSS. |
+| `TA_VAL_PERCENTILE` (99,5) | A | Soglia più alta su val: meno falsi allarmi, recall più basso. |
+| `TB_N_ESTIMATORS` (200) | B | Punteggi più stabili e calcolo più lento; cambia poco la rilevazione. |
+| `TB_MAX_SAMPLES` (256) | B | Più campioni per albero: isolamento più fine, ma più lento (sklearn lo limita a `n_samples`). |
+| `TB_CONTAMINATION` (auto) | B | Parametro interno di Isolation Forest: con `score_samples` non sposta la soglia operativa. Il budget reale è `TB_VAL_PERCENTILE`. |
+| `TB_VAL_PERCENTILE` (99,5) | B | Soglia più alta su val: meno falsi allarmi per finestra/IP, recall più basso. |
+| `TC_VAL_PERCENTILE` (99,5) | C | Stesso effetto sulle finestre di sequenza. |
+| `WINDOW_SIZE_SEC` (60) | B, C | Finestre più lunghe: feature più regolari, ma ritardo minimo di rilevamento maggiore (almeno la durata della finestra). |
+| `SCORE_DECIMAL_PLACES` (4) | tutti | Arrotondamento: non cambia la performance, ma se troppo grossolano può far collassare score vicini alla soglia. |
+| `MAX_FA_PER_HOUR` (1.0) | regola D22 | Non è un parametro del rilevatore: è il budget con cui la Fase 6 sceglie il vincitore. |
+
+`SEED_MODEL` e `TB_N_JOBS=1` servono alla riproducibilità, non alla performance:
+`n_jobs=-1` è vietato perché il risultato dipenderebbe dal numero di core dell'host.
+`MAX_BODY_LOG_BYTES` e `MAX_URL_DECODE_PASSES` agiscono a monte, su tutti i tentativi:
+troncando o decodificando più o meno si cambiano le feature stesse.
+
+**Il cuore dell'esperimento:** fissato il dataset verificato da `dati.sha256`, si
+ricalcolano le soglie su train/val, si scored `test` e nella Fase 6 si confrontano falsi
+allarmi/ora e recall per episodio. Vince chi è entro `MAX_FA_PER_HOUR` con il recall più
+alto (spareggi: ritardo, poi spiegabilità); se nessuno rientra, vince chi ha meno falsi
+allarmi. Le soglie non si ritoccano dopo aver visto i numeri del test.
 
 ## Rete e isolamento
 

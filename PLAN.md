@@ -207,7 +207,7 @@ progetto/
 │   ├── tentativo0_soglia.py   base: soglia MAD sulla lunghezza della URI
 │   ├── tentativo_a_caratteri.py   modello di caratteri per parametro
 │   ├── tentativo_b_iforest.py     Isolation Forest su feature per IP e finestra
-│   ├── tentativo_c_sequenze.py    n-grammi dei path per IP
+│   ├── tentativo_c_sequenze.py    sequenza di endpoint per IP (slide 31-32)
 │   ├── elusione.py            esperimento: aumento lento del traffico normale
 │   ├── valutazione.py         tabelle e figure
 │   ├── spiegazione.py         allarmi in linguaggio semplice
@@ -404,7 +404,7 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 - **Tentativo B, Isolation Forest.** Feature per IP in finestre di 60 secondi: numero di richieste, quota di 4xx e 5xx, lunghezza media dei parametri, quota di caratteri speciali, entropia, numero di path distinti. Le soglie si scelgono sulla validazione.
 
-- **Tentativo C, n-grammi dei path.** Modello della sequenza di navigazione per IP. Feature: sequenze come `POST /login → GET /a`. Può trovare anche bot e automatismi.
+- **Tentativo C, sequenza di endpoint (slide 31-32 di `note su anomaly detection.md`).** Le slide indicano come flusso normale `POST /login → GET /a → /b → /c`, e segnalano ripetute GET di `/b` e `/c` senza `/login` o `/a` come indizio di bot, fuzzing o ricognizione. Su `train` si impara l'endpoint d'ingresso di ogni IP e l'insieme dei path normali; su ogni finestra/IP si contano gli endpoint interni visitati senza ingresso e i path mai visti. Nessun modello a n-grammi: deviazione dal piano originario approvata dall'utente per aderire alle slide del corso. Può trovare anche bot e automatismi.
 
 **Scelta finale.** Dalla tabella di confronto, con la regola di D22: tra i tentativi con falsi allarmi ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto, spareggio su ritardo minore e poi spiegabilità. Gli altri tentativi restano nella relazione come confronto. Il gruppo sceglie in base ai numeri, non alla preferenza per un approccio.
 

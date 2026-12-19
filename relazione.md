@@ -26,7 +26,7 @@ La pipeline di dataset è condivisa da tutti i tentativi: sanificazione del raw,
 
 Soglie, percentili e scaler si calcolano solo su addestramento o validazione, mai sul test; lo scaler viene adattato sul training e applicato invariato al test. Per il controllo del determinismo i modelli non usano casualità interna, fatta eccezione per Isolation Forest, che usa un seed esplicito e un solo thread di lavoro.
 
-Sono previsti quattro approcci a confronto: il Tentativo 0 usa una soglia sullo scarto assoluto mediano dalla lunghezza della URI; il Tentativo A modella la distribuzione dei caratteri dei parametri secondo Kruegel e Vigna; il Tentativo B usa Isolation Forest su feature per IP in finestre temporali; il Tentativo C modella la sequenza di navigazione con n-grammi dei path. Il vincitore si sceglie con una regola dichiarata: tra i tentativi entro il budget di falsi allarmi orari vince il recall per episodio più alto, con spareggi su ritardo e spiegabilità. Il Tentativo D resta un'estensione facoltativa in standby.
+Sono previsti quattro approcci a confronto: il Tentativo 0 usa una soglia sullo scarto assoluto mediano dalla lunghezza della URI; il Tentativo A modella la distribuzione dei caratteri dei parametri secondo Kruegel e Vigna; il Tentativo B usa Isolation Forest su feature per IP in finestre temporali; il Tentativo C segue la sequenza di endpoint delle slide del corso: endpoint interni visitati senza l'ingresso abituale e path mai visti (nessun n-gramma). Il vincitore si sceglie con una regola dichiarata: tra i tentativi entro il budget di falsi allarmi orari vince il recall per episodio più alto, con spareggi su ritardo e spiegabilità. Il Tentativo D resta un'estensione facoltativa in standby.
 
 ## Valutazione
 
