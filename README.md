@@ -119,6 +119,23 @@ costruisce finestre da 60 secondi; `ip` e `user_agent` restano metadati non-feat
 `dati.sha256` riporta le impronte dei tre log, del registro e dei manifest:
 `scarica_dati.py` si ferma se un file manca o un byte è cambiato. Finché
 `GITHUB_REPO` è il segnaposto, `03_pubblica.sh` si ferma senza pubblicare.
+
+### Contenuto di `data/`
+
+- `train_nginx.log`, `val_nginx.log`, `test_nginx.log`: log JSONL grezzi copiati da
+  Nginx a fine run. `train` e `val` contengono solo traffico normale (IP simulati
+  `10.55.1.x`) e servono rispettivamente al fit dei modelli/scaler e alla scelta
+  delle soglie; `test` contiene traffico normale e attacchi simultanei (IP del pool
+  `10.55.2.x`) ed è usato solo per la valutazione.
+- Ogni riga riporta `timestamp` UTC, `ip` (da `X-Forwarded-For`), `method`, `uri`,
+  `status`, `bytes_sent`, `user_agent`, `request_time`, `request_id` e `body`.
+- `registro_attacchi.csv` contiene gli episodi d'attacco (inizio/fine, IP, strumento,
+  tipo, categoria OWASP): entra solo nella valutazione per il matching, mai come feature.
+- `results/run_<run>.json` riporta start/end pianificati e reali, profilo, seed e utenti;
+  `src/dataset.py` usa `start_run_utc` per scartare il prefisso di warmup.
+- Le run `train`/`val` attuali sono state generate con profilo `dev` (2 minuti) e sono
+  quindi molto più piccole di `test` (profilo `prod`, 30 minuti): per le run ufficiali
+  usare `prod` per tutte e tre.
 4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
    tabelle, figure e `relazione.pdf` in `results/`.
 

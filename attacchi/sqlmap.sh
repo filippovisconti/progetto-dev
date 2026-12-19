@@ -2,6 +2,12 @@
 # sqlmap su TARGET_URL con X-Forwarded-For: nessun indirizzo esterno (regola 4).
 set -euo pipefail
 
+# Tetto wall-clock anti-saturazione: nessun default cablato, va in config.env.
+if [ -z "${SQLMAP_MAX_DURATION_SEC:-}" ]; then
+    printf 'ERRORE: SQLMAP_MAX_DURATION_SEC non impostata: impostarla in config.env.\n' >&2
+    exit 2
+fi
+
 target="${1:-${TARGET_URL:-}}"
 xff="${2:-}"
 data="${3:-}"
@@ -31,4 +37,5 @@ fi
 if [ -n "$xff" ]; then
     args+=(--headers="X-Forwarded-For: $xff")
 fi
-exec python /opt/sqlmap/sqlmap.py "${args[@]}"
+# timeout evita che sqlmap superi la finestra prevista dalla campagna.
+exec timeout "$SQLMAP_MAX_DURATION_SEC" python /opt/sqlmap/sqlmap.py "${args[@]}"

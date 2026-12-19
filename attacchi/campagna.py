@@ -81,15 +81,20 @@ class Attack:
 # a TARGET_URL; {id} è sostituito con l'ottetto dell'IP dell'attaccante.
 ATTACKS: tuple[Attack, ...] = (
     Attack("ricognizione", "nikto", "ricognizione-nikto", "nikto", "", "nikto.sh"),
+    # Seconda ricognizione Nikto su un sottopercorso: piu' volume senza aumentare
+    # l'aggressivita' per scansione (il tetto wall-clock resta in config.env).
+    Attack("ricognizione", "nikto", "ricognizione-nikto-endpoints", "nikto", "/rest", "nikto.sh"),
     Attack("ricognizione", "ffuf", "ricognizione-percorsi", "ffuf", "/FUZZ", "ffuf.sh"),
     Attack(
         "sondaggio", "requests", "sondaggio-login", "probe",
         "/rest/user/login", "http", "POST", '{"email":"\'","password":"\'"}',
     ),
     Attack("sondaggio", "requests", "sondaggio-ricerca", "probe", "/rest/products/search?q=%27", "http"),
+    # sqlmap sul parametro di ricerca: /rest/user/login risponde 401 e lo strumento
+    # si ferma dopo 1 richiesta, mentre qui produce volume realistico in 15s.
     Attack(
-        "sfruttamento", "sqlmap", "sql-injection-login", "sqlmap",
-        "/rest/user/login", "sqlmap.sh", "POST", "{\"email\":\"' OR ''='\",\"password\":\"x\"}",
+        "sfruttamento", "sqlmap", "sql-injection-params", "sqlmap",
+        "/rest/products/search?q=test", "sqlmap.sh",
     ),
     Attack("sfruttamento", "requests", "idor-carrello", "idor", "/rest/basket/{id}", "http"),
     Attack(
