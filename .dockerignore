@@ -1,0 +1,7 @@
+# Dati, log e metadati Git restano fuori dal contesto di build dell'immagine (regola 7)
+.git
+data
+results
+**/__pycache__
+*.pyc
+*.pyo

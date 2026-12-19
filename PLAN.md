@@ -1,0 +1,563 @@
+# PLAN.md
+
+Piano di lavoro per il progetto «Attacco e difesa di un'applicazione web».
+
+Documento di riferimento per gli agenti. Ogni agente legge questo file prima di agire e lo aggiorna quando chiude una fase.
+
+---
+
+## 0. Regole per gli agenti
+
+1. Scrivi in italiano nei file di documentazione (README, relazione, commenti rivolti al gruppo). Il codice e i nomi di variabili restano in inglese dove è più chiaro.
+
+2. Non modificare le decisioni chiuse nella sezione 2 senza approvazione esplicita del gruppo. Le decisioni aperte sono nella sezione 3.
+
+3. Ogni fase termina con il suo controllo (sezione 5). Non passare alla fase successiva senza aver eseguito il controllo e annotato il risultato in `docs/log_fasi.md`.
+
+4. Nessun valore numerico nel codice. Durate, seed, pesi, tag, digest e percorsi stanno in `config.env`.
+
+5. Il rilevatore non legge mai `registro_attacchi.csv`. Il registro serve solo per la valutazione.
+
+6. Gli attacchi partono solo contro i container del progetto. Mai verso indirizzi esterni. Il repository non contiene strumenti pronti per attacchi contro sistemi terzi.
+
+7. Non inserire dati generati nel repository Git. Vanno nella GitHub release, con impronte in `dati.sha256`.
+
+8. Ogni script ha `set -euo pipefail` (bash) o gestione esplicita degli errori (Python) e stampa cosa sta facendo.
+
+9. Una sola piattaforma: `linux/amd64`. Vale per ogni immagine, ogni `docker build`, `docker run`, `docker compose` e ogni pull. Non usare immagini arm64 né tag multi-arch senza piattaforma esplicita. Su macOS arm il progetto gira in emulazione, e questo è accettato.
+
+10. Lo sviluppo avviene su macOS arm64 e Linux x86_64, ma l'unica piattaforma di build e di esecuzione è `linux/amd64`. Vedi la sezione 2b.
+
+---
+
+## 1. Obiettivo
+
+Un rilevatore di anomalie addestrato solo sul traffico normale riconosce gli attacchi web del gruppo stesso? Quanto è facile eluderlo?
+
+Il gruppo:
+
+1. costruisce un negozio vulnerabile (OWASP Juice Shop) dietro Nginx, in una rete Docker isolata;
+
+2. genera traffico normale con Locust, con tre profili;
+
+3. attacca il negozio da un unico container `attacker` con `sqlmap`, `ffuf`, `Nikto` e script Python di campagna (sondaggio, SQLi, IDOR, path traversal, XSS riflesso), registrando ogni attacco in `registro_attacchi.csv`;
+
+4. addestra un rilevatore sul solo traffico normale, usando i log di accesso di Nginx;
+
+5. valuta quali attacchi trova, dopo quanto tempo, quanti falsi allarmi produce;
+
+6. spiega ogni allarme in modo comprensibile per un analista;
+
+7. riproduce tutto con `docker build` e `docker run`.
+
+Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D ARIMA, attacchi elusivi, OWASP CRS, percorsi di navigazione, ZAP) restano in standby finché il nucleo non è completo.
+
+---
+
+## 2. Decisioni chiuse
+
+| # | Decisione | Dettaglio |
+
+|---|---|---|
+
+| D1 | Juice Shop | `docker.io/bkimminich/juice-shop:v20.5.0@sha256:9a34691e6ea8fb401ec380cefa3fa1e56b492095a14fcda5ec319378768f1da0` (manifest `linux/amd64`, verificato in T0.1). |
+
+| D2 | Immagine base | `docker.io/library/python:3.13-slim@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d` (Python `3.13.18`, manifest `linux/amd64`, verificato in T0.3). |
+
+| D11 | Piattaforma | Unica: `linux/amd64`. Su macOS arm il progetto gira in emulazione. Accettato. Ogni servizio, ogni build e ogni run dichiara `--platform linux/amd64`. Il valore sta in `config.env` come `PLATFORM=linux/amd64`. |
+
+| D3 | Python | 3.13 (`3.13.18` nei container di valutazione e `attacker`). Il 3.15 resta una opzione futura, da valutare dopo la verifica dei wheel di tutte le dipendenze. Nota: l'immagine isolata `locustio/locust` (`2.48.0`) include internamente Python `3.14.10`. |
+
+| D4 | Dataset | Pubblicato come GitHub release. `dati.sha256` nel repository. `scarica_dati.py` verifica le impronte e si ferma se non corrispondono. |
+
+| D5 | Durata run | `30m` confermati per ogni run ufficiale di traffico normale (`A4` chiusa). Deve restare facilmente sovrascrivibile da `config.env` / shell per run brevi di sviluppo (es. `RUN_PROFILE=dev` / `RUN_DURATION_DEV=2m`). |
+
+| D6 | Configurazione | Un solo file, `config.env`. Gli script leggono solo questo file. |
+
+| D7 | Generazione del traffico | Avviene fuori dal container di valutazione, con `docker compose` dall'host, una volta sola. Il container di valutazione lavora solo sui dati pubblicati. Va scritto nel README. |
+
+| D8 | Esecuzione | Tutto gira in container. Lo script `rigenera.sh` gira dentro il container di valutazione e non usa Docker. |
+
+| D9 | Sistema operativo del container | Non si usa l'immagine `chmod84/cyberai-lab:base`. Si copiano solo i pattern utili: utente non root `lab`, `tini` come init, directory `/work`. La base è Python 3.12 e contiene Jupyter, che il progetto non usa. |
+
+| D10 | Librerie di riferimento | Versioni esatte estratte dal freeze di `chmod84/cyberai-lab:base` e verificate per Python 3.13 su `linux/amd64` (T0.2): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scikit-learn==1.9.1`, `scipy==1.18.1` (più `requests==2.34.2` per `attacker`, vedi D12). |
+
+| D12 | Container di attacco unico | Un solo container `attacker` (`Dockerfile.attacker`), basato su `python:3.13-slim` (`linux/amd64`, stesso digest di D2), con `ffuf` `2.3.0` (SHA-256 `b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb`), `Nikto` `2.6.1` (commit `a40c7ab0d9ac84e25c2b8f6ffd9e093192be887e`), `sqlmap` `1.10.12`, `requests==2.34.2` e gli script Python di campagna (`campagna.py`). Il digest di `parrotsec/sqlmap` non serve più. Versioni e checksum stanno in `config.env` e sono passati come `build-arg`. |
+
+| D13 | ZAP fuori dal nucleo | OWASP ZAP esce dal nucleo e resta un'estensione opzionale. La sua immagine Java è pesante e, per la domanda di ricerca, `Nikto`, `ffuf`, `sqlmap` e gli script Python coprono già gli stessi tipi di attacco. |
+
+| D14 | Log del body delle POST (ex A1) | Approvato l'uso del modulo `njs` (`ngx_http_js_module.so`) nell'immagine ufficiale di Nginx (`nginx/1.27.5`), confermato presente. Il pre-test di `A2` con server echo e `proxy_pass` ha mostrato che `$request_body` risulta già popolata senza `njs`: `njs` resta quindi pronto come piano B nel caso la verifica T1.4 contro Juice Shop reale (o con payload grandi) lasci il campo vuoto. |
+
+| D15 | Test con attacchi simultanei | La campagna di attacco gira **solo nella run di test**, in parallelo alla run Locust di test (`locustfile.py`, `SEED_TEST`), con un ritardo iniziale dallo `start_run_utc` (`ATTACK_START_DELAY_PROD` / `ATTACK_START_DELAY_DEV`) e ripete i cicli fino a `planned_end_utc - ATTACK_END_MARGIN_PROD/DEV`. Train e validation restano solo traffico normale. |
+
+| D16 | Metadati e separazione delle run | `01_genera_traffico.sh` tronca `access.jsonl` prima di ogni run e scrive `results/run_<run>.json` all'avvio con `start_run_utc` (istante di avvio di Locust), `planned_end_utc = start_run_utc + durata`, profilo, seed e utenti; a fine corsa aggiunge `end_run_utc` e copia `access.jsonl` in `data/<run>_nginx.log`. `log_format.conf` resta invariato; `dataset.py` legge il manifest per lo scarto del warmup. |
+
+| D17 | IP dell'attaccante nel log | Ogni strumento (`sqlmap`, `ffuf`, `Nikto`) e `campagna.py` inviano `X-Forwarded-For` con un IP del pool `10.55.2.x`. Il controllo di Fase 3 verifica che le richieste dell'attaccante compaiano nel log con quell'IP e non con l'IP della rete Docker interna. |
+
+| D18 | Repository e release | Repo pubblico GitHub durante lo sviluppo; prima della consegna si crea un repo pubblico nuovo e pulito per la pubblicazione. `03_pubblica.sh` gira sull'host con `gh`, compila `GITHUB_REPO` e `DELIVERY_TAG` in `Dockerfile.consegna` e crea la release. |
+
+| D19 | Dockerfile di consegna | Il file `Dockerfile.consegna` è l'artefatto inviato al docente via email (nessun contesto di build). All'avvio il container clona il repo di pubblicazione al tag `DELIVERY_TAG` in `/progetto`, installa i requirements e lancia `rigenera.sh`. Output in `/progetto/results` montato dall'host (tabelle, figure e `relazione.pdf`). La rete serve in build (immagine base, `apt`) e all'avvio (clone, pip, dataset). Unica eccezione ammessa alla regola 4: URL, tag, digest e pacchetti fissi dentro `Dockerfile.consegna`. |
+
+| D20 | Override di Locust | `docker-compose.yml` non fissa `--users`, `--spawn-rate` e `--run-time`: li passa `01_genera_traffico.sh` leggendoli da `config.env` e dagli override di shell (`RUN_PROFILE`). |
+
+| D21 | Pool di IP dell'attaccante | La campagna usa più IP del pool `10.55.2.10–20` (`ATTACKER_IP_PREFIX`, `ATTACKER_IP_START`, `ATTACKER_IP_END`), uno per strumento/fase scelto deterministicamente da `SEED_ATTACK`: un solo IP concentrerebbe tutte le richieste in un'unica finestra anomala, il pool distribuisce l'attacco su più chiavi di raggruppamento come farebbe un attaccante reale. |
+
+| D22 | Scelta del modello | La scelta avviene sul test (unico insieme con attacchi), dichiarata nei limiti. Falsi allarmi/ora = allarmi totali per ora di traffico normale (per richiesta nei Tentativi 0/A, per finestra e IP in B/C; granularità annotata in tabella). Tra i tentativi con falsi allarmi/ora ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto; spareggio su ritardo minore, poi spiegabilità; se nessuno rientra nel budget vince il falsi allarmi/ora più basso. `valutazione.py` emette le colonne `entro_budget` e `vincitore`. |
+
+| D23 | Esperimento di elusione (estensione facoltativa) | In standby finché il nucleo non è completo. Quando ripreso: `elusione.py` rigioca il log di validazione (solo normale) e inietta a ogni passo un numero crescente di richieste d'attacco con URI lungo, scalate da `ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi; confronta soglia media e mediana sulla lunghezza URI del Tentativo 0 ricalcolate su finestra scorrevole, senza nuove run Docker. |
+
+| D24 | Orchestrazione della run di test | `01_genera_traffico.sh test` possiede la finestra: avvia Locust, lancia `02_attacchi.sh` dopo `ATTACK_START_DELAY_*` misurato da `start_run_utc` e ferma tutto alla fine. |
+
+---
+
+## 2b. Piattaforma e portabilità
+
+Piattaforma unica: `linux/amd64`. Lo sviluppo avviene su macOS arm64 (Apple Silicon, Docker Desktop) e su Linux x86_64. Su macOS arm il container gira in emulazione. Questo è accettato: lentezza e differenze di tempo nelle run sono un limite noto, non un motivo per cambiare piattaforma.
+
+Una sola build. Niente `docker buildx build --platform linux/amd64,linux/arm64`. Niente digest multi-arch da confrontare.
+
+**Ambienti di sviluppo:**
+
+- **Linux x86_64 (verificato):** Docker Engine `29.10.2` (`linux/amd64`), `20` CPU, RAM `32876007424` byte (~30.6 GiB).
+
+- **macOS arm64 (verificato):** Docker Engine `29.10.1` (`aarch64`, emulazione `linux/amd64`), `5` CPU, RAM Docker Desktop `8320098304` byte (~7.75 GiB), macOS `27.2.1`.
+
+| # | Regola |
+
+|---|---|
+
+| P1 | Ogni `FROM` nel Dockerfile dichiara `--platform=linux/amd64`. Ogni servizio in `docker-compose.yml` dichiara `platform: linux/amd64`. |
+
+| P2 | Ogni immagine Docker usata è fissata in `config.env` con il digest del manifest `linux/amd64` (non l'indice multi-arch): `juice-shop:v20.5.0`, `python:3.13-slim` (`3.13.18`), `nginx:1.27` (`1.27.5`, digest `sha256:fafd5f55296511cd0f1c991efa0cb85f323449bf643f3b6d760c6542f020d6e5`), `locustio/locust:latest` (`2.48.0`, digest `sha256:9593f776e245bfe9b784818c3d25b5aa5b87678bcb7413df4a658de2a41cb0f1`). Gli strumenti in `attacker` (`ffuf`, `Nikto`, `sqlmap`) sono fissati tramite release/checksum o tag sorgente (D12). |
+
+| P3 | Ogni comando Docker dichiara la piattaforma: `docker build --platform linux/amd64`, `docker run --platform linux/amd64`. In `config.env` il valore è `PLATFORM=linux/amd64`, e gli script lo leggono da lì. |
+
+| P4 | Wheel Python: verifica su `linux/amd64` per Python 3.13 usando i tag `manylinux_2_27_x86_64` e `manylinux_2_28_x86_64` (`manylinux2014` non basta per `numpy==2.5.3`). Confermato in T0.2: `numpy`/`scikit-learn`/`scipy` pubblicano `2_27`/`2_28`, `pandas` pubblica `2_24`/`2_28`, `psutil` pubblica `manylinux2010`/`2_12`/`2_28`, `requests` pubblica `py3-none-any`. |
+
+| P5 | Script bash: solo costrutti portabili tra GNU (Linux) e BSD (macOS). Vietati: `sed -i` senza estensione, `date -d`, `readlink -f`, `stat -c`, `mapfile`, array associativi. Ogni logica non banale va in Python dentro il container. macOS ha bash 3.2 di default. |
+
+| P6 | Negli script lanciati dall'host gli SHA-256 si calcolano in Python (`hashlib`), non con `sha256sum` o `shasum`. Dentro le istruzioni `RUN` dei Dockerfile `linux/amd64` (es. verifica checksum di `ffuf`) `sha256sum` è ammesso. |
+
+| P7 | Tutti i timestamp nei log e nel registro sono UTC. Nessuno script dipende dal fuso orario dell'host. |
+
+| P8 | Tutti i file di testo usano LF. Il repository include `.gitattributes` con `* text=auto eol=lf` e `*.sh text eol=lf`. |
+
+| P10 | Il repository non contiene due file i cui nomi differono solo per maiuscole o minuscole. macOS di default non le distingue. |
+
+| P11 | Su macOS, i volumi montati con `-v` sono lenti. I dataset e i log grandi restano nel container o in un volume Docker nominato, non nel bind mount. |
+
+| P12 | Il Mac deve avere memoria assegnata a Docker Desktop sufficiente per Juice Shop, Locust e il rilevatore. Riferimento Linux: 20 CPU, ~30.6 GiB RAM. Ambiente macOS arm64 verificato: 5 CPU, ~7.75 GiB RAM (T1.4 passato); il valore minimo per macOS va annotato qui e nel README dopo la prima prova completa dello stack. |
+
+| P13 | Per raggiungere un Ollama o un servizio sull'host Mac, usare `host.docker.internal`. Linux non lo risolve di default: aggiungere `extra_hosts: ["host.docker.internal:host-gateway"]`. |
+
+---
+
+## 3. Decisioni aperte
+
+| # | Questione | Opzioni / Stato | Chi decide | Quando |
+
+|---|---|---|---|---|
+
+| A1 | Log del body delle richieste POST | **Chiusa → D14.** Adottata opzione (a): modulo `njs` (`ngx_http_js_module.so`) confermato presente in `nginx/1.27.5` come soluzione/piano B. | Gruppo | Chiusa |
+
+| A2 | Verifica di `$request_body` | **Chiusa → T1.4 PASS.** Contro Juice Shop reale, 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; risposta 413 dal backend ma body loggato). Non serve `njs`: `$request_body` basta. | Agente, in T1.4 | Chiusa |
+
+| A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con Tentativo 0, A, B, C. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quinto rilevatore da confrontare. | Gruppo | Chiusa |
+
+| A4 | Durata run di addestramento e test | **Chiusa → D5.** Confermati `30m` per le run ufficiali (`RUN_DURATION_PROD=30m`), con override rapido da `config.env`/shell (`RUN_PROFILE=dev`, `RUN_DURATION_DEV=2m`) per lo sviluppo. | Gruppo | Chiusa |
+
+Un agente non risolve una decisione aperta da solo. Se serve per andare avanti, scrive la domanda in `docs/domande_aperte.md` e si ferma su quel punto.
+
+---
+
+## 4. Dettaglio dei file che vorrei avesse il repository
+
+```bash
+progetto/
+├── dati.sha256                impronte SHA-256 dei dataset pubblicati
+├── config.env                 unica sorgente di parametri, seed, digest e percorsi (D6)
+├── requirements.txt           dipendenze Python con versioni fisse (T8.1)
+├── README.md                  istruzioni, note di rete e limiti noti
+├── docker-compose.yml         stack: juice-shop, nginx, locust, attacker
+├── Dockerfile                 immagine di valutazione (sviluppo, COPY del contesto)
+├── Dockerfile.consegna        artefatto di consegna: clona `consegna` all'avvio (D19)
+├── Dockerfile.attacker        immagine unica di attacco (sqlmap, ffuf, Nikto, campagna Python)
+├── scarica_dati.py            scarica i dataset dalla release, verifica le impronte
+├── rigenera.sh                rigenera tabelle e figure dentro il container
+├── nginx/
+│   ├── nginx.conf
+│   ├── log_format.conf        log_format fisso (vedi T1.2)
+│   └── body_logger.js         script njs opzionale, usato solo se T1.4 richiede njs
+├── locust/
+│   └── locustfile.py          tre profili: navigatore, acquirente, utente distratto
+├── attacchi/
+│   ├── campagna.py            orchestratore realistico a fasi (ricognizione, sondaggio, sfruttamento)
+│   ├── wordlist.txt           wordlist ridotta e versionata per ffuf
+│   ├── sqlmap.s
+│   ├── ffuf.sh
+│   └── nikto.sh
+├── scripts/
+│   ├── 00_prepara.sh          build (valutazione e attacker), controllo digest, controllo modulo njs
+│   ├── 01_genera_traffico.sh  avvia lo stack, Locust headless, ferma lo stack
+│   ├── 02_attacchi.sh         lancia il container attacker (campagna.py) e raccoglie il registro
+│   ├── 03_pubblica.sh         raccoglie log e registro, calcola SHA-256, crea la release
+│   └── run_tutto.sh           sequenza completa: addestramento, validazione, test
+├── src/
+│   ├── dataset.py             lettura dei log, finestre temporali, feature
+│   ├── tentativo0_soglia.py   base: soglia MAD sulla lunghezza della URI
+│   ├── tentativo_a_caratteri.py   modello di caratteri per parametro
+│   ├── tentativo_b_iforest.py     Isolation Forest su feature per IP e finestra
+│   ├── tentativo_c_sequenze.py    n-grammi dei path per IP
+│   ├── elusione.py            esperimento: aumento lento del traffico normale
+│   ├── valutazione.py         tabelle e figure
+│   ├── spiegazione.py         allarmi in linguaggio semplice
+│   ├── compila_relazione.py   sostituisce i marcatori nella relazione
+│   └── conteggio.py           verifica il limite di parole della relazione (T9.5)
+├── results/                   output generati (non versionato)
+├── data/                      dataset scaricati (non versionato)
+├── docs/
+│   ├── log_fasi.md            registro delle fasi completate
+│   ├── domande_aperte.md      domande per il gruppo
+│   └── tentativi.md           scelte e confronto dei tentativi
+├── relazione.md               testo della relazione con marcatori
+└── tests/                     test minimi per le funzioni di parsing e soglia
+```
+
+---
+
+## 5. Fasi
+
+Ogni fase ha: obiettivo, compiti, file coinvolti, controllo di uscita. Un task si chiude solo quando il controllo passa.
+
+### Fase 0: preparazione
+
+**Obiettivo.** Fissare versioni e digest prima di scrivere codice.
+
+**Compiti.**
+
+- **T0.1 [Chiuso]** Ricavato il digest del manifest `linux/amd64` di `bkimminich/juice-shop:v20.5.0`: `sha256:9a34691e6ea8fb401ec380cefa3fa1e56b492095a14fcda5ec319378768f1da0`. Registrato in `config.env`.
+
+- **T0.2 [Chiuso]** Verificati i wheel Python 3.13 per `linux/amd64` di tutte le librerie di `requirements.txt` (versioni esatte del freeze di `chmod84/cyberai-lab:base` più `requests`): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scikit-learn==1.9.1`, `scipy==1.18.1`, `requests==2.34.2`. Annotato in `docs/log_fasi.md`.
+
+- **T0.3 [Chiuso]** Ricavati i digest del manifest `linux/amd64` e le versioni puntuali di: `python:3.13-slim` (`3.13.18`, `sha256:e123d49d...`), `nginx:1.27` (`1.27.5`, `sha256:fafd5f55...`, `ngx_http_js_module.so` presente), `locustio/locust:latest` (`2.48.0`, Python `3.14.10`, `sha256:9593f776...`). Registrati in `config.env`.
+
+- **T0.4 [Chiuso]** Creato lo scheletro del repository (sezione 4) con `.gitattributes`, `.gitignore` e file vuoti o stub, inclusi `Dockerfile.attacker` e `attacchi/wordlist.txt`.
+
+- **T0.5 [Chiuso]** Verificati e registrati in `config.env` gli strumenti di attacco: `FFUF_VERSION=2.3.0` (SHA-256 `b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb`), `NIKTO_TAG=2.6.1` (commit `a40c7ab0d9ac84e25c2b8f6ffd9e093192be887e`), `SQLMAP_TAG=1.10.12`, `REQUESTS_VERSION=2.34.2`.
+
+**Controllo.** Tutti i digest delle immagini Docker e le versioni degli strumenti sono in `config.env`. Tutti i pacchetti hanno wheel per Python 3.13. Scheletro del repository creato (T0.4).
+
+### Fase 1: ambiente
+
+**Obiettivo.** Stack Docker isolato. Nginx scrive un log di accesso con formato fisso, compreso il body delle POST.
+
+**Compiti.**
+
+- T1.1 `docker-compose.yml` con quattro servizi: `juice-shop`, `nginx`, `locust`, `attacker` (build da `Dockerfile.attacker`). Ogni servizio dichiara `platform: linux/amd64`. La rete ha `internal: true`. Juice Shop non espone porte sull'host. Solo Nginx è raggiungibile dagli altri servizi.
+
+- T1.2 (nginx/log_format.conf): Confermato escape=json e limite massimo del body (client_body_buffer_size da config.env, coerente con MAX_BODY_LOG_BYTES). Configurare in nginx.conf set_real_ip_from sulla subnet Docker interna (DOCKER_INTERNAL_SUBNET) e real_ip_header X-Forwarded-For; così che $remote_addr registri l'IP simulato di ogni utente virtuale e dell'attaccante. `nginx/nginx.conf` resta statico: `00_prepara.sh` confronta subnet, `CLIENT_BODY_BUFFER_SIZE` e `CLIENT_MAX_BODY_SIZE` con `config.env` e fallisce se divergono.
+
+- T1.3 Il formato include il campo per il body (decisione D14). In base al pre-test di `A2`, si parte con `$request_body` e `client_body_buffer_size` adeguato (da `config.env`, es. `128k`); `load_module modules/ngx_http_js_module.so;` e `nginx/body_logger.js` si attivano solo se richiesti dall'esito di T1.4.
+
+- T1.4 [Chiuso] Verifica definitiva di A2 contro Juice Shop reale: 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; 413 dal backend ma body nel log). `njs` non necessario. Dettagli in `docs/domande_aperte.md` e `docs/log_fasi.md`.
+
+**Controllo.** Dieci richieste di prova (inclusa almeno una POST con body JSON). Ogni richiesta compare nel log con tutti i campi valorizzati. Il risultato di T1.4 è registrato.
+
+### Fase 2: traffico normale con tre profili
+
+**Obiettivo.** Un locustfile con tre profili e tre seed separati.
+
+**Compiti.**
+
+- T2.1 `locust/locustfile.py` con tre classi utente, con pesi da `config.env`:
+
+  - Navigatore: sfoglia prodotti e pagine.
+
+  - Acquirente: login, ricerca, carrello, checkout.
+
+  - Utente distratto: errori 404, ricerche vuote, navigazione avanti e indietro.
+  - Ogni utente virtuale riceve un IP fisso per la sessione pescato con seed da una subnet dedicata (es. 10.55.1.10–250) e inviato via X-Forwarded-For. Gli account su Juice Shop vengono registrati dinamicamente durante un warmup iniziale di durata WARMUP_DURATION (letto da config.env, es. 60s per prod, 10s per dev), scartato poi in dataset.py.
+
+- T2.2 `random.seed` fissato da `config.env`. Tre seed diversi per addestramento, validazione e test.
+
+- T2.3 `scripts/01_genera_traffico.sh <run>`: avvia lo stack, tronca `access.jsonl`, lancia Locust in modalità headless con `--run-time` (letto da `config.env`, default `30m` con override `RUN_PROFILE=dev` / `RUN_DURATION` per prove brevi) e `--csv`, ferma lo stack. Per la run di test orchestra anche `02_attacchi.sh` (D24). Gli argomenti `--users`, `--spawn-rate` e `--run-time` sono passati dallo script e non dal `command` di `docker-compose.yml` (D20). All'avvio scrive `results/run_<run>.json` con `start_run_utc`, `planned_end_utc`, profilo, seed e utenti; a fine corsa aggiunge `end_run_utc` e copia `access.jsonl` in `data/<run>_nginx.log` (D16). Verifica `start_delay + margin < durata` e si ferma con messaggio esplicito se il profilo non lascia finestra alla campagna.
+
+**Controllo.** Le tre run producono log con la distribuzione di metodi e status attesa dai profili. Il controllo è scritto come test in `tests/`.
+
+### Fase 3: attacchi e registro
+
+**Obiettivo.** Eseguire una campagna di attacco realistica dal container unico `attacker` e registrare ogni azione con inizio, fine, strumento e categoria OWASP.
+
+**Compiti.**
+
+- T3.1 Costruire il container unico `attacker` tramite `Dockerfile.attacker` (decisioni D12 e D13; ZAP escluso dal nucleo). Le versioni (`FFUF_VERSION`, `FFUF_LINUX_AMD64_SHA256`, `NIKTO_TAG`, `SQLMAP_TAG`, `REQUESTS_VERSION`) e il digest della base Python sono letti da `config.env` e passati come `--build-arg`. Tutti gli script accettano come bersaglio esclusivamente l'hostname di Nginx nella rete isolata del progetto.
+
+`Dockerfile.attacker` di riferimento:
+
+```dockerfile
+
+ARG PYTHON_SLIM_IMAGE=docker.io/library/python:3.13-slim@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d
+FROM --platform=linux/amd64 ${PYTHON_SLIM_IMAGE}
+ARG FFUF_VERSION=2.3.0
+ARG FFUF_LINUX_AMD64_SHA256=b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb
+ARG NIKTO_TAG=2.6.1
+ARG SQLMAP_TAG=1.10.12
+ARG REQUESTS_VERSION=2.34.2
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git ca-certificates curl perl libwww-perl libnet-ssleay-perl tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# ffuf: binario di release, verificato con il checksum SHA-256 fissato
+
+RUN curl -fsSL -o /tmp/ffuf.tgz \
+      "https://github.com/ffuf/ffuf/releases/download/v${FFUF_VERSION}/ffuf_${FFUF_VERSION}_linux_amd64.tar.gz" \
+ && echo "${FFUF_LINUX_AMD64_SHA256}  /tmp/ffuf.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/ffuf.tgz -C /usr/local/bin ffuf \
+ && rm -f /tmp/ffuf.tgz
+RUN git clone --depth 1 --branch "${NIKTO_TAG}" https://github.com/sullo/nikto.git /opt/nikto \
+ && git clone --depth 1 --branch "${SQLMAP_TAG}" https://github.com/sqlmapproject/sqlmap.git /opt/sqlmap
+
+RUN pip install --no-cache-dir "requests==${REQUESTS_VERSION}"
+COPY attacchi/ /opt/campagna/
+RUN useradd -m lab
+USER lab
+WORKDIR /work
+ENTRYPOINT ["tini", "--"]
+CMD ["python", "/opt/campagna/campagna.py"]
+
+```
+
+- T3.2 Implementare `attacchi/campagna.py` (con eventuale appoggio agli script `sqlmap.sh`, `ffuf.sh`, `nikto.sh` e alla wordlist versionata `attacchi/wordlist.txt`). Invece di lanciare tutti gli strumenti in sequenza meccanica, simula un attaccante che procede per fasi con pause casuali (seed e parametri temporali letti da `config.env`):
+
+  1. **Ricognizione:** `Nikto` sul negozio, poi `ffuf` sui percorsi comuni (`/admin`, `/ftp`, `/api-docs`, ecc.) usando `attacchi/wordlist.txt`.
+
+  2. **Sondaggio:** richieste Python (`requests`) su login e ricerca, alternando input normali e malformati per osservare le risposte.
+
+  3. **Sfruttamento:** SQL injection su login JSON e sulla ricerca con `sqlmap`; accesso al carrello di altri utenti (IDOR su `/rest/basket/{id}`); path traversal; XSS riflesso nella ricerca.
+
+  4. **Pausa e ripetizione:** pause casuali e durate differenziate tra le fasi, con ripetizione di alcune azioni in momenti diversi.
+
+  Ogni strumento/fase usa un IP del pool `ATTACKER_IP_PREFIX.START–END` (D21), scelto da `SEED_ATTACK`, inviato in `X-Forwarded-For` da ogni strumento e da `campagna.py` (D17). L'IP usato va registrato nella colonna `ip_attaccante`.
+
+- T3.3 `scripts/02_attacchi.sh` lancia il container `attacker` contro Nginx e raccoglie `registro_attacchi.csv` con colonne:
+
+  `inizio_utc, fine_utc, ip_attaccante, strumento, tipo_attacco, categoria_owasp, bersaglio`
+
+  Lo script è invocato da `01_genera_traffico.sh test` mentre Locust gira (D24), non come run indipendente.
+
+- T3.4 Associare a ogni attacco la categoria dalla OWASP Top 10:2025. Esempi di riferimento: `sqlmap` → A05 Injection; manipolazione di ID (IDOR) → A01 Broken Access Control; `ffuf` su percorsi nascosti → A02 Security Misconfiguration. Le restanti categorie (es. XSS riflesso e path traversal) vanno verificate rispetto alla OWASP Top 10:2025 al momento della compilazione del registro.
+
+**Controllo.** Il container `attacker` compila su `linux/amd64` senza immagini esterne dei singoli scanner e supera la verifica checksum di `ffuf`. Ogni riga del registro cade in `[start_run_utc + ATTACK_START_DELAY_<profilo>, planned_end_utc - ATTACK_END_MARGIN_<profilo>]` della run di test. Ogni riga ha tutte le colonne e i timestamp in UTC. Le richieste dell'attaccante compaiono nel log con l'IP del pool (`10.55.2.x`) e non con l'IP della rete Docker interna. Nessun traffico è diretto fuori dalla rete del progetto.
+
+### Fase 4: dataset e impronte
+
+**Obiettivo.** Tre insiemi separati, con impronte pubblicate.
+
+**Compiti.**
+
+- T4.1 Insiemi:
+
+  - Addestramento: solo traffico normale.
+
+  - Validazione: solo traffico normale. Serve a scegliere le soglie.
+
+  - Test: traffico normale e attacchi **simultanei** (D15).
+
+- T4.2 Le finestre temporali si ricavano dai log con `src/dataset.py`. La stessa funzione serve a tutti i tentativi e applica questa pipeline deterministica:
+  1. **Sanificazione raw (prima di `json.loads`):** lettura UTF-8 con `errors="replace"`; conversione delle sequenze `\xNN` generate da Nginx per byte binari/non-UTF8 in escape JSON validi (`r'(?<!\\)\\x([0-9a-fA-F]{2})'` → `r'\\u00\1'`). Eventuali righe ancora illeggibili non si scartano in silenzio ma incrementano il contatore `righe_malformate`, stampato a log e riportato in relazione.
+  2. **Normalizzazione e tipizzazione:** parse rigoroso del timestamp in UTC con controllo di monotonicità; normalizzazione di eventuali prefissi IPv4-mapped (`::ffff:10.0.1.10` → `10.0.1.10`); cast sicuro di `status`, `bytes_sent` (`int`) e `request_time` (`float`). `user_agent` e `ip` sono conservati come metadati **non-feature** (solo per chiave di raggruppamento, valutazione e spiegazione).
+  3. **Parsing URI e body:** separazione path/query con `urlsplit` (mantenendo `raw_uri`); URL-decoding controllato (1–2 passaggi) con conteggio dei byte percent-encoded; troncamento coerente con `MAX_BODY_LOG_BYTES` e flag booleano `body_truncated`; estrazione coppie chiave-valore da query string e body JSON/form per il Tentativo A.
+  4. **Filtri temporali e ordinamento:** scarto del prefisso `timestamp < start_run_utc + WARMUP_DURATION` (`start_run_utc` dal manifest `results/run_<run>.json`, D16); deduplica esatta su `$request_id`; ordinamento deterministico per `(timestamp_utc, request_id)` prima della costruzione delle finestre da 60 secondi.
+
+
+- T4.3 `03_pubblica.sh` crea la release, calcola SHA-256 e scrive `dati.sha256`.
+
+- T4.4 `scarica_dati.py` scarica la release, confronta le impronte e si ferma in caso di differenza.
+
+**Controllo.** `scarica_dati.py` passa su un clone pulito. Una modifica di un byte in un file fa fallire lo script.
+
+### Fase 5: quattro tentativi a confronto
+
+**Obiettivo.** Confrontare quattro approcci con lo stesso protocollo.
+
+**Regole di protocollo, valide per tutti i tentativi.**
+- Soglie, percentili e scaler si calcolano solo su addestramento o validazione. Mai sul test.
+- Lo scaler si adatta solo sul training. Sul test si applica la stessa trasformazione.
+- **Esclusione metadati:** `ip` grezzo e `user_agent` non entrano mai come feature nei modelli; l'IP serve solo come chiave di raggruppamento (Tentativi B e C) e in fase di valutazione/spiegazione.
+- **Matching per singolo episodio (`registro_attacchi.csv`):** il valutatore (`valutazione.py`) confronta gli allarmi con ogni riga `e` del registro (`[inizio_utc, fine_utc, ip_attaccante]`):
+  - **Tentativi 0 e A (per richiesta):** una richiesta segnalata `r` rileva `e` se `r.ip` è l'IP dell'attaccante e `inizio_utc <= r.timestamp <= fine_utc`. «IP dell'attaccante» significa: `r.ip == e.ip_attaccante`, oppure `r.ip` ha prefisso `ATTACKER_IP_PREFIX` letto da `config.env`.
+  - **Tentativi B e C (a finestre di 60s):** una finestra segnalata `[w_start, w_end]` per l'IP `x` rileva `e` se `x` è l'IP dell'attaccante (stessa definizione) e la finestra si sovrappone a `[inizio_utc, fine_utc]`.
+  - **Ritardo di rilevamento:** per ogni episodio rilevato, `ritardo = primo_allarme - inizio_utc` (usando `r.timestamp` per richiesta e `w_end` per finestra; quindi per i modelli a finestra il ritardo minimo è la lunghezza della finestra).
+  - **Falsi allarmi:** ogni allarme su richieste o finestre di IP di Locust (traffico normale), normalizzato in falsi allarmi/ora.
+- **Determinismo e stabilità numerica tra PC diversi:**
+  - I modelli deterministici (Tentativi 0, A, C) non usano casualità interna.
+  - Il Tentativo B (`IsolationForest`) imposta esplicitamente `random_state` letto da `config.env` e `n_jobs=1` (vietato `n_jobs=-1`, che introduce dipendenza dal numero di core dell'host).
+  - Vietato iterare su `set` non ordinati o fare `groupby` senza ordinamento deterministico esplicito prima del `fit` e dello `scoring`.
+  - Micro-differenze in virgola mobile dovute a istruzioni SIMD diverse (es. AVX2 vs AVX-512, ordine di $10^{-15}$) sono gestite fissando il numero di decimali in fase di esportazione delle tabelle (2–4 cifre) e una regola deterministica di spareggio sulle soglie.
+  - Il **costo di calcolo in secondi** (`T6.3`) dipende dalla CPU fisica (e dall'emulazione su macOS arm64): va riportato nella tabella di confronto, ma **escluso** dal controllo di uguaglianza esatta tra macchine diverse.
+
+**Tentativi.**
+
+- **Tentativo 0, base.** Soglia MAD (scarto assoluto mediano) sulla lunghezza della URI. Regola: anomalo se più di circa 5 MAD dalla mediana. Serve a capire se i modelli successivi aggiungono qualcosa. Un confronto con il percentile del normale resta nella tabella.
+
+- **Tentativo A, modello di caratteri per parametro.** Ispirato a Kruegel e Vigna (2003). Per ogni parametro si impara la distribuzione dei caratteri sul normale. Il punteggio è la log-verosimiglianza negativa.
+
+- **Tentativo B, Isolation Forest.** Feature per IP in finestre di 60 secondi: numero di richieste, quota di 4xx e 5xx, lunghezza media dei parametri, quota di caratteri speciali, entropia, numero di path distinti. Le soglie si scelgono sulla validazione.
+
+- **Tentativo C, n-grammi dei path.** Modello della sequenza di navigazione per IP. Feature: sequenze come `POST /login → GET /a`. Può trovare anche bot e automatismi.
+
+**Scelta finale.** Dalla tabella di confronto, con la regola di D22: tra i tentativi con falsi allarmi ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto, spareggio su ritardo minore e poi spiegabilità. Gli altri tentativi restano nella relazione come confronto. Il gruppo sceglie in base ai numeri, non alla preferenza per un approccio.
+
+**Controllo.** Ogni tentativo produce le stesse metriche nella stessa forma. Le soglie non cambiano dopo aver visto il test.
+
+### Fase 6: valutazione
+
+**Obiettivo.** Tabelle generate dallo script, mai copiate a mano.
+
+**Compiti.**
+
+- T6.1 `src/valutazione.py` produce `results/tabella_valutazione.md` e `results/tabella_confronto.md`.
+
+- T6.2 La matrice di confronto per tipo di attacco usa la categoria OWASP del registro.
+
+- T6.3 La tabella di confronto riporta, oltre a falsi allarmi e ritardo: spiegabilità (sì/no, con motivo), costo di calcolo in secondi, e le colonne `entro_budget` e `vincitore` (D22).
+
+**Controllo.** Le tabelle sono rigenerate da zero. Nessun numero è scritto a mano.
+
+### Fase 7: spiegazione degli allarmi
+
+**Obiettivo.** Ogni allarme è leggibile da un analista.
+
+**Compiti.**
+
+- T7.1 `src/spiegazione.py` produce, per ogni allarme: timestamp, IP, richiesta, feature che hanno contribuito, valore osservato contro il percentile del normale, una frase in italiano semplice.
+
+- T7.2 Esempi salvati in `results/allarmi_esempi.md`, con almeno un allarme per tipo di attacco trovato e due falsi allarmi.
+
+**Controllo.** Ogni allarme nel file di esempio ha tutti i campi. Un lettore esterno al progetto capisce il perché di ogni allarme.
+
+### Fase 7b: esperimento di elusione (estensione facoltativa, in standby)
+
+**Obiettivo.** Rispondere alla domanda «quanto è facile eludere il rilevatore?».
+
+**Compiti.**
+
+- T7b.1 `src/elusione.py` rigioca il log di validazione (solo normale) e a ogni passo inietta un numero crescente di richieste d'attacco con URI lungo (`ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi), senza nuove run Docker (D23).
+
+- T7b.2 Confronto tra soglia basata sulla media e soglia basata sulla mediana sulla statistica del Tentativo 0 (lunghezza URI), ricalcolate su finestra scorrevole: la media si sposta, la mediana no.
+
+- T7b.3 Risultato nella relazione, sezione dedicata.
+
+Questa fase è un'estensione facoltativa: resta in standby finché il nucleo non è completo. Gli attacchi elusivi del punto «Estensioni» restano anch'essi in standby.
+
+**Controllo.** Il risultato è riproducibile con seed fissato e, se l'estensione è inclusa, compare nella tabella di confronto.
+
+### Fase 8: riproducibilità
+
+**Obiettivo.** Clone pulito, build, run, stessi numeri.
+
+**Compiti.**
+
+- T8.1 `requirements.txt` con versioni fisse, tutte verificate per Python 3.13 (`numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scikit-learn==1.9.1`, `scipy==1.18.1`, `requests==2.34.2`). Valutare il salvataggio del `pip freeze` completo per congelare anche le dipendenze transitive al momento della build.
+
+- T8.2 Dockerfile di valutazione con immagine base fissata (versione e digest), utente `lab`, `tini`, `pandoc` e una distribuzione LaTeX con `xelatex`. `Dockerfile.attacker` resta usato solo nella fase offline di generazione del dataset (D7).
+
+- T8.3 Seed fissati per `random`, `numpy` e `random_state` di scikit-learn.
+
+- T8.4 `rigenera.sh`:
+
+  1. `scarica_dati.py`;
+
+  2. addestramento dei quattro tentativi;
+
+  3. valutazione;
+
+  4. tabelle e figure;
+
+  5. spiegazione degli allarmi;
+
+  6. `compila_relazione.py`;
+
+  7. PDF con pandoc.
+
+- T8.5 `rigenera.sh` **Nota rete (Opzione B):** il container di valutazione richiede accesso in uscita verso GitHub al momento di `docker run` affinché `scarica_dati.py` possa scaricare i dataset dalla release e verificarne `dati.sha256`. Va documentato esplicitamente nel `README.md` e nella sezione 7 (Limiti noti).
+- T8.6 **Verifica del determinismo:** eseguire `rigenera.sh` due volte (preferibilmente su due macchine diverse o due container puliti) sullo stesso dataset verificato da `dati.sha256`. Confrontare gli output in `results/`: tutte le metriche di rilevamento, ritardi e falsi allarmi devono coincidere esattamente (entro la tolleranza di arrotondamento dichiarata), **escludendo** i tempi di calcolo in secondi. Annotare l'esito in `docs/log_fasi.md`.
+
+Dockerfile di riferimento (`Dockerfile.consegna`, D19):
+
+```dockerfile
+
+FROM --platform=linux/amd64 docker.io/library/python:3.13-slim@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d
+# URL del repo di pubblicazione: fissato alla consegna
+ENV REPO_URL=https://github.com/<org>/<repo-di-pubblicazione> \
+    REPO_TAG=consegna
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git pandoc tini util-linux texlive-xetex texlive-lang-italian && rm -rf /var/lib/apt/lists/*
+RUN useradd -m lab
+WORKDIR /progetto
+VOLUME ["/progetto/results"]
+ENTRYPOINT ["tini", "--"]
+# All'avvio: clona il tag consegna, installa le dipendenze e lancia la rigenerazione come utente lab
+CMD ["bash", "-lc", "git clone --depth 1 --branch \"$REPO_TAG\" \"$REPO_URL\" /progetto && pip install --no-cache-dir -r /progetto/requirements.txt && chown -R lab:lab /progetto && exec su lab -s /bin/bash -c 'cd /progetto && bash rigenera.sh'"]
+
+```
+
+Il file `Dockerfile.consegna` è l'artefatto inviato al docente via email: da solo basta, senza contesto di build. Il docente lo salva come `Dockerfile`, esegue `docker build` e `docker run`; all'avvio il container scarica dal repo di pubblicazione il tag `DELIVERY_TAG` (la versione valutata), installa i requirements e avvia `rigenera.sh`. La rete serve in build (immagine base, `apt`) e all'avvio (clone, pip, dataset). Gli output vanno in `/progetto/results` (tabelle, figure e `relazione.pdf`), montato dall'host.
+
+**Controllo.** In una directory vuota con il solo `Dockerfile.consegna` rinominato `Dockerfile`: `docker build --platform linux/amd64 -t progetto .`, poi `docker run --rm -v "$PWD/out:/progetto/results" --platform linux/amd64 progetto`. In `out/` compaiono tabelle, figure e `relazione.pdf`; i numeri coincidono con la relazione. La build è una sola, x64. Il comando ufficiale del corso (`docker build -t progetto .`) funziona comunque, perché il `FROM --platform=linux/amd64` fissa la piattaforma nel Dockerfile.
+
+### Fase 9: relazione
+
+**Obiettivo.** Relazione in Markdown, convertita in PDF con un comando, con tabelle e numeri inseriti automaticamente.
+
+**Compiti.**
+
+- T9.1 `relazione.md` con marcatori del tipo `<!-- TABELLA: results/tabella_valutazione.md -->`.
+
+- T9.2 `src/compila_relazione.py` sostituisce i marcatori e scrive `relazione_compilata.md`.
+
+- T9.3 Comando per il PDF:
+
+  ```
+
+  pandoc relazione_compilata.md -o results/relazione.pdf --pdf-engine=xelatex -V lang=it --toc --number-sections
+
+  ```
+
+- T9.4 Struttura: domanda di fondo; ambiente; traffico e attacchi; rilevatori; valutazione; spiegazione degli allarmi; limiti; riproducibilità; elusione solo se l'estensione facoltativa è inclusa. Appendici e riferimenti alla fine.
+
+- T9.5 Conteggio parole: massimo 4.000, escluse appendici e riferimenti. Lo script `src/conteggio.py` lo verifica e segnala se si supera.
+
+**Controllo.** PDF generato dal comando. Nessun numero è scritto a mano. Il conteggio parole è sotto il limite.
+
+---
+
+## 6. Modalità di collaborazione tra agenti
+
+- Un agente lavora su una fase alla volta, salvo indicazione diversa.
+
+- Prima di iniziare una fase, l'agente legge questo file e `docs/log_fasi.md`.
+
+- Al termine di una fase, l'agente aggiunge una riga in `docs/log_fasi.md` con: fase, data, esito del controllo, eventuali deviazioni.
+
+- Una deviazione dal piano va annotata in `docs/domande_aperte.md` e non risolta in silenzio.
+
+- Gli agenti non cambiano `config.env` senza annotarlo in `docs/log_fasi.md`.
+
+- Gli agenti non scrivono a mano numeri nella relazione.
+
+## 7. Limiti noti
+
+- Il container di valutazione non genera traffico. Per questo il traffico e gli attacchi si generano fuori, con `docker compose`, e si pubblicano come rlease (D7).
+
+- Il dataset è sintetico, costruito dal gruppo su un negozio di prova. I risultati valgono per questo ambiente e non per siti reali.
+
+- Il rilevatore vede solo i log di Nginx. Con D14 (`$request_body` o modulo `njs`), il body delle richieste POST può essere registrato nei limiti confermati da T1.4 (A2); eventuali troncamenti per payload grandi o limiti di buffering vanno dichiarati nella relazione.
+
+- ZAP è escluso dal nucleo (D13); la copertura dipende dagli strumenti nel container `attacker` (`Nikto`, `ffuf`, `sqlmap`) e dagli script Python di campagna.
+
+- Su macOS arm il container gira in emulazione x64. Le run di Locust e dei tool di attacco durano più a lungo. I tempi del README valgono per Linux x86_64 (`20` CPU, ~30.6 GiB RAM); le specifiche minime macOS restano da annotare dopo la prima prova. Se la durata delle run diventa un problema, la decisione va presa dal gruppo, non cambiando piattaforma.
+
+- Juice Shop è volutamente vulnerabile. Non esporlo mai fuori dalla rete del progetto.
+
+- Il container di consegna richiede rete in uscita: in build per immagine base e `apt`, all'avvio per `git clone`, `pip` e download del dataset dalla release. Va scritto nel `README.md`.

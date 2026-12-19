@@ -1,0 +1,97 @@
+# Attacco e difesa di un'applicazione web
+
+Stack didattico isolato: OWASP Juice Shop dietro Nginx, traffico normale generato con
+Locust, una campagna di attacco dal container `attacker` e un rilevatore di anomalie
+addestrato solo sul traffico normale. Il piano completo è in `PLAN.md`; lo stato di
+avanzamento in `docs/log_fasi.md`.
+
+> **Stato:** Fase 1 chiusa. Le sezioni «Esperimento completo» sono segnaposto finché
+> `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh` e
+> `rigenera.sh` non sono implementati (Fasi 2, 3, 8, 9). Vengono completate a ogni
+> chiusura di fase: qui devono finire **tutti** i passi manuali per condurre l'esperimento.
+
+## Requisiti
+
+- Docker Engine o Docker Desktop con Compose v2.
+- Piattaforma unica `linux/amd64` (`PLATFORM` in `config.env`). Su macOS Apple Silicon
+  il progetto gira in emulazione: è accettato, solo più lento.
+- Ambiente verificato per T1.4: Docker Desktop con ~7.75 GiB di RAM su macOS arm64.
+  Il minimo per macOS va determinato con la prima prova completa dello stack (P12 in
+  `PLAN.md`).
+- `python3` sull'host per gli script di verifica in `scripts/` (es. `verifica_t14.py`).
+
+## Configurazione
+
+Tutti i parametri stanno in `config.env`: immagini e digest, subnet, durate, seed,
+soglie, percorsi. Nessuno script accetta valori cablati. Compose va sempre lanciato con
+`--env-file config.env`:
+
+```bash
+docker compose --env-file config.env up -d juice-shop nginx
+```
+
+## Fase 1 — ambiente e log di Nginx
+
+1. Prepara immagini, verifica digest e piattaforma, controlla il modulo `njs` (piano B)
+   e la coerenza di `nginx/nginx.conf` con `config.env`:
+
+   ```bash
+   bash scripts/00_prepara.sh
+   ```
+
+2. Avvia lo stack minimo (solo Nginx e Juice Shop, nessuna porta esposta sull'host):
+
+   ```bash
+   docker compose --env-file config.env up -d juice-shop nginx
+   ```
+
+3. Attendi che Juice Shop risponda, poi esegui il controllo di uscita della fase:
+   dieci richieste di prova (incluse POST JSON) e verifica che ognuna compaia nel log
+   con tutti i campi e l'IP `X-Forwarded-For`:
+
+   ```bash
+   python3 scripts/verifica_t14.py
+   ```
+
+4. Leggi il log di accesso dal volume (file regolare, non symlink a stdout):
+
+   ```bash
+   docker exec nginx cat /var/log/nginx/access.jsonl
+   ```
+
+5. Spegni lo stack:
+
+   ```bash
+   docker compose --env-file config.env down
+   ```
+
+## Esperimento completo
+
+Da completare con le fasi successive. Ordine previsto:
+
+1. **Traffico normale** (`scripts/01_genera_traffico.sh <run>`, Fase 2): tre run
+   `train`, `val`, `test`, con manifest in `results/run_<run>.json` e log copiato in
+   `data/<run>_nginx.log`.
+2. **Attacchi** (`scripts/02_attacchi.sh`, Fase 3): campagna dal container `attacker`
+   durante la run di test, registro in `registro_attacchi.csv`.
+3. **Dataset e release** (`scripts/03_pubblica.sh`, Fase 4): impronte in `dati.sha256`.
+4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
+   tabelle, figure e `relazione.pdf` in `results/`.
+
+## Rete e isolamento
+
+- Due reti Docker con `internal: true`: `lab_net` collega Nginx, Locust e attacker;
+  `shop_net` collega solo Nginx e Juice Shop. Nessun container raggiunge Internet e
+  Locust/attacker non possono raggiungere Juice Shop direttamente.
+- Juice Shop non espone porte sull'host; solo Nginx è raggiungibile dagli altri servizi
+  sulla rete interna (`TARGET_URL` in `config.env`).
+- Gli IP simulati viaggiano in `X-Forwarded-For`; Nginx li ripristina con
+  `set_real_ip_from` sulla subnet interna, quindi il log contiene l'IP di ogni utente
+  virtuale e dell'attaccante.
+
+## Limiti noti
+
+- Emulazione `linux/amd64` su macOS arm64: tempi più lenti e non confrontabili con
+  Linux x86_64.
+- I dataset generati non stanno in Git: passano da GitHub Release con impronte in
+  `dati.sha256`.
