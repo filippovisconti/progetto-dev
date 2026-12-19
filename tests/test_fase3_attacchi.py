@@ -30,13 +30,16 @@ CSV_COLUMNS = [
     "bersaglio",
 ]
 
-# Categorie OWASP Top 10:2025 verificate in T3.4: SQL injection e XSS riflesso
-# in A05 Injection; IDOR e path traversal in A01 Broken Access Control;
-# ffuf/nikto su percorsi nascosti in A02 Security Misconfiguration.
+# Categorie OWASP Top 10:2025 verificate in T3.4: SQL injection (anche UNION),
+# command injection e XSS (riflesso e persistente) in A05 Injection (il 2025
+# include lo XSS); IDOR, accesso senza token e verb tampering in A01 Broken
+# Access Control; ffuf/nikto e divulgazione di .git/config in A02 Security
+# Misconfiguration; credenziali errate in A07 Authentication Failures.
 ALLOWED_CATEGORIES = {
     "A05:2025 Injection",
     "A01:2025 Broken Access Control",
     "A02:2025 Security Misconfiguration",
+    "A07:2025 Authentication Failures",
 }
 
 
