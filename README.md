@@ -75,6 +75,21 @@ Da completare con le fasi successive. Ordine previsto:
 2. **Attacchi** (`scripts/02_attacchi.sh`, Fase 3): campagna dal container `attacker`
    durante la run di test, registro in `registro_attacchi.csv`.
 3. **Dataset e release** (`scripts/03_pubblica.sh`, Fase 4): impronte in `dati.sha256`.
+
+### Comandi della Fase 2
+
+```bash
+RUN_PROFILE=dev bash scripts/01_genera_traffico.sh train
+RUN_PROFILE=dev bash scripts/01_genera_traffico.sh val
+RUN_PROFILE=dev bash scripts/01_genera_traffico.sh test
+python3 -m unittest tests/test_fase2_traffico.py -v
+```
+
+`RUN_PROFILE=dev` riduce la durata a 2 minuti per le prove; senza override si usano
+durata, utenti e seed di `config.env` (profilo `prod`). Ogni run scrive
+`results/run_<run>.json` e copia il log in `data/<run>_nginx.log`. La run `test`
+avvia anche `scripts/02_attacchi.sh` quando il file sarà implementato in Fase 3;
+finché è vuoto viene stampato un messaggio di salto esplicito.
 4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
    tabelle, figure e `relazione.pdf` in `results/`.
 

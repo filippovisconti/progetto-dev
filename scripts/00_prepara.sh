@@ -4,30 +4,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-CONFIG_FILE="$ROOT_DIR/config.env"
+# shellcheck source=scripts/lib.sh
+. "$SCRIPT_DIR/lib.sh"
 NGINX_CONF="$ROOT_DIR/nginx/nginx.conf"
 
 cd "$ROOT_DIR"
-
-# Unico punto di lettura di config.env (D6): chiave esatta, commenti ignorati.
-read_config() {
-    local key="$1"
-    local value
-    value="$(awk -F= -v key="$key" '
-        /^[[:space:]]*#/ { next }
-        $1 == key {
-            sub(/^[^=]*=/, "")
-            print
-            exit
-        }
-    ' "$CONFIG_FILE")"
-    if [ -z "$value" ]; then
-        printf 'ERRORE: parametro %s mancante o vuoto in %s\n' "$key" "$CONFIG_FILE" >&2
-        return 1
-    fi
-    printf '%s\n' "$value"
-}
 
 # Primo argomento di una direttiva attiva di nginx.conf (commenti esclusi).
 nginx_value() {
