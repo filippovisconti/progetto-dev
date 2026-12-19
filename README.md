@@ -102,6 +102,21 @@ La campagna gira dal container `attacker` su `linux/amd64` con nikto, ffuf e sql
 Ogni riga di `data/registro_attacchi.csv` riporta inizio/fine UTC, IP del pool,
 strumento e categoria OWASP 2025. Ricostruire l'immagine con `00_prepara.sh` dopo
 una modifica ad `attacchi/`, altrimenti il container usa il codice precedente.
+
+### Comandi della Fase 4
+
+```bash
+python3 -m unittest tests/test_fase4_dataset.py -v
+# dopo aver compilato GITHUB_REPO in config.env e autenticato `gh`:
+bash scripts/03_pubblica.sh
+python3 scarica_dati.py
+```
+
+`src/dataset.py` legge log e manifest, applica la pipeline deterministica (T4.2) e
+costruisce finestre da 60 secondi; `ip` e `user_agent` restano metadati non-feature.
+`dati.sha256` riporta le impronte dei tre log, del registro e dei manifest:
+`scarica_dati.py` si ferma se un file manca o un byte è cambiato. Finché
+`GITHUB_REPO` è il segnaposto, `03_pubblica.sh` si ferma senza pubblicare.
 4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
    tabelle, figure e `relazione.pdf` in `results/`.
 

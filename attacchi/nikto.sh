@@ -2,6 +2,14 @@
 # Nikto contro il solo TARGET_URL della rete interna: nessun indirizzo esterno.
 set -euo pipefail
 
+# Limiti anti-saturazione: nessun default cablato, vanno configurati in config.env.
+for var in NIKTO_MAX_DURATION_SEC NIKTO_PAUSE_SEC; do
+    if [ -z "${!var:-}" ]; then
+        printf 'ERRORE: %s non impostata: impostarla in config.env.\n' "$var" >&2
+        exit 2
+    fi
+done
+
 target="${1:-${TARGET_URL:-}}"
 xff="${2:-}"
 
@@ -25,6 +33,7 @@ esac
 
 args=(-h "$target")
 if [ -n "$xff" ]; then
-    args+=(-Header "X-Forwarded-For: $xff")
+    args+=(-Add-header "X-Forwarded-For: $xff")
 fi
-exec perl /opt/nikto/program/nikto.pl "${args[@]}"
+# timeout evita che Nikto satur juice-shop per l'intera finestra (504 su Locust).
+exec timeout "$NIKTO_MAX_DURATION_SEC" perl /opt/nikto/program/nikto.pl "${args[@]}" -Pause "$NIKTO_PAUSE_SEC"

@@ -84,7 +84,7 @@ ATTACKS: tuple[Attack, ...] = (
     Attack("sfruttamento", "requests", "idor-carrello", "idor", "/rest/basket/{id}", "http"),
     Attack(
         "sfruttamento", "requests", "path-traversal", "path_traversal",
-        "/..%2f..%2f..%2fetc%2fpasswd", "http",
+        "/?file=..%2f..%2fetc%2fpasswd", "http",
     ),
     Attack(
         "sfruttamento", "requests", "xss-riflesso", "xss",

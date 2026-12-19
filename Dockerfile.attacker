@@ -9,7 +9,7 @@ ARG NIKTO_TAG=2.6.1
 ARG SQLMAP_TAG=1.10.12
 ARG REQUESTS_VERSION=2.34.2
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git ca-certificates curl perl libwww-perl libnet-ssleay-perl tini \
+      git ca-certificates curl perl libwww-perl libnet-ssleay-perl libxml-writer-perl tini \
   && rm -rf /var/lib/apt/lists/*
 
 # ffuf: binario di release, verificato con il checksum SHA-256 fissato in config.env.
