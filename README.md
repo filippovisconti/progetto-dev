@@ -88,8 +88,20 @@ python3 -m unittest tests/test_fase2_traffico.py -v
 `RUN_PROFILE=dev` riduce la durata a 2 minuti per le prove; senza override si usano
 durata, utenti e seed di `config.env` (profilo `prod`). Ogni run scrive
 `results/run_<run>.json` e copia il log in `data/<run>_nginx.log`. La run `test`
-avvia anche `scripts/02_attacchi.sh` quando il file sarà implementato in Fase 3;
-finché è vuoto viene stampato un messaggio di salto esplicito.
+avvia anche la campagna di `scripts/02_attacchi.sh` in parallelo a Locust.
+
+### Comandi della Fase 3
+
+```bash
+bash scripts/00_prepara.sh
+RUN_PROFILE=dev bash scripts/01_genera_traffico.sh test
+python3 -m unittest tests/test_fase3_attacchi.py -v
+```
+
+La campagna gira dal container `attacker` su `linux/amd64` con nikto, ffuf e sqlmap.
+Ogni riga di `data/registro_attacchi.csv` riporta inizio/fine UTC, IP del pool,
+strumento e categoria OWASP 2025. Ricostruire l'immagine con `00_prepara.sh` dopo
+una modifica ad `attacchi/`, altrimenti il container usa il codice precedente.
 4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
    tabelle, figure e `relazione.pdf` in `results/`.
 
