@@ -146,9 +146,10 @@ sono spiegati nella sezione «Soglie e parametri dei rilevatori» più avanti.
   tipo, categoria OWASP): entra solo nella valutazione per il matching, mai come feature.
 - `results/run_<run>.json` riporta start/end pianificati e reali, profilo, seed e utenti;
   `src/dataset.py` usa `start_run_utc` per scartare il prefisso di warmup.
-- Le run `train`/`val` attuali sono state generate con profilo `dev` (2 minuti) e sono
-  quindi molto più piccole di `test` (profilo `prod`, 30 minuti): per le run ufficiali
-  usare `prod` per tutte e tre.
+- Tutte e tre le run ufficiali usano il profilo `prod` (30 minuti, 15 utenti): ogni log
+  contiene circa 10.000 richieste normali e 30 finestre da 60 secondi; `test` include
+  anche circa 1.000 richieste d'attacco. Il profilo `dev` (2 minuti) resta solo per
+  controlli rapidi.
 4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione, Fase 8):
    tabelle, figure e `relazione.pdf` in `results/`.
 
