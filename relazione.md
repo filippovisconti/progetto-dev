@@ -8,7 +8,7 @@ Un rilevatore di anomalie addestrato solo sul traffico normale riconosce gli att
 
 Lo stack è definito in `docker-compose.yml` con quattro servizi, tutti su piattaforma `linux/amd64`: `juice-shop` (OWASP Juice Shop), `nginx`, `locust` e `attacker`. La rete Docker è `internal: true`: Juice Shop non espone porte sull'host e solo Nginx è raggiungibile dagli altri servizi. Il negozio è volutamente vulnerabile e non deve mai essere esposto fuori dalla rete del progetto.
 
-Nginx scrive un log di accesso in formato JSON con campi fissi, compreso il body delle richieste POST. La configurazione usa `set_real_ip_from` sulla subnet interna e `real_ip_header X-Forwarded-For`, così nel campo `remote_addr` compare l'IP simulato di ciascun utente virtuale o strumento di attacco. Il formato del log è verificato in Fase 1.
+Nginx scrive un log di accesso in formato JSON con campi fissi, compreso il body delle richieste POST. La configurazione usa `set_real_ip_from` sulla subnet interna e `real_ip_header X-Forwarded-For`, così nel campo `remote_addr` compare l'IP simulato di ciascun utente virtuale o strumento di attacco. Il formato del log è verificato da `scripts/verifica_log.py` e dai test sul log generato.
 
 Tutti i parametri — immagini e digest, subnet, porte, durate, seed, pesi, soglie e percorsi — stanno in `config.env`, unica sorgente di configurazione. Su macOS arm il progetto gira in emulazione: è un limite noto, non un motivo per cambiare piattaforma.
 
@@ -69,4 +69,4 @@ pandoc relazione_compilata.md -o results/relazione.pdf --pdf-engine=xelatex -V l
 
 - OWASP Juice Shop e OWASP Top 10:2025.
 - C. Kruegel e G. Vigna, *Anomaly Detection of Web-Based Attacks*, 2003.
-- `PLAN.md`, `config.env` e `docs/log_fasi.md` del repository.
+- `config.env` e `docs/log_fasi.md` del repository.

@@ -92,8 +92,9 @@ vincolati e diversi tra i due container. Nessuna semplificazione sicura disponib
 - **Fingerprint funzionale** (`caratterizza.py`) su funzioni pure di `src/`, eseguito
   prima e dopo il refactoring di contenuto: **output JSON identico**.
 - `python3 -m unittest tests.test_traffico tests.test_attacchi tests.test_dataset
-  tests.test_rilevatori tests.test_sweep_parametri`: 29 test, 0 errori, 5 skip
-  (skip dovuti ad artefatti non generati e dipendenze opzionali assenti, come prima).
+  tests.test_rilevatori tests.test_sweep_parametri tests.test_fase6_valutazione`:
+  46 test, 0 errori, 2 skip (il conteggio include i test della valutazione e i
+  subtest dipendenti dagli artefatti `data/` generati dalla run).
 - `@revisore` sul diff della pulizia: 1° giro nessun rilievo; 2° giro un MEDIA su
   `docs/pulizia.md`, corretto. Non ho fatto un 3° giro, avendo raggiunto il limite
   di 2 previsto dalle regole del repo.
