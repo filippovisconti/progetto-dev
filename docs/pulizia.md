@@ -115,8 +115,9 @@ sono fusi senza conflitti; `README.md` aveva 3 conflitti, risolti mantenendo i n
 test rinominati e la formulazione phase-free, più i nuovi contenuti di `main`. Nei nuovi
 commenti di `campagna.py` sono stati tolti due riferimenti interni residue.
 
-**Buco segnalato (A13):** il nuovo codice usa tre chiavi `ATTACK_SLOW_*` che non sono
-in `config.env`; i valori non sono stati inventati e vanno forniti dall'utente.
+**Buco risolto (A13):** il nuovo codice usava tre chiavi `ATTACK_SLOW_*` assenti in
+`config.env`; l'utente le ha aggiunte (`5`, `30`, `60`) e sono state committate. Nessun
+valore è stato inventato.
 
 ## Non applicato
 
