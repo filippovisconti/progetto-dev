@@ -150,6 +150,22 @@ del repository non finisce nello `sys.path` e gli import `from src import ...` f
 I quattro rilevatori sono in `src/tentativo*.py`; score, soglie e parametri regolabili
 sono spiegati nella sezione «Soglie e parametri dei rilevatori» più avanti.
 
+### Valutazione e tabelle (Fase 6)
+
+```bash
+docker run --rm --network none --platform linux/amd64 \
+  -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
+  python3 -m src.valutazione
+python3 -m unittest tests/test_fase6_valutazione.py -v
+```
+
+Genera `results/tabella_valutazione.md` (falsi allarmi/ora, recall per episodio,
+ritardo medio, costo di calcolo, spiegabilità, `entro_budget`, `vincitore`) e
+`results/tabella_confronto.md` (matrice per categoria OWASP). `valutazione.py` è
+l'unico modulo che legge `registro_attacchi.csv`; nessun numero è scritto a mano.
+Il costo in secondi dipende dalla CPU: è riportato ma escluso dal confronto
+deterministico tra macchine.
+
 ### Contenuto di `data/`
 
 - `train_nginx.log`, `val_nginx.log`, `test_nginx.log`: log JSONL grezzi copiati da
