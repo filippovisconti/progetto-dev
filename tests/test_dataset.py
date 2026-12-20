@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controllo di uscita della Fase 4 (PLAN.md T4.1/T4.2): pipeline del dataset.
+"""Verifica della pipeline del dataset.
 
 Usa fixture sintetiche in directory temporanee per verificare sanificazione,
 normalizzazione, filtri, ordinamento e finestre. Un ultimo test usa gli
@@ -53,7 +53,7 @@ def make_line(
     return json.dumps(entry, ensure_ascii=False)
 
 
-class Fase4DatasetTest(unittest.TestCase):
+class DatasetTest(unittest.TestCase):
     """Verifica la pipeline su un log sintetico e, se disponibile, su quello reale."""
 
     def setUp(self) -> None:

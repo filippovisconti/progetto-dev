@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verifica T1.4 (A2): controlla log JSON, X-Forwarded-For e $request_body contro Juice Shop reale."""
+"""Verifica log JSON, X-Forwarded-For e $request_body contro Juice Shop reale."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ REQUIRED_FIELDS = {
     "body",
 }
 
-# Stessa sanificazione prevista in T4.2 (src/dataset.py) per eventuali byte binari \xNN di Nginx
+# Stessa sanificazione prevista in src/dataset.py per eventuali byte binari \xNN di Nginx
 HEX_ESCAPE_RE = re.compile(r"(?<!\\)\\x([0-9a-fA-F]{2})")
 
 
@@ -312,7 +312,7 @@ def main() -> int:
                     "    [ATTENZIONE] $request_body vuoto: valutare attivazione piano B njs (D14) "
                     "oppure verificare client_body_buffer_size."
                 )
-                # Il controllo di uscita T1.4 richiede il body su tutte le POST.
+                # Il controllo di uscita richiede il body su tutte le POST.
                 errors += 1
 
     if errors == 0:
@@ -335,4 +335,4 @@ if __name__ == "__main__":
 # docker compose --env-file config.env up -d juice-shop nginx
 
 # # 2. Attendi qualche secondo che Juice Shop sia pronto, poi lancia la verifica
-# python3 scripts/verifica_t14.py
+# python3 scripts/verifica_log.py

@@ -410,6 +410,8 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 **Controllo.** Ogni tentativo produce le stesse metriche nella stessa forma. Le soglie non cambiano dopo aver visto il test.
 
+**Estensione grafici (approvata).** `src/sweep_parametri.py` varia un parametro alla volta (griglie `SWEEP_*` in `config.env`) su `train`/`val`/`test` fissi e scrive in `results/` un CSV e un PNG per coppia modulo/parametro, con falsi allarmi/ora e recall per episodio. `matplotlib==3.11.2` entra nei requirements; il tag temporaneo `cyberai-grafici:local` serve solo a non disturbare la run in corso e va rimosso a lavoro finito. Il nucleo di `valutazione.py` (metriche D22) è anticipato dalla Fase 6 per evitare di duplicare il calcolo: la tabella di confronto resta della Fase 6.
+
 ### Fase 6: valutazione
 
 **Obiettivo.** Tabelle generate dallo script, mai copiate a mano.

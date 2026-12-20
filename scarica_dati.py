@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fase 4 (T4.4) — scarica gli asset del dataset e verifica le impronte SHA-256."""
+"""Scarica gli asset del dataset e verifica le impronte SHA-256."""
 
 from __future__ import annotations
 

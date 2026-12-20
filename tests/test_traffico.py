@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Controllo di uscita della Fase 2 (PLAN.md sez. 5): manifest, log e distribuzione delle run.
+"""Controllo di uscita del traffico generato: manifest, log e distribuzione delle run.
 
 Valida i prodotti delle tre run `train`, `val`, `test` generati da
 `scripts/01_genera_traffico.sh`: `results/run_<run>.json` e `data/<run>_nginx.log`.
 
 Eseguibile con:
-    python3 -m unittest tests/test_fase2_traffico.py
+    python3 -m unittest tests/test_traffico.py
     python3 -m unittest discover -s tests
 
-Se nessun artefatto è presente il test viene saltato (Fase 2 non ancora eseguita);
-se ne manca solo una parte fallisce elencando i file assenti, perché la fase non è completa.
+Se nessun artefatto è presente il test viene saltato (traffico non ancora generato);
+se ne manca solo una parte fallisce elencando i file assenti, perché la generazione non è completa.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ REQUIRED_LOG_FIELDS = {
     "body",
 }
 
-# Stessa sanificazione di scripts/verifica_t14.py (e prevista in T4.2): Nginx può
+# Stessa sanificazione di scripts/verifica_log.py: Nginx può
 # emettere escape non JSON come \xNN dentro $request_body/uri.
 HEX_ESCAPE_RE = re.compile(r"(?<!\\)\\x([0-9a-fA-F]{2})")
 
@@ -112,8 +112,8 @@ def load_log(path: Path) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
     return entries, invalid
 
 
-class Fase2TrafficoTest(unittest.TestCase):
-    """Verifica i prodotti delle run train/val/test della Fase 2."""
+class TrafficoTest(unittest.TestCase):
+    """Verifica i prodotti delle run train/val/test."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -281,7 +281,7 @@ class Fase2TrafficoTest(unittest.TestCase):
         for run in RUNS:
             with self.subTest(run=run):
                 entries = self._entries(run)
-                # La run di test in Fase 3 ospiterà anche la campagna attacker (D21).
+                # La run di test ospiterà anche la campagna attacker.
                 allowed = self.locust_ips | (self.attacker_ips if run == "test" else set())
                 unexpected = sorted(
                     {entry.get("ip") for entry in entries if entry.get("ip") not in allowed}
@@ -308,7 +308,7 @@ class Fase2TrafficoTest(unittest.TestCase):
                 warmup = parse_timespan_seconds(self.config[f"WARMUP_DURATION_{profile.upper()}"])
                 start = self._utc(manifest["start_run_utc"], f"run {run}: start_run_utc")
                 cutoff = start + timedelta(seconds=warmup)
-                # Le registrazioni/prime richieste del warmup sono scartate da dataset.py (Fase 4).
+                # Le registrazioni/prime richieste del warmup sono scartate da dataset.py.
                 post = [
                     entry
                     for entry in entries
@@ -358,7 +358,7 @@ class Fase2TrafficoTest(unittest.TestCase):
                     (str(entry.get("method", "")).upper(), str(entry.get("uri", "")), int(entry.get("status", 0)))
                     for entry in entries
                 ]
-                # Le firme includono il warmup: registrazione e login avvengono lì (T2.1).
+                # Le firme includono il warmup: registrazione e login avvengono lì.
                 checks = {
                     "GET /api/Products": any(method == "GET" and uri == "/api/Products" for method, uri, _ in requests),
                     "ricerca con query": any(

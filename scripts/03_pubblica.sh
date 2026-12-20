@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fase 4 (T4.3) — calcola le impronte SHA-256 lato host e pubblica la release del dataset.
+# Calcola le impronte SHA-256 lato host e pubblica la release del dataset.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

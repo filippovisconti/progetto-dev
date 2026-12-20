@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Controlli mirati su griglie, registro, metriche e CSV dello sweep."""
+from __future__ import annotations
+
+import csv
+import importlib.util
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from src import sweep_parametri as sweep
+from src import tentativo0_soglia as t0
+from src import valutazione
+from src.dataset import parse_duration
+from src.rilevatori_comuni import Allarme
+
+BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+CONFIG_TEST: dict[str, str] = {
+    "ATTACK_LOG_FILE": "registro_attacchi.csv",
+    "ATTACKER_IP_PREFIX": "10.55.2",
+    "DATA_DIR": "data",
+    "MAX_FA_PER_HOUR": "1.0",
+    "RESULTS_DIR": "results",
+    "SCORE_DECIMAL_PLACES": "4",
+    "SEED_MODEL": "505",
+    "SWEEP_T0_MAD_K": "3,4",
+    "T0_MAD_K": "5",
+    "T0_VAL_PERCENTILE": "99.5",
+    "WARMUP_DURATION_DEV": "2m",
+    "WINDOW_SIZE_SEC": "60",
+}
+
+# Un'ora di run meno il warmup: è il denominatore usato per questi test.
+ORE_NORMALI = (3600 - parse_duration(CONFIG_TEST["WARMUP_DURATION_DEV"])) / 3600
+
+
+def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
+    """Crea config, manifest e registro sintetici sotto una root temporanea."""
+    (root / "config.env").write_text(
+        "\n".join(f"{chiave}={valore}" for chiave, valore in CONFIG_TEST.items()) + "\n",
+        encoding="utf-8",
+    )
+    (root / "results").mkdir(exist_ok=True)
+    (root / "results" / "run_test.json").write_text(
+        json.dumps(
+            {
+                "start_run_utc": "2026-01-01T00:00:00Z",
+                "end_run_utc": (BASE + timedelta(seconds=secondi))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "profile": "dev",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (root / "data").mkdir(exist_ok=True)
+    with (root / "data" / "registro_attacchi.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as handle:
+        scrittore = csv.DictWriter(
+            handle, fieldnames=["inizio_utc", "fine_utc", "ip_attaccante"]
+        )
+        scrittore.writeheader()
+        scrittore.writerows(
+            [
+                {
+                    "inizio_utc": "2026-01-01T00:01:40Z",
+                    "fine_utc": "2026-01-01T00:03:20Z",
+                    "ip_attaccante": "10.55.2.10",
+                },
+                {
+                    "inizio_utc": "2026-01-01T00:05:00Z",
+                    "fine_utc": "2026-01-01T00:06:40Z",
+                    "ip_attaccante": "8.8.8.8",
+                },
+            ]
+        )
+
+
+def allarme(
+    secondi: int,
+    ip: str,
+    *,
+    finestra_start: datetime | None = None,
+    finestra_end: datetime | None = None,
+) -> Allarme:
+    """Allarme sintetico con il formato unico di `rilevatori_comuni.Allarme`."""
+    return Allarme(
+        tentativo="0",
+        granularita="finestra" if finestra_start else "richiesta",
+        timestamp_utc=BASE + timedelta(seconds=secondi),
+        ip=ip,
+        request_id=f"r-{secondi}",
+        score=1.0,
+        features={},
+        valori_normali={},
+        finestra_start=finestra_start,
+        finestra_end=finestra_end,
+    )
+
+
+def evento(secondi: int, request_id: str, path: str = "/a") -> dict[str, Any]:
+    """Evento sintetico in memoria, senza leggere alcun file sotto data/."""
+    return {
+        "timestamp_utc": BASE + timedelta(seconds=secondi),
+        "ip": "1.1.1.1",
+        "user_agent": "Mozilla/5.0",
+        "request_id": request_id,
+        "method": "GET",
+        "raw_uri": path + "?" + urlencode([("q", "abc")]),
+        "path": path,
+        "query": "q=abc",
+        "query_pairs": [("q", "abc")],
+        "body": "",
+        "body_truncated": False,
+        "body_pairs": [],
+        "percent_encoded_bytes": 0,
+        "status": 200,
+        "bytes_sent": 100,
+        "request_time": 0.1,
+    }
+
+
+class TestSweepParametri(unittest.TestCase):
+    def test_parsing_griglie(self) -> None:
+        self.assertEqual(sweep.parse_griglia("3, 4,5"), ["3", "4", "5"])
+        with self.assertRaises(ValueError):
+            sweep.parse_griglia("  , ")
+
+    def test_carica_registro_csv_temporaneo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scrivi_contesto(root)
+            episodi = valutazione.carica_registro(root)
+            self.assertEqual(len(episodi), 2)
+            self.assertEqual(episodi[0]["ip_attaccante"], "10.55.2.10")
+            self.assertEqual(episodi[1]["inizio_utc"], "2026-01-01T00:05:00Z")
+
+    def test_metriche_casi_noti(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scrivi_contesto(root)
+            allarmi = [
+                allarme(150, "10.55.2.10"),  # episodio 1, IP del pool
+                allarme(160, "10.55.2.50"),  # prefisso, stesso episodio
+                allarme(250, "1.1.1.1"),  # traffico normale: falso allarme
+                allarme(350, "9.9.9.9"),  # dentro episodio 2 ma IP estraneo
+            ]
+            self.assertAlmostEqual(
+                valutazione.falsi_allarmi_per_ora(allarmi, CONFIG_TEST, root), 2.0 / ORE_NORMALI
+            )
+            self.assertAlmostEqual(
+                valutazione.recall_per_episodio(
+                    allarmi, valutazione.carica_registro(root), CONFIG_TEST
+                ),
+                0.5,
+            )
+            self.assertEqual(
+                valutazione.valuta(allarmi, CONFIG_TEST, root),
+                {
+                    "falsi_allarmi_ora": 2.0 / ORE_NORMALI,
+                    "recall_episodio": 0.5,
+                    "entro_budget": False,
+                },
+            )
+            # L'uguaglianza esatta con l'IP dell'episodio rileva anche il secondo.
+            allarmi.append(allarme(355, "8.8.8.8"))
+            self.assertAlmostEqual(
+                valutazione.valuta(allarmi, CONFIG_TEST, root)["recall_episodio"], 1.0
+            )
+
+    def test_denominatore_esclude_warmup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scrivi_contesto(root)  # run di 1h, profilo dev, warmup di 2m
+            self.assertAlmostEqual(ORE_NORMALI * 60, 58.0)
+            self.assertAlmostEqual(
+                valutazione.falsi_allarmi_per_ora(
+                    [allarme(150, "1.1.1.1")], CONFIG_TEST, root
+                ),
+                1.0 / ORE_NORMALI,
+            )
+
+    def test_entro_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scrivi_contesto(root)
+            allarmi = [allarme(150, "1.1.1.1")]
+            self.assertFalse(
+                valutazione.valuta(allarmi, CONFIG_TEST, root)["entro_budget"]
+            )
+            largo = dict(CONFIG_TEST, MAX_FA_PER_HOUR="2.0")
+            self.assertTrue(
+                valutazione.valuta(allarmi, largo, root)["entro_budget"]
+            )
+
+    def test_scegli_vincitore(self) -> None:
+        config = dict(CONFIG_TEST)
+        self.assertIsNone(valutazione.scegli_vincitore({}, config))
+        # Entro budget: vince il recall più alto, non il FA/ora più basso.
+        risultati = {
+            "B": {
+                "falsi_allarmi_ora": 0.2,
+                "recall_episodio": 0.6,
+                "entro_budget": True,
+            },
+            "A": {
+                "falsi_allarmi_ora": 0.9,
+                "recall_episodio": 0.9,
+                "entro_budget": True,
+            },
+        }
+        self.assertEqual(valutazione.scegli_vincitore(risultati, config), "A")
+        # Spareggio su ritardo minore, poi spiegabilità presente.
+        pareggio = {
+            "C": {
+                "falsi_allarmi_ora": 0.1,
+                "recall_episodio": 0.9,
+                "entro_budget": True,
+                "ritardo": 60.0,
+                "spiegabilita": True,
+            },
+            "D": {
+                "falsi_allarmi_ora": 0.1,
+                "recall_episodio": 0.9,
+                "entro_budget": True,
+                "ritardo": 30.0,
+                "spiegabilita": True,
+            },
+            "E": {
+                "falsi_allarmi_ora": 0.1,
+                "recall_episodio": 0.9,
+                "entro_budget": True,
+                "ritardo": 30.0,
+                "spiegabilita": False,
+            },
+        }
+        self.assertEqual(valutazione.scegli_vincitore(pareggio, config), "D")
+        # Fuori budget: vince il FA/ora più basso anche con recall minore.
+        fuori = {
+            "X": {
+                "falsi_allarmi_ora": 3.0,
+                "recall_episodio": 1.0,
+                "entro_budget": False,
+            },
+            "Y": {
+                "falsi_allarmi_ora": 1.5,
+                "recall_episodio": 0.1,
+                "entro_budget": False,
+            },
+        }
+        self.assertEqual(valutazione.scegli_vincitore(fuori, config), "Y")
+
+    def test_recall_sovrapposizione_finestre(self) -> None:
+        ora = 10 * 3600  # 10:00:00 UTC in secondi da BASE
+        episodi = [
+            {
+                "inizio_utc": "2026-01-01T10:00:50Z",
+                "fine_utc": "2026-01-01T10:00:55Z",
+                "ip_attaccante": "10.55.2.10",
+            }
+        ]
+        # Finestra [10:00:00, 10:01:00): contiene l'episodio, anche se w_end è fuori.
+        sovrapposta = allarme(
+            ora + 60,
+            "10.55.2.10",
+            finestra_start=BASE + timedelta(seconds=ora),
+            finestra_end=BASE + timedelta(seconds=ora + 60),
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio([sovrapposta], episodi, CONFIG_TEST), 1.0
+        )
+        # Finestra [10:02:00, 10:03:00): nessuna sovrapposizione.
+        successiva = allarme(
+            ora + 180,
+            "10.55.2.10",
+            finestra_start=BASE + timedelta(seconds=ora + 120),
+            finestra_end=BASE + timedelta(seconds=ora + 180),
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio([successiva], episodi, CONFIG_TEST), 0.0
+        )
+        # T0/A restano puntuali: w_end 10:01:00 non rileva, 10:00:52 sì.
+        self.assertEqual(
+            valutazione.recall_per_episodio(
+                [allarme(ora + 60, "10.55.2.10")], episodi, CONFIG_TEST
+            ),
+            0.0,
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio(
+                [allarme(ora + 52, "10.55.2.10")], episodi, CONFIG_TEST
+            ),
+            1.0,
+        )
+
+    def test_durata_zero_errore_esplicito(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scrivi_contesto(root, secondi=0)
+            with self.assertRaisesRegex(ValueError, "durata non positiva"):
+                valutazione.falsi_allarmi_per_ora([], CONFIG_TEST, root)
+
+    def test_sweep_scrive_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scrivi_contesto(root)
+            train = [evento(i * 5, f"tr-{i}") for i in range(12)]
+            val = [evento(100 + i * 5, f"va-{i}") for i in range(8)]
+            test = [evento(200 + i * 5, f"te-{i}") for i in range(4)]
+            atteso = []
+            for valore in sweep.parse_griglia(CONFIG_TEST["SWEEP_T0_MAD_K"]):
+                configurazione = dict(CONFIG_TEST)
+                configurazione["T0_MAD_K"] = valore
+                allarmi = t0.rileva(train, val, test, configurazione)
+                metriche = valutazione.valuta(allarmi, configurazione, root)
+                atteso.append(
+                    [
+                        "T0_MAD_K",
+                        valore,
+                        str(metriche["falsi_allarmi_ora"]),
+                        str(metriche["recall_episodio"]),
+                    ]
+                )
+            with patch.object(sweep, "disegna_grafico") as disegna:
+                sweep.esegui_sweep(
+                    CONFIG_TEST, train, val, test, root, coppie=((t0, "T0_MAD_K"),)
+                )
+            nome = "sweep_tentativo0_soglia_T0_MAD_K"
+            percorso = root / "results" / f"{nome}.csv"
+            with percorso.open(encoding="utf-8", newline="") as handle:
+                righe = list(csv.reader(handle))
+            self.assertEqual(
+                righe[0],
+                ["parametro", "valore", "falsi_allarmi_ora", "recall_episodio"],
+            )
+            self.assertEqual(righe[1:], atteso)
+            disegna.assert_called_once()
+            self.assertEqual(disegna.call_args.args[0], root / "results" / f"{nome}.png")
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("matplotlib") is not None,
+        "matplotlib non installato in locale",
+    )
+    def test_disegna_grafico(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            percorso = Path(tmp) / "sweep.png"
+            righe = [
+                ("T0_MAD_K", "3", 2.0, 0.5),
+                ("T0_MAD_K", "4", 1.0, 1.0),
+            ]
+            sweep.disegna_grafico(percorso, "T0_MAD_K", righe)
+            self.assertTrue(percorso.is_file())
+            self.assertTrue(percorso.read_bytes().startswith(b"\x89PNG"))
+
+
+if __name__ == "__main__":
+    unittest.main()

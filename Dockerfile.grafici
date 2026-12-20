@@ -1,0 +1,4 @@
+ARG BASE_IMAGE
+FROM --platform=linux/amd64 ${BASE_IMAGE}
+ARG MATPLOTLIB_VERSION
+RUN pip install --no-cache-dir matplotlib==${MATPLOTLIB_VERSION}

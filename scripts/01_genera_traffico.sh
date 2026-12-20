@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fase 2 (T2.3) — genera una run di traffico normale con Locust: train, val o test.
+# Genera una run di traffico normale con Locust: train, val o test.
 # Apre lo stack, tronca il log di Nginx, scrive il manifest e chiude tutto anche su errore.
 set -euo pipefail
 
@@ -27,15 +27,7 @@ case "$RUN" in
 esac
 
 # RUN_PROFILE e RUN_DURATION possono arrivare da shell (prove brevi); altrimenti config.env.
-RUN_PROFILE="${RUN_PROFILE:-$(read_config RUN_PROFILE)}"
-case "$RUN_PROFILE" in
-    prod) PROFILE_SUFFIX=PROD ;;
-    dev) PROFILE_SUFFIX=DEV ;;
-    *)
-        printf 'ERRORE: RUN_PROFILE non valido "%s" (ammessi: prod, dev).\n' "$RUN_PROFILE" >&2
-        exit 2
-        ;;
-esac
+resolve_profile
 
 RUN_DURATION="${RUN_DURATION:-$(read_config "RUN_DURATION_$PROFILE_SUFFIX")}"
 # I secondi servono per planned_end_utc e per la finestra della campagna; date -d non è portabile.
@@ -93,7 +85,7 @@ STACK_STARTED=0
 RUN_STARTED=0
 RUN_FINALIZED=0
 
-# Aggiorna il manifest e copia il log prima che il cleanup spenga lo stack (D16).
+# Aggiorna il manifest e copia il log prima che il cleanup spenga lo stack.
 finalize_run() {
     if [ "$RUN_FINALIZED" = "1" ]; then
         return 0
@@ -168,7 +160,7 @@ sys.exit(f"ERRORE: {url} non pronto entro {timeout:.0f}s (ultimo errore: {last_e
 PY
 }
 
-# Attende start_run_utc + ATTACK_START_DELAY_*: la finestra si misura dal manifest (D15).
+# Attende start_run_utc + ATTACK_START_DELAY_*: la finestra si misura dal manifest.
 sleep_until_attack() {
     python3 - "$MANIFEST" "$ATTACK_DELAY" <<'PY'
 import json
@@ -197,7 +189,7 @@ wait_for_target
 printf '[01_genera_traffico] Troncamento di %s nel container nginx...\n' "$ACCESS_LOG"
 docker exec nginx sh -c ': > "$1"' sh "$ACCESS_LOG"
 
-# Il volume nominato nasce root:root mentre Locust gira come utente non root (P11):
+# Il volume nominato nasce root:root mentre Locust gira come utente non root:
 # un one-off root riallinea il proprietario di /results prima della run.
 printf "[01_genera_traffico] Preparazione del volume /results per l'utente locust...\n"
 docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
@@ -236,7 +228,7 @@ LOCUST_ARGS=(
     --csv "/results/$RUN"
 )
 
-# D20: gli override passano dallo script, non dal command di docker-compose.yml.
+# Gli override passano dallo script, non dal command di docker-compose.yml.
 run_locust() {
     docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
         -e RUN_NAME="$RUN" -e RUN_PROFILE="$RUN_PROFILE" \

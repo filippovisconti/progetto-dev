@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Tentativo C: sequenza degli endpoint delle slide 31-32, senza n-grammi né modelli probabilistici."""
+"""Tentativo C: sequenza degli endpoint noti, senza n-grammi né modelli probabilistici."""
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from src.rilevatori_comuni import (
@@ -41,7 +42,7 @@ def conteggi_finestra(
     for evento in events:
         path = str(evento["path"])
         if path not in normali_set:
-            # Frequency analysis delle slide: un path mai visto è di per sé sospetto.
+            # Un path mai visto nella sequenza normale è di per sé sospetto.
             mai_visti += 1
         elif not ha_ingresso and path not in ingressi_set:
             # Un path noto ma raggiunto senza il consueto ingresso suggerisce bot/fuzzing.
@@ -88,6 +89,7 @@ def rileva(
         conteggi = conteggi_finestra(events, ingressi, normali)
         valore = arrotonda_score(sum(conteggi.values()), config)
         if valore > soglia:
+            # build_windows produce finestre di lunghezza fissa: start = end - step.
             allarmi.append(
                 Allarme(
                     tentativo="C",
@@ -97,6 +99,8 @@ def rileva(
                     request_id="",
                     score=valore,
                     features=conteggi,
+                    finestra_start=fine - timedelta(seconds=finestra_sec),
+                    finestra_end=fine,
                     valori_normali={
                         "soglia": soglia,
                         "percentile_val": percentile,
