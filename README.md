@@ -103,7 +103,8 @@ Ogni riga di `data/registro_attacchi.csv` riporta inizio/fine UTC, IP del pool,
 strumento e categoria OWASP 2025. Ricostruire l'immagine con `00_prepara.sh` dopo
 una modifica ad `attacchi/`, altrimenti il container usa il codice precedente.
 Senza `RUN_PROFILE=dev` la run usa il profilo `prod` (30 minuti): la campagna
-copre 15 tipi di attacco distinti e termina 2 minuti prima della fine della run.
+copre 18 tipi di attacco distinti (16 storici più due episodi "slow" con parametri
+puliti e pause lunghe, `ATTACK_SLOW_*`) e termina 2 minuti prima della fine della run.
 
 ### Dataset e release
 
