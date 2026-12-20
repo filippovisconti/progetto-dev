@@ -291,7 +291,7 @@ def _run_slow(
         if remaining <= 0:
             break  # la deadline non va superata nemmeno a metà sequenza
         # ID vicini e sequenziali: la base è il suffisso dell'IP scelto da seed
-        # (D21), quindi il contatore è deterministico e senza set non ordinati.
+        # Quindi il contatore è deterministico e senza set non ordinati.
         if "{id}" in attack.path:
             path = attack.path.replace("{id}", str(int(ip.rsplit(".", 1)[-1]) + index))
         else:
