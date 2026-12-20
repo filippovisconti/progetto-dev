@@ -11,12 +11,27 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import sys
+import tempfile
+import types
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.parse import urlsplit
 
+# `requests` è installato nel container attacker ma non necessariamente sull'host
+# di test: si inietta uno stub minimo, perché le richieste reali sono sostituite.
+try:
+    import requests  # noqa: F401
+except ModuleNotFoundError:
+    _requests_stub = types.ModuleType("requests")
+    _requests_stub.RequestException = RuntimeError  # type: ignore[attr-defined]
+    sys.modules["requests"] = _requests_stub
+
+from attacchi import campagna
 from tests.test_traffico import ip_pool, load_config, parse_utc
 
 # Colonne esatte del registro, nell'ordine previsto.
@@ -118,6 +133,105 @@ class AttacchiTest(unittest.TestCase):
                 urlsplit(row["bersaglio"]).netloc, target_host,
                 f"riga {number}: bersaglio esterno {row['bersaglio']!r}",
             )
+
+
+class _OrologioFinto:
+    """Clock di test che avanza di un secondo per chiamata, senza attendere davvero."""
+
+    def __init__(self, inizio: datetime) -> None:
+        self.corrente = inizio
+
+    def __call__(self) -> datetime:
+        self.corrente += timedelta(seconds=1)
+        return self.corrente
+
+
+class CampagnaRealisticaTest(unittest.TestCase):
+    """Verifica la modalità realistica senza lanciare strumenti né richieste reali."""
+
+    # Elenco documentato per ATTACK_REALISTIC_PATHS: usato come fixture finché
+    # @infra non aggiunge la chiave a config.env; se presente, si legge da lì.
+    PATHS_FIXTURE = (
+        "/api/BasketItems", "/api/Products", "/api/Products/19", "/api/Products/30",
+        "/rest/basket/8", "/rest/products/3/reviews", "/rest/products/34/reviews",
+        "/rest/products/search",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = Path(__file__).resolve().parent.parent
+        cls.config: dict[str, str] = load_config(root / "config.env")
+        raw = cls.config.get("ATTACK_REALISTIC_PATHS", "")
+        cls.paths: tuple[str, ...] = (
+            tuple(item.strip() for item in raw.split(",") if item.strip())
+            if raw else cls.PATHS_FIXTURE
+        )
+
+    def _esegui(self, tmp: str, modalita: str) -> list[dict[str, str]]:
+        """Esegue main() con clock finto e I/O di rete/pause neutralizzati."""
+        inizio = datetime.now(timezone.utc)
+        env = dict(self.config)
+        env.update({
+            "ATTACK_REALISTIC_MODE": modalita,
+            "ATTACK_REALISTIC_PATHS": ",".join(self.paths),
+            "ATTACK_OUT_DIR": tmp,
+            "ATTACK_DEADLINE_UTC": campagna._stamp(inizio + timedelta(seconds=90)),
+        })
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(campagna, "_utc_now", new=_OrologioFinto(inizio)), \
+                mock.patch.object(campagna, "_pause", new=lambda *_: None), \
+                mock.patch.object(campagna, "_execute", new=lambda *_: None):
+            campagna.main()
+        log_path = Path(tmp) / self.config["ATTACK_LOG_FILE"]
+        with log_path.open(newline="", encoding="utf-8") as handle:
+            return list(csv.DictReader(handle))
+
+    def test_modalita_realistica_path_noti(self) -> None:
+        """In modalità 1 ogni bersaglio usa un path presente nella lista di config."""
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self._esegui(tmp, "1")
+        self.assertGreaterEqual(len(rows), 18, "campagna incompleta")
+        for number, row in enumerate(rows, start=2):
+            path = urlsplit(row["bersaglio"]).path
+            self.assertIn(path, self.paths, f"riga {number}: path {path!r} non nella lista")
+
+    def test_modalita_realistica_parametri_e_ip(self) -> None:
+        """Query/payload restano malevoli, IP nel pool e righe slow con durata > 0."""
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self._esegui(tmp, "1")
+        pool = ip_pool(
+            self.config["ATTACKER_IP_PREFIX"],
+            int(self.config["ATTACKER_IP_START"]),
+            int(self.config["ATTACKER_IP_END"]),
+        )
+        slow = 0
+        for number, row in enumerate(rows, start=2):
+            self.assertIn(row["ip_attaccante"], pool, f"riga {number}: IP fuori dal pool")
+            if row["tipo_attacco"].endswith("-slow"):
+                slow += 1
+                self.assertGreater(
+                    parse_utc(row["fine_utc"]), parse_utc(row["inizio_utc"]),
+                    f"riga {number}: episodio slow senza durata",
+                )
+        self.assertGreater(slow, 0, "nessun episodio slow registrato")
+
+    def test_parametri_attacco_preservati(self) -> None:
+        """Sostituire il path non cancella la query sqlmap né la keyword ffuf."""
+        seed = int(self.config["SEED_ATTACK"])
+        for runner, query in (("sqlmap.sh", "q=test"), ("ffuf.sh", "q=FUZZ")):
+            attack = next(item for item in campagna.ATTACKS if item.runner == runner)
+            url = campagna._realistic_path(attack, 0, seed, self.paths)
+            parts = urlsplit(url)
+            self.assertIn(parts.path, self.paths)
+            self.assertEqual(parts.query, query)
+            self.assertEqual(url, campagna._realistic_path(attack, 0, seed, self.paths))
+
+    def test_modalita_0_resta_storica(self) -> None:
+        """Senza modalità realistica i percorsi storici (es. /FUZZ) restano invariati."""
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = self._esegui(tmp, "0")
+        paths = {urlsplit(row["bersaglio"]).path for row in rows}
+        self.assertIn("/FUZZ", paths, "modalità 0 ha perso il path ffuf storico")
 
 
 if __name__ == "__main__":

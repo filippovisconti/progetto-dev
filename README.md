@@ -273,9 +273,10 @@ usate sul test e non introduce numeri scritti a mano nella relazione.
   Linux x86_64.
 - I dataset generati non stanno in Git: passano da GitHub Release con impronte in
   `dati.sha256`.
-- Il Tentativo C non modella davvero una sequenza: nella pratica è una whitelist dei
-  path visti in train più un controllo di ingresso. I percorsi usati dagli attacchi
-  (`/rest/user/login`, `/rest/basket/18`…) non compaiono nel normale, quindi vengono
-  segnalati come "path mai visti" indipendentemente dal payload. Un attacco che usi
-  solo path presenti in train (es. `/rest/basket/8`, `/api/Products/19`) porterebbe
-  lo score di C a zero: è il caso da provare per mettere alla prova il rilevatore.
+- Il Tentativo C non modella davvero una sequenza: è una whitelist dei path visti in
+  train più un controllo d'ingresso. Nella campagna realistica con path noti
+  (`ATTACK_REALISTIC_MODE=1`) il suo recall crolla da 1,000 a 0,269 e compaiono falsi
+  allarmi: il confronto originario era un artefatto della novità dei path. Anche la
+  variante senza whitelist (`esperimenti/c_flusso.py`) dà gli stessi numeri: il segnale
+  reale è la presenza dell'endpoint d'ingresso. Dettagli in
+  `results/esperimenti/confronto_strategie.md`.

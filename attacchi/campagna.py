@@ -218,6 +218,42 @@ def _ip_for(seed: int, pool: list[str], key: str) -> str:
     return random.Random(f"{seed}:{key}").choice(pool)
 
 
+def _realistic_path(attack: Attack, index: int, seed: int, paths: tuple[str, ...]) -> str:
+    """Sceglie un path già visto in train lasciando la maliciousità nei parametri.
+
+    Il Tentativo C segnala `path_mai_visti`: in modalità realistica si sostituisce
+    solo il path, mentre query, body, payload e volume restano quelli dell'attacco.
+    La scelta dipende da seed, tipo d'attacco e indice, senza set non ordinati né
+    valori cablati.
+    """
+    if "?" in attack.path:
+        query = "?" + attack.path.split("?", 1)[1]
+    elif "FUZZ" in attack.path:
+        # ffuf ha la keyword nel path: la si sposta nella query del path osservato,
+        # così continua a fuzzare senza introdurre un path mai visto.
+        query = "?q=FUZZ"
+    else:
+        query = ""
+    base = random.Random(f"{seed}:{attack.attack_type}:{index}").choice(paths)
+    return f"{base}{query}"
+
+
+def _request_path(
+    attack: Attack, ip: str, index: int, seed: int,
+    realistic_paths: tuple[str, ...], *, sequential: bool = False,
+) -> str:
+    """Path di una richiesta: realistico se attivo, altrimenti quello storico."""
+    if realistic_paths:
+        return _realistic_path(attack, index, seed, realistic_paths)
+    if "{id}" in attack.path:
+        suffix = ip.rsplit(".", 1)[-1]
+        if sequential:
+            # Gli ID sequenziali degli episodi slow restano tali in modalità 0.
+            suffix = str(int(suffix) + index)
+        return attack.path.replace("{id}", suffix)
+    return attack.path
+
+
 def _pause(rng: random.Random, minimum: float, maximum: float, deadline: datetime) -> None:
     """Pausa riproducibile, troncata alla deadline."""
     remaining = (deadline - _utc_now()).total_seconds()
@@ -274,6 +310,7 @@ def _execute(attack: Attack, url: str, ip: str, timeout: float) -> None:
 def _run_slow(
     attack: Attack, base_url: str, ip: str, rng: random.Random,
     deadline: datetime, count: int, min_pause: float, max_pause: float,
+    seed: int, realistic_paths: tuple[str, ...],
 ) -> tuple[datetime, datetime, str] | None:
     """Esegue `count` richieste lente con lo stesso IP; restituisce primo istante, ultimo e URL.
 
@@ -290,12 +327,10 @@ def _run_slow(
         remaining = (deadline - _utc_now()).total_seconds()
         if remaining <= 0:
             break  # la deadline non va superata nemmeno a metà sequenza
-        # ID vicini e sequenziali: la base è il suffisso dell'IP scelto da seed
-        # Quindi il contatore è deterministico e senza set non ordinati.
-        if "{id}" in attack.path:
-            path = attack.path.replace("{id}", str(int(ip.rsplit(".", 1)[-1]) + index))
-        else:
-            path = attack.path
+        # In modalità 0 gli ID restano vicini e sequenziali (suffisso IP + indice);
+        # in modalità realistica il path arriva dal pool osservato in train e varia
+        # con l'indice, mantenendo la sequenza senza inventare percorsi nuovi.
+        path = _request_path(attack, ip, index, seed, realistic_paths, sequential=True)
         url = f"{base_url}{path}"
         stamp = _utc_now()
         _execute(attack, url, ip, remaining)
@@ -313,6 +348,21 @@ def _run_slow(
 def main() -> None:
     """Esegue la campagna fino alla deadline e scrive il registro CSV."""
     seed = _env_int("SEED_ATTACK")
+    # Modalità realistica (D15): in modalità 1 ogni richiesta usa un path già visto
+    # nel traffico di train, così il Tentativo C non può rilevarla con
+    # `path_mai_visti`. Valori assenti o diversi da 1 lasciano il comportamento storico.
+    realistic_mode = os.environ.get("ATTACK_REALISTIC_MODE", "0").strip() == "1"
+    if realistic_mode:
+        # Elenco ordinato da config.env: nessun set non ordinato nella scelta del path.
+        realistic_paths = tuple(
+            item.strip()
+            for item in _env("ATTACK_REALISTIC_PATHS").split(",")
+            if item.strip()
+        )
+        if not realistic_paths:
+            raise RuntimeError("ATTACK_REALISTIC_PATHS vuota in modalità realistica")
+    else:
+        realistic_paths = ()
     base_url = _env("TARGET_URL").rstrip("/")
     pool = _ip_pool()
     min_pause = _env_float("ATTACK_MIN_PAUSE_SEC")
@@ -357,12 +407,13 @@ def main() -> None:
                     result = _run_slow(
                         attack, base_url, ip, rng, deadline,
                         slow_requests, slow_min_pause, slow_max_pause,
+                        seed, realistic_paths,
                     )
                     if result is None:
                         continue  # deadline troncata: nessun episodio slow da registrare
                     start, end, url = result
                 else:
-                    path = attack.path.replace("{id}", ip.rsplit(".", 1)[-1])
+                    path = _request_path(attack, ip, 0, seed, realistic_paths)
                     url = f"{base_url}{path}"
                     start = _utc_now()
                     _execute(attack, url, ip, remaining)
