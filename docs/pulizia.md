@@ -120,7 +120,14 @@ commenti di `campagna.py` sono stati tolti due riferimenti interni residue.
 `config.env`; l'utente le ha aggiunte (`5`, `30`, `60`) e sono state committate. Nessun
 valore è stato inventato.
 
+**Decisione su `ATTACK_SLOW_REQUESTS` (A14):** su richiesta dell'utente la validazione è
+stata rafforzata a `>= 2`, perché `_run_slow` registra un episodio solo con almeno due
+richieste eseguite: con valore 1 i due attacchi slow non scrivevano righe nel CSV, senza
+errori. `_run_slow` non è stato toccato e il valore configurato (`5`) resta valido; cambia
+solo il comportamento per configurazioni non valide.
+
 ## Non applicato
 
 Gli interventi che toccano testo stampato o che richiedono una decisione sono elencati in
-`docs/domande_aperte.md` (voci A7–A12). Non sono stati applicati senza approvazione.
+`docs/domande_aperte.md` (voci aperte A7, A8, A10, A11 e A12). Non sono stati applicati
+senza approvazione.

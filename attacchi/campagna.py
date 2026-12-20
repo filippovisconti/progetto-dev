@@ -323,8 +323,8 @@ def main() -> None:
     slow_requests = _env_int("ATTACK_SLOW_REQUESTS")
     slow_min_pause = _env_float("ATTACK_SLOW_MIN_PAUSE_SEC")
     slow_max_pause = _env_float("ATTACK_SLOW_MAX_PAUSE_SEC")
-    if slow_requests < 1:
-        raise RuntimeError(f"ATTACK_SLOW_REQUESTS deve essere >= 1: {slow_requests}")
+    if slow_requests < 2:
+        raise RuntimeError(f"ATTACK_SLOW_REQUESTS deve essere >= 2: {slow_requests}")
     if slow_min_pause < 0 or slow_max_pause < slow_min_pause:
         raise RuntimeError(f"pause slow non valide: MIN={slow_min_pause}, MAX={slow_max_pause}")
     repeat_prob = _env_float("ATTACK_REPEAT_PROB")
