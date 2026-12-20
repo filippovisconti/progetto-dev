@@ -273,3 +273,9 @@ usate sul test e non introduce numeri scritti a mano nella relazione.
   Linux x86_64.
 - I dataset generati non stanno in Git: passano da GitHub Release con impronte in
   `dati.sha256`.
+- Il Tentativo C non modella davvero una sequenza: nella pratica è una whitelist dei
+  path visti in train più un controllo di ingresso. I percorsi usati dagli attacchi
+  (`/rest/user/login`, `/rest/basket/18`…) non compaiono nel normale, quindi vengono
+  segnalati come "path mai visti" indipendentemente dal payload. Un attacco che usi
+  solo path presenti in train (es. `/rest/basket/8`, `/api/Products/19`) porterebbe
+  lo score di C a zero: è il caso da provare per mettere alla prova il rilevatore.
