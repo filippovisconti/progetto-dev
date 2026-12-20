@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pipeline deterministica condivisa per costruire gli eventi e le finestre dei log.
 
-T4.1/T4.2: `load_events` legge solo `data/<run>_nginx.log` (train/val normali,
+`load_events` legge solo `data/<run>_nginx.log` (train/val normali,
 test già contaminato dagli attacchi) e il manifest `results/run_<run>.json`.
 `registro_attacchi.csv` non viene mai letto: serve solo alla valutazione.
 `ip` e `user_agent` restano metadati di raggruppamento, non feature.
@@ -26,7 +26,7 @@ DURATION_RE = re.compile(r"^(\d+)([smh])$")
 
 # Campi ammessi come feature dei modelli: escludiamo gli identificatori
 # (request_id, timestamp_utc) e i metadati ip/user_agent, usati solo come
-# chiavi di raggruppamento, valutazione e spiegazione (regola 2 di AGENTS.md).
+# chiavi di raggruppamento, valutazione e spiegazione.
 FEATURE_FIELDS: tuple[str, ...] = (
     "method",
     "status",
@@ -219,15 +219,14 @@ def _filter_and_sort(
 ) -> list[dict[str, Any]]:
     """Applica warmup e deduplica esatta, poi ordina per (timestamp_utc, request_id)."""
     kept = [event for event in events if event["timestamp_utc"] >= cutoff]
-    seen: set[str] = set()  # usata solo per membership: l'iterazione resta deterministica.
-    deduplicated: list[dict[str, Any]] = []
+    # setdefault conserva la prima occorrenza di ogni request_id (deduplica esatta).
+    per_id: dict[str, dict] = {}
     for event in kept:
         request_id = event["request_id"]
-        if request_id in seen:
-            continue
-        seen.add(request_id)
-        deduplicated.append(event)
-    deduplicated.sort(key=lambda event: (event["timestamp_utc"], event["request_id"]))
+        per_id.setdefault(request_id, event)
+    deduplicated = sorted(
+        per_id.values(), key=lambda event: (event["timestamp_utc"], event["request_id"])
+    )
     return deduplicated
 
 

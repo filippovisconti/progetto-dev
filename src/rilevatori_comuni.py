@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper condivisi dai quattro tentativi di rilevamento (Fase 5, PLAN.md T5)."""
+"""Helper condivisi dai quattro tentativi di rilevamento."""
 from __future__ import annotations
 
 import math
@@ -22,6 +22,9 @@ class Allarme:
     score: float  # già arrotondato a SCORE_DECIMAL_PLACES
     features: dict[str, Any]
     valori_normali: dict[str, Any]
+    # Solo per B/C: estremi della finestra, usati per il matching per sovrapposizione.
+    finestra_start: datetime | None = None
+    finestra_end: datetime | None = None
 
 
 def calibra_soglia(scores_val: list[float], percentile: float) -> float:

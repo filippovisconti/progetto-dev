@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controllo Fase 5: interfaccia, calibrazione su val, determinismo e casi noti."""
+"""Controlli su interfaccia, calibrazione su val, determinismo e casi noti."""
 from __future__ import annotations
 
 import builtins
@@ -140,7 +140,7 @@ def vieta_registro(orig: Any) -> Any:
     return guard
 
 
-class Fase5RilevatoriTest(unittest.TestCase):
+class RilevatoriTest(unittest.TestCase):
     def test_interfaccia_uniforme_e_campi_allarme(self) -> None:
         self.assertEqual(
             [f.name for f in fields(Allarme)],
@@ -153,6 +153,8 @@ class Fase5RilevatoriTest(unittest.TestCase):
                 "score",
                 "features",
                 "valori_normali",
+                "finestra_start",
+                "finestra_end",
             ],
         )
         for modulo, tentativo, granularita in RILEVATORI:
@@ -176,7 +178,7 @@ class Fase5RilevatoriTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             calibra_soglia([], 99.5)
 
-        # T0 non calibra su val: usa la regola fissa >K MAD (PLAN.md riga 401).
+        # T0 non calibra su val: usa la regola fissa >K MAD.
         attesi = {
             ta: len(VAL),
             tc: len(finestre_per_ip(VAL, 60)),

@@ -1,4 +1,4 @@
-"""Profili Locust del traffico normale per OWASP Juice Shop (Fase 2, T2.1-T2.2).
+"""Profili Locust del traffico normale per OWASP Juice Shop.
 
 Tre profili con pesi da config.env:
 - NavigatorUser: sfoglia prodotti, ricerche e pagine pubbliche.
@@ -26,7 +26,7 @@ from locust.util.timespan import parse_timespan
 
 logger = logging.getLogger(__name__)
 
-# --- Lettura della configurazione (D6: unica sorgente config.env) ------------
+# --- Lettura della configurazione (unica sorgente: config.env) ---------------
 
 
 def _env(name: str) -> str:
@@ -59,7 +59,7 @@ def _env_weight(name: str) -> int:
     return weight
 
 
-# RUN_NAME (train|val|test) sceglie il seed della run (T2.2): tre seed separati da config.env.
+# RUN_NAME (train|val|test) sceglie il seed della run: tre seed separati da config.env.
 _RUN_NAME = _env("RUN_NAME")
 _RUN_SEED_VARS = {"train": "SEED_TRAIN", "val": "SEED_VAL", "test": "SEED_TEST"}
 if _RUN_NAME not in _RUN_SEED_VARS:
@@ -74,13 +74,13 @@ if _RUN_PROFILE not in ("prod", "dev"):
 # Stesso formato di --run-time (es. 60s, 2m); parsa con l'helper di Locust per evitare duplicati.
 _WARMUP_SECONDS = parse_timespan(_env(f"WARMUP_DURATION_{_RUN_PROFILE.upper()}"))
 # Istante di fine warmup misurato dall'avvio del processo Locust: le registrazioni
-# avvengono qui dentro, quindi finiscono nel prefisso che dataset.py scarta in Fase 4.
+# avvengono qui dentro, quindi finiscono nel prefisso che dataset.py scarta.
 _WARMUP_END_MONOTONIC = time.monotonic() + _WARMUP_SECONDS
 
 # --host di Locust sovrascrive class.host; se assente si usa TARGET_URL da config.env.
 _TARGET_URL = _env("TARGET_URL")
 
-# --- Pool di IP simulati (D17, T2.1) -----------------------------------------
+# --- Pool di IP simulati -----------------------------------------------------
 
 _IP_PREFIX = _env("LOCUST_IP_PREFIX")
 _IP_START = _env_int("LOCUST_IP_START")
@@ -130,7 +130,7 @@ _BROWSABLE_PAGES = ("/", "/api/Products", "/rest/tags")
 # Angular con 200 su path sconosciuti, quindi non basta inventare un URL.
 _NOT_FOUND_PATH = "/api/Products/nonexistent"
 
-# Pausa fra richieste successive di ogni utente virtuale, da config.env (D6):
+# Pausa fra richieste successive di ogni utente virtuale, da config.env:
 # minore = piu richieste/s, maggiore = traffico piu realistico e meno denso.
 _WAIT_MIN_SEC = _env_float("LOCUST_WAIT_MIN_SEC")
 _WAIT_MAX_SEC = _env_float("LOCUST_WAIT_MAX_SEC")

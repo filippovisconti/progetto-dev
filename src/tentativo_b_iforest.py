@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Tentativo B: Isolation Forest su feature per IP in finestre (PLAN.md T5.3)."""
+"""Tentativo B: Isolation Forest su feature per IP in finestre."""
 from __future__ import annotations
 
 import math
 from collections import Counter
+from datetime import timedelta
 from typing import Any
 
 from src.rilevatori_comuni import (
@@ -27,7 +28,7 @@ FEATURE_B: tuple[str, ...] = (
 
 
 def feature_finestra(events: list[dict[str, Any]]) -> dict[str, float]:
-    """Estrae le feature da una finestra di un IP (quante qui dice PLAN.md)."""
+    """Estrae le feature da una finestra di un IP."""
     if not events:
         raise ValueError("feature_finestra: finestra vuota")
     n = len(events)
@@ -118,6 +119,7 @@ def rileva(
     for (fine, ip, events), punteggio in zip(gruppi_test, punteggi_test):
         valore = arrotonda_score(-float(punteggio), config)
         if valore > soglia:
+            # build_windows produce finestre di lunghezza fissa: start = end - step.
             allarmi.append(
                 Allarme(
                     tentativo="B",
@@ -127,6 +129,8 @@ def rileva(
                     request_id="",
                     score=valore,
                     features=feature_finestra(events),
+                    finestra_start=fine - timedelta(seconds=finestra_sec),
+                    finestra_end=fine,
                     valori_normali={
                         "soglia": soglia,
                         "percentile_val": float(config["TB_VAL_PERCENTILE"]),

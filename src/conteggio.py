@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T9.5: verifica il limite di parole della relazione, escluse Appendici e Riferimenti."""
+"""Verifica il limite di parole della relazione, escluse Appendici e Riferimenti."""
 
 import re
 import subprocess

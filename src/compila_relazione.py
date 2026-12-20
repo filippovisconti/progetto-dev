@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T9.2: compila `relazione.md` sostituendo i marcatori `<!-- TABELLA: ... -->`.
+"""Compila `relazione.md` sostituendo i marcatori `<!-- TABELLA: ... -->`.
 
 Il percorso dentro il marcatore è relativo alla radice del repo. I file
 referenziati sono l'unica fonte dei numeri: lo script non ne scrive nessuno a

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controllo di uscita della Fase 3 (PLAN.md sez. 5): registro e categorie OWASP.
+"""Controllo di uscita della campagna: registro e categorie OWASP.
 
 Verifica `data/<ATTACK_LOG_FILE>` prodotto dalla campagna e `results/run_test.json`
 della run di test: colonne esatte, timestamp UTC, IP del pool attacker, finestre
@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from tests.test_fase2_traffico import ip_pool, load_config, parse_utc
+from tests.test_traffico import ip_pool, load_config, parse_utc
 
-# Colonne esatte del registro, nell'ordine fissato da T3.3.
+# Colonne esatte del registro, nell'ordine previsto.
 CSV_COLUMNS = [
     "inizio_utc",
     "fine_utc",
@@ -30,7 +30,7 @@ CSV_COLUMNS = [
     "bersaglio",
 ]
 
-# Categorie OWASP Top 10:2025 verificate in T3.4: SQL injection (anche UNION),
+# Categorie OWASP Top 10:2025 verificate: SQL injection (anche UNION),
 # command injection e XSS (riflesso e persistente) in A05 Injection (il 2025
 # include lo XSS); IDOR, accesso senza token e verb tampering in A01 Broken
 # Access Control; ffuf/nikto e divulgazione di .git/config in A02 Security
@@ -43,7 +43,7 @@ ALLOWED_CATEGORIES = {
 }
 
 
-class Fase3AttacchiTest(unittest.TestCase):
+class AttacchiTest(unittest.TestCase):
     """Verifica il registro della campagna contro la finestra della run di test."""
 
     @classmethod

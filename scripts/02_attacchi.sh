@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fase 3 (T3.3) — lancia la campagna di attacco in parallelo a Locust (D24),
+# Lancia la campagna di attacco in parallelo a Locust,
 # raccoglie il registro dal volume attacker_out e restituisce lo stato della campagna.
 set -euo pipefail
 
@@ -10,15 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
 # RUN_PROFILE può arrivare dalla shell (come in 01_genera_traffico.sh), altrimenti da config.env.
-RUN_PROFILE="${RUN_PROFILE:-$(read_config RUN_PROFILE)}"
-case "$RUN_PROFILE" in
-    prod) PROFILE_SUFFIX=PROD ;;
-    dev) PROFILE_SUFFIX=DEV ;;
-    *)
-        printf 'ERRORE: RUN_PROFILE non valido "%s" (ammessi: prod, dev).\n' "$RUN_PROFILE" >&2
-        exit 2
-        ;;
-esac
+resolve_profile
 
 RESULTS_DIR="$(read_config RESULTS_DIR)"
 DATA_DIR="$(read_config DATA_DIR)"

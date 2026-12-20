@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tentativo A: distribuzione dei caratteri per parametro (Kruegel & Vigna, T5.2)."""
+"""Tentativo A: distribuzione dei caratteri per parametro (Kruegel & Vigna)."""
 from __future__ import annotations
 
 import math

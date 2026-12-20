@@ -1,7 +1,8 @@
-# Librerie di riferimento verificate per Python 3.13 su linux/amd64 (D10, T0.2)
+# Librerie di riferimento verificate per Python 3.13 su linux/amd64
 numpy==2.5.3
 pandas==3.0.6
 psutil==7.2.2
 scikit-learn==1.9.1
 scipy==1.18.1
 requests==2.34.2
+matplotlib==3.11.2

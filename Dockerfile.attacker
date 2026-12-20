@@ -1,6 +1,6 @@
-# Fase 3 (T3.1) — container unico attacker: nikto + ffuf + sqlmap + requests (D12/D13).
+# Container unico attacker: nikto + ffuf + sqlmap + requests.
 # Le versioni arrivano come build-arg da config.env tramite Compose; i valori sotto
-# sono i default documentati in PLAN.md, usati solo per build dirette senza build-arg.
+# sono i default, usati solo per build dirette senza build-arg.
 ARG PYTHON_SLIM_IMAGE=docker.io/library/python:3.13-slim@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d
 FROM --platform=linux/amd64 ${PYTHON_SLIM_IMAGE}
 ARG FFUF_VERSION=2.3.0

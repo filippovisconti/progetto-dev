@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Helper condivisi dagli script lanciati sull'host (si sorgono, non si eseguono):
-# percorsi del progetto e unico punto di lettura di config.env (D6).
+# percorsi del progetto e unico punto di lettura di config.env.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     printf 'ERRORE: scripts/lib.sh va sorgato da bash, non eseguito.\n' >&2
@@ -32,4 +32,18 @@ read_config() {
         return 1
     fi
     printf '%s\n' "$value"
+}
+
+# resolve_profile: risolve RUN_PROFILE (override da shell o config.env) e imposta PROFILE_SUFFIX.
+# Condivisa da 01_genera_traffico.sh e 02_attacchi.sh: messaggi e codice di uscita identici.
+resolve_profile() {
+    RUN_PROFILE="${RUN_PROFILE:-$(read_config RUN_PROFILE)}"
+    case "$RUN_PROFILE" in
+        prod) PROFILE_SUFFIX=PROD ;;
+        dev) PROFILE_SUFFIX=DEV ;;
+        *)
+            printf 'ERRORE: RUN_PROFILE non valido "%s" (ammessi: prod, dev).\n' "$RUN_PROFILE" >&2
+            exit 2
+            ;;
+    esac
 }

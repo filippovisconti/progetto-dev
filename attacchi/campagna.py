@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Campagna di attacco realistica dal container `attacker` (Fase 3, T3.2/T3.4).
+"""Campagna di attacco realistica dal container `attacker`.
 
 Procede per fasi (ricognizione, sondaggio, sfruttamento) con pause casuali
 riproducibili e ripete i cicli fino alla deadline comunicata da
-`scripts/02_attacchi.sh` (D15). Ogni episodio è registrato in UTC con strumento,
-tipo, categoria OWASP Top 10:2025 e IP del pool attaccante (D17/D21).
+`scripts/02_attacchi.sh`. Ogni episodio è registrato in UTC con strumento,
+tipo, categoria OWASP Top 10:2025 e IP del pool attaccante.
 Ogni richiesta punta solo a TARGET_URL sulla rete interna: nessun indirizzo esterno.
 """
 
@@ -24,7 +24,7 @@ import requests
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
-# Edizione fissata dalla specifica T3.4: solo dal 2025 A05 Injection include lo XSS,
+# Edizione fissata: solo dal 2025 A05 Injection include lo XSS,
 # quindi i codici A05/A01/A02 qui sotto non sono validi con un'altra edizione.
 OWASP_EDITION = "2025"
 
@@ -38,7 +38,7 @@ CSV_COLUMNS = (
     "bersaglio",
 )
 
-# Categorie OWASP Top 10:2025 verificate (T3.4): SQL injection (anche UNION),
+# Categorie OWASP Top 10:2025 verificate: SQL injection (anche UNION),
 # command injection e XSS (riflesso e persistente) confluiscono in A05 Injection
 # nel 2025; IDOR, accesso senza token e verb tampering sono A01 Broken Access
 # Control; ffuf/nikto su percorsi nascosti e .git/config sono A02 Security
@@ -52,7 +52,7 @@ CATEGORY = {
     "path_traversal": f"A01:{OWASP_EDITION} Broken Access Control",
     "ffuf": f"A02:{OWASP_EDITION} Security Misconfiguration",
     "nikto": f"A02:{OWASP_EDITION} Security Misconfiguration",
-    # Nuove famiglie della campagna variegata (Fase 3): ogni chiave documenta
+    # Nuove famiglie della campagna variegata: ogni chiave documenta
     # il mapping fra famiglia di attacco e categoria OWASP Top 10:2025.
     "sqli_union": f"A05:{OWASP_EDITION} Injection",
     "command_injection": f"A05:{OWASP_EDITION} Injection",
@@ -74,6 +74,8 @@ class Attack:
     runner: str  # "http" oppure il nome del wrapper .sh
     method: str = "GET"
     payload: str = ""
+    # low-and-slow: più richieste ravvicinate con lo stesso IP, un solo episodio nel CSV.
+    slow: bool = False
 
 
 # Ordine realistico: prima si riconosce il bersaglio, poi si sondano i punti di
@@ -105,7 +107,7 @@ ATTACKS: tuple[Attack, ...] = (
         "sfruttamento", "requests", "xss-riflesso", "xss",
         "/rest/products/search?q=%3Cscript%3Ealert(%27xss%27)%3C%2Fscript%3E", "http",
     ),
-    # Campagna variegata (Fase 3): ulteriori famiglie per coprire piu' categorie.
+    # Campagna variegata: ulteriori famiglie per coprire piu' categorie.
     # UNION-based injection sul parametro di ricerca (A05 Injection).
     Attack(
         "sfruttamento", "requests", "sqli-union-search", "sqli_union",
@@ -142,6 +144,19 @@ ATTACKS: tuple[Attack, ...] = (
     Attack(
         "sfruttamento", "requests", "information-disclosure", "info_disclosure",
         "/.git/config", "http",
+    ),
+    # Credential stuffing low-and-slow: JSON pulito (email valida, password errata)
+    # e pause tra i tentativi, per sembrare login umani piuttosto che uno spray (A07:2025).
+    Attack(
+        "sfruttamento", "requests", "credential-stuffing-slow", "auth_failure",
+        "/rest/user/login", "http", "POST",
+        '{"email":"admin@example.com","password":"wrongpass"}', True,
+    ),
+    # IDOR low-and-slow: ID di carrello vicini e sequenziali, come un utente che
+    # scorre i propri carrelli invece di un enumeratore rapido (A01:2025).
+    Attack(
+        "sfruttamento", "requests", "idor-carrello-slow", "idor",
+        "/rest/basket/{id}", "http", "GET", "", True,
     ),
 )
 
@@ -204,7 +219,7 @@ def _ip_for(seed: int, pool: list[str], key: str) -> str:
 
 
 def _pause(rng: random.Random, minimum: float, maximum: float, deadline: datetime) -> None:
-    """Pausa riproducibile, troncata alla deadline (D15)."""
+    """Pausa riproducibile, troncata alla deadline."""
     remaining = (deadline - _utc_now()).total_seconds()
     if remaining <= 0:
         return
@@ -256,6 +271,45 @@ def _execute(attack: Attack, url: str, ip: str, timeout: float) -> None:
         _wrapper(attack, url, ip, timeout)
 
 
+def _run_slow(
+    attack: Attack, base_url: str, ip: str, rng: random.Random,
+    deadline: datetime, count: int, min_pause: float, max_pause: float,
+) -> tuple[datetime, datetime, str] | None:
+    """Esegue `count` richieste lente con lo stesso IP; restituisce primo istante, ultimo e URL.
+
+    Un solo intervallo inizio/fine nel registro fa sì che il matching per episodio per
+    sovrapposizione tratti l'intera sequenza come un unico episodio. Restituisce
+    None se la deadline tronca la sequenza prima della seconda richiesta: un solo
+    colpo non è un episodio low-and-slow e darebbe inizio/fine uguali nel CSV.
+    """
+    first: datetime | None = None
+    last: datetime | None = None
+    url = ""
+    executed = 0
+    for index in range(count):
+        remaining = (deadline - _utc_now()).total_seconds()
+        if remaining <= 0:
+            break  # la deadline non va superata nemmeno a metà sequenza
+        # ID vicini e sequenziali: la base è il suffisso dell'IP scelto da seed
+        # (D21), quindi il contatore è deterministico e senza set non ordinati.
+        if "{id}" in attack.path:
+            path = attack.path.replace("{id}", str(int(ip.rsplit(".", 1)[-1]) + index))
+        else:
+            path = attack.path
+        url = f"{base_url}{path}"
+        stamp = _utc_now()
+        _execute(attack, url, ip, remaining)
+        if first is None:
+            first = stamp
+        last = _utc_now()
+        executed += 1
+        if index < count - 1:
+            _pause(rng, min_pause, max_pause, deadline)
+    if executed < 2 or first is None or last is None:
+        return None
+    return first, last, url
+
+
 def main() -> None:
     """Esegue la campagna fino alla deadline e scrive il registro CSV."""
     seed = _env_int("SEED_ATTACK")
@@ -265,6 +319,14 @@ def main() -> None:
     max_pause = _env_float("ATTACK_MAX_PAUSE_SEC")
     if min_pause < 0 or max_pause < min_pause:
         raise RuntimeError(f"pause non valide: MIN={min_pause}, MAX={max_pause}")
+    # Parametri degli episodi low-and-slow: nessun numero cablato, tutto da config.env.
+    slow_requests = _env_int("ATTACK_SLOW_REQUESTS")
+    slow_min_pause = _env_float("ATTACK_SLOW_MIN_PAUSE_SEC")
+    slow_max_pause = _env_float("ATTACK_SLOW_MAX_PAUSE_SEC")
+    if slow_requests < 1:
+        raise RuntimeError(f"ATTACK_SLOW_REQUESTS deve essere >= 1: {slow_requests}")
+    if slow_min_pause < 0 or slow_max_pause < slow_min_pause:
+        raise RuntimeError(f"pause slow non valide: MIN={slow_min_pause}, MAX={slow_max_pause}")
     repeat_prob = _env_float("ATTACK_REPEAT_PROB")
     if not 0 <= repeat_prob <= 1:
         raise RuntimeError(f"ATTACK_REPEAT_PROB fuori da [0,1]: {repeat_prob}")
@@ -282,18 +344,29 @@ def main() -> None:
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(CSV_COLUMNS)
         handle.flush()
-        # La deadline è già planned_end - margine (calcolata da 02_attacchi.sh, D15).
+        # La deadline è già planned_end - margine (calcolata da 02_attacchi.sh).
         while _utc_now() < deadline:
             for attack in ATTACKS:
                 remaining = (deadline - _utc_now()).total_seconds()
                 if remaining <= 0:
                     break
                 ip = _ip_for(seed, pool, f"{attack.phase}:{attack.attack_type}")
-                path = attack.path.replace("{id}", ip.rsplit(".", 1)[-1])
-                url = f"{base_url}{path}"
-                start = _utc_now()
-                _execute(attack, url, ip, remaining)
-                end = _utc_now()
+                if attack.slow:
+                    # Una riga sola per tutta la sequenza: inizio/fine dell'intervallo
+                    # coprono tutte le richieste, come richiesto dal matching per episodio.
+                    result = _run_slow(
+                        attack, base_url, ip, rng, deadline,
+                        slow_requests, slow_min_pause, slow_max_pause,
+                    )
+                    if result is None:
+                        continue  # deadline troncata: nessun episodio slow da registrare
+                    start, end, url = result
+                else:
+                    path = attack.path.replace("{id}", ip.rsplit(".", 1)[-1])
+                    url = f"{base_url}{path}"
+                    start = _utc_now()
+                    _execute(attack, url, ip, remaining)
+                    end = _utc_now()
                 writer.writerow((
                     _stamp(start), _stamp(end), ip, attack.tool,
                     attack.attack_type, CATEGORY[attack.category], url,

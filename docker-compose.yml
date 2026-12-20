@@ -1,8 +1,8 @@
 name: cyberai-lab
-# NOTE: Nota d'uso: lancia sempre Compose passando config.env, ad esempio
+# Nota d'uso: lancia sempre Compose passando config.env, ad esempio
 # docker compose --env-file config.env up -d juice-shop nginx
-#(oppure docker compose --env-file config.env --profile traffic up locust).
-#I profiles tengono fermi locust e attacker finché non servono negli script 01_genera_traffico.sh e 02_attacchi.sh.
+# (oppure docker compose --env-file config.env --profile traffic up locust).
+# I profiles tengono fermi locust e attacker finché non servono negli script 01_genera_traffico.sh e 02_attacchi.sh.
 
 services:
   juice-shop:
@@ -12,7 +12,7 @@ services:
     restart: unless-stopped
     networks:
       - shop_net
-    # Nessuna porta esposta sull'host: raggiungibile solo da nginx su shop_net (T1.1)
+    # Nessuna porta esposta sull'host: raggiungibile solo da nginx su shop_net
 
   nginx:
     image: ${NGINX_IMAGE}
@@ -42,7 +42,7 @@ services:
     volumes:
       - ./locust:/mnt/locust:ro
       - locust_results:/results
-    # Nessun command (D20): --users, --spawn-rate e --run-time li passa 01_genera_traffico.sh.
+    # Nessun command: --users, --spawn-rate e --run-time li passa 01_genera_traffico.sh.
     profiles:
       - traffic
     networks:
@@ -82,7 +82,7 @@ networks:
     ipam:
       config:
         - subnet: ${DOCKER_INTERNAL_SUBNET}
-  # Rete backend separata (T1.1): juice-shop non è raggiungibile da locust/attacker,
+  # Rete backend separata: juice-shop non è raggiungibile da locust/attacker,
   # e la subnet dei client resta solo su lab_net (coerente con set_real_ip_from).
   shop_net:
     driver: bridge

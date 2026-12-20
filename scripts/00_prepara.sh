@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fase 1 — prepara l'ambiente: immagini pinnate, piano B njs, coerenza Nginx,
+# Prepara l'ambiente: immagini pinnate, piano B njs, coerenza Nginx,
 # build dell'immagine di valutazione. Idempotente: si può rilanciare più volte.
 set -euo pipefail
 
@@ -99,7 +99,7 @@ port_config="$(read_config TARGET_PORT)"
 port_nginx="$(nginx_value listen)"
 check_match "listen (TARGET_PORT)" "$port_config" "$port_nginx" "nginx/nginx.conf"
 
-# Valore letterale della direttiva richiesto da T1.2, non un parametro di config.env.
+# Valore letterale della direttiva, non un parametro di config.env.
 real_ip_header="$(nginx_value real_ip_header)"
 if [ "$real_ip_header" = "X-Forwarded-For" ]; then
     printf 'OK    real_ip_header = X-Forwarded-For\n'
@@ -142,7 +142,7 @@ fi
 VALUTAZIONE_IMAGE="$(read_config VALUTAZIONE_IMAGE)"
 printf '[00_prepara] Build immagine di valutazione %s...\n' "$VALUTAZIONE_IMAGE"
 PYTHON_SLIM_IMAGE="$(read_config PYTHON_SLIM_IMAGE)"
-# L'immagine base arriva da config.env via build-arg (D2, niente digest cablati).
+# L'immagine base arriva da config.env via build-arg (niente digest cablati).
 docker build --platform "$PLATFORM" \
     --build-arg "PYTHON_SLIM_IMAGE=$PYTHON_SLIM_IMAGE" \
     -f Dockerfile -t "$VALUTAZIONE_IMAGE" .

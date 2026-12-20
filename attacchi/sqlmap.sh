@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sqlmap su TARGET_URL con X-Forwarded-For: nessun indirizzo esterno (regola 4).
+# sqlmap su TARGET_URL con X-Forwarded-For: solo nginx nella rete interna, mai indirizzi esterni.
 set -euo pipefail
 
 # Tetto wall-clock anti-saturazione: nessun default cablato, va in config.env.
