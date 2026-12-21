@@ -82,9 +82,15 @@ def _allarme_copre_episodio(
     fine: datetime,
     ip_attaccante: str,
     config: dict[str, str],
+    ip_esatto: bool = False,
 ) -> bool:
     """Vero se l'allarme è d'attacco e copre l'episodio (finestra o richiesta puntuale)."""
-    return (allarme.ip == ip_attaccante or _e_ip_attaccante(allarme.ip, config)) and (
+    # Di default D22 accetta il prefisso d'attacco; in modalità esatta serve
+    # l'IP identico: il prefisso da solo gonfierebbe il recall diagnostico.
+    ip_corrisponde = allarme.ip == ip_attaccante or (
+        not ip_esatto and _e_ip_attaccante(allarme.ip, config)
+    )
+    return ip_corrisponde and (
         (
             allarme.finestra_start is not None
             and allarme.finestra_end is not None
@@ -100,9 +106,16 @@ def _allarme_copre_episodio(
 
 
 def recall_per_episodio(
-    allarmi: list[Allarme], episodi: list[dict[str, str]], config: dict[str, str]
+    allarmi: list[Allarme],
+    episodi: list[dict[str, str]],
+    config: dict[str, str],
+    ip_esatto: bool = False,
 ) -> float:
-    """Frazione di episodi con un allarme d'attacco dentro il loro intervallo."""
+    """Frazione di episodi con un allarme d'attacco dentro il loro intervallo.
+
+    Con `ip_esatto=True` l'IP dell'allarme deve essere identico a
+    `ip_attaccante`; la regola di sovrapposizione temporale resta la stessa.
+    """
     if not episodi:
         raise ValueError("recall_per_episodio: registro attacchi vuoto")
     rilevati = 0
@@ -114,7 +127,9 @@ def recall_per_episodio(
         # T0/A restano puntuali su timestamp_utc; il ritardo per B/C usa
         # comunque timestamp_utc = w_end.
         if any(
-            _allarme_copre_episodio(allarme, inizio, fine, ip_attaccante, config)
+            _allarme_copre_episodio(
+                allarme, inizio, fine, ip_attaccante, config, ip_esatto
+            )
             for allarme in allarmi
         ):
             rilevati += 1

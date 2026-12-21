@@ -258,19 +258,30 @@ usate sul test e non introduce numeri scritti a mano nella relazione.
 
 ### Modello d'ordine (esperimento)
 
-`esperimenti/ordine.py` impara su `train` un ordine parziale dei path: prerequisiti con
-supporto `C_ORDER_SUPPORT` e rango tipico di prima visita con `C_ORDER_TOLERANCE`. Su
-`test` conta violazioni e regressioni, normalizzate per il numero di richieste della
-sessione IP (`violazioni / richieste`), e opzionalmente somma la deviazione robusta del
-conteggio per finestra. Non usa n-grammi né whitelist di path.
+`esperimenti/ordine.py` contiene le varianti provate per un modello d'ordine senza
+n-grammi:
+
+- **ordine parziale** (`C-ordine`, `C-ordine+tasso`, `C-ordine-rate`, `C-ordine-rate+tasso`):
+  prerequisiti con supporto `C_ORDER_SUPPORT` e rango tipico di prima visita con
+  `C_ORDER_TOLERANCE`, conteggi assoluti o normalizzati per richieste. Il risultato
+  apparente di `C-ordine-rate+tasso` è un artefatto: `tasso_deviante` è bilaterale
+  (`|n - mediana| / MAD`), quindi una finestra con una sola richiesta vale quanto una
+  con molte e la soglia si regge su finestre sparse; in più il recall D22 accetta
+  qualsiasi IP del pool attaccante, non lo stesso IP dell'episodio.
+- **progressione di flusso** (`C-progressione`): dal training si apprendono gli
+  endpoint d'ingresso (primi path delle sessioni) e gli endpoint interni; una sessione
+  esce dalla fase d'ingresso quando visita `C_ORDER_MIN_INTERIOR` path interni distinti.
+  Lo score di una finestra è il tempo trascorso in fase d'ingresso (zero se la sessione
+  è uscita); la soglia viene da `val`. Non usa n-grammi né novità dei path.
 
 ```bash
 python3 -m esperimenti.valuta_strategie --nome <nome>
 ```
 
-Scrive `results/esperimenti/<nome>.csv` e `.md` con tutti i rilevatori e il vincitore
-D22. La variante `C-ordine-rate+tasso` è quella che regge meglio sulla campagna con
-path noti; confronti e razionali in `results/esperimenti/confronto_ordine.md`.
+Scrive `results/esperimenti/<nome>.csv` e `.md` con tutti i rilevatori, il recall D22
+e il `recall_stretto` (stesso IP dell'episodio), più il vincitore D22. La variante
+`C-progressione` è quella che regge meglio sulla campagna realistica con path noti;
+confronti e razionali in `results/esperimenti/confronto_progressione.md`.
 
 ## Rete e isolamento
 
@@ -294,7 +305,13 @@ path noti; confronti e razionali in `results/esperimenti/confronto_ordine.md`.
   (`ATTACK_REALISTIC_MODE=1`) il suo recall crolla da 1,000 a 0,269 e compaiono falsi
   allarmi: il confronto originario era un artefatto della novità dei path. Anche la
   variante senza whitelist (`esperimenti/c_flusso.py`) dà gli stessi numeri: il segnale
-  reale è la presenza dell'endpoint d'ingresso. Il modello d'ordine in
-  `esperimenti/ordine.py` corregge il difetto (0 FA/ora, recall 0,942 con path noti):
-  dettagli in `results/esperimenti/confronto_ordine.md`. Rimane il limite dell'assenza
-  di session id: lo stato per IP è cumulativo per tutta la run.
+  reale è la presenza dell'endpoint d'ingresso.
+- Il modello di progressione (`esperimenti/ordine.py`, `C-progressione`) assume che una
+  sessione normale esca dalla fase d'ingresso in breve tempo: un visitatore legittimo
+  da una sola pagina potrebbe essere segnalato, e un attaccante che visiti due endpoint
+  interni normali prima di attaccare supera il controllo. Va inteso come complementare
+  agli altri rilevatori. Non esiste un session id: lo stato per IP è cumulativo per
+  tutta la run.
+- Il recall D22 per episodio accetta qualsiasi IP del pool attaccante; il `recall_stretto`
+  (stesso IP dell'episodio) è riportato come diagnostica nel harness: alcuni risultati
+  sembrano migliori di quanto siano (per `C-ordine-rate+tasso` 0,942 contro 0,654).

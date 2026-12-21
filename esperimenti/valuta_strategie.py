@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Harness di confronto: quattro tentativi baseline e cinque varianti C."""
+"""Harness di confronto: quattro tentativi baseline e sei varianti C."""
 from __future__ import annotations
 
 import argparse
@@ -26,6 +26,8 @@ COLONNE_CSV: tuple[str, ...] = (
     "tentativo",
     "falsi_allarmi_ora",
     "recall_episodio",
+    # Diagnostica: match con IP esatto, senza il prefisso che gonfia D22.
+    "recall_stretto",
     "ritardo_medio_sec",
     "costo_calcolo_sec",
     "entro_budget",
@@ -71,13 +73,14 @@ _RILEVATORI: tuple[tuple[str, Any, bool], ...] = (
         SimpleNamespace(rileva=ordine.rileva_rate_con_tasso),
         True,
     ),
+    ("C-progressione", SimpleNamespace(rileva=ordine.rileva_progressione), True),
 )
 
 
 def esegui(
     config: dict[str, str], root: Path
 ) -> dict[str, dict[str, Any]]:
-    """Carica train/val/test una sola volta e calcola le metriche dei 9 rilevatori."""
+    """Carica train/val/test una sola volta e calcola le metriche dei 10 rilevatori."""
     train = load_events("train", root).events
     val = load_events("val", root).events
     test = load_events("test", root).events
@@ -103,6 +106,14 @@ def esegui(
             ),
             "recall_episodio": arrotonda_score(
                 float(metriche["recall_episodio"]), config
+            ),
+            "recall_stretto": arrotonda_score(
+                float(
+                    valutazione.recall_per_episodio(
+                        allarmi, episodi, config, ip_esatto=True
+                    )
+                ),
+                config,
             ),
             "ritardo_medio_sec": ritardo,
             "costo_calcolo_sec": arrotonda_score(costo, config),

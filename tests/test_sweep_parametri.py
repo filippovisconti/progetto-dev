@@ -300,6 +300,44 @@ class TestSweepParametri(unittest.TestCase):
             1.0,
         )
 
+    def test_recall_ip_esatto(self) -> None:
+        """Il prefisso attaccante vale per D22 ma non per il recall stretto."""
+        episodi = [
+            {
+                "inizio_utc": "2026-01-01T10:00:50Z",
+                "fine_utc": "2026-01-01T10:00:55Z",
+                "ip_attaccante": "10.55.2.10",
+            }
+        ]
+        ora = 10 * 3600
+        vicino = allarme(
+            ora + 52,
+            "10.55.2.99",  # stesso prefisso, IP diverso
+            finestra_start=BASE + timedelta(seconds=ora),
+            finestra_end=BASE + timedelta(seconds=ora + 60),
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio([vicino], episodi, CONFIG_TEST), 1.0
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio(
+                [vicino], episodi, CONFIG_TEST, ip_esatto=True
+            ),
+            0.0,
+        )
+        esatto = allarme(
+            ora + 52,
+            "10.55.2.10",
+            finestra_start=BASE + timedelta(seconds=ora),
+            finestra_end=BASE + timedelta(seconds=ora + 60),
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio(
+                [esatto], episodi, CONFIG_TEST, ip_esatto=True
+            ),
+            1.0,
+        )
+
     def test_durata_zero_errore_esplicito(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

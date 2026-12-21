@@ -22,6 +22,7 @@ from src.rilevatori_comuni import (
     finestre_per_ip,
     ordina_eventi,
 )
+from src.tentativo_c_sequenze import apprendi_flusso
 
 
 def apprendi_ordine(
@@ -456,3 +457,116 @@ def rileva_rate_con_tasso(
 ) -> list[Allarme]:
     """Come `rileva_rate`, ma somma anche il tasso deviante di volume di c_flusso."""
     return _rileva_rate(train, val, test, config, con_tasso=True)
+
+
+def _punteggi_progressione(
+    events: list[dict[str, Any]],
+    interni: set[str],
+    config: dict[str, str],
+) -> dict[tuple[datetime, str], dict[str, Any]]:
+    """Secondi trascorsi in fase d'ingresso per ogni (finestra, IP)."""
+    finestra_sec = int(config["WINDOW_SIZE_SEC"])
+    min_interni = int(config["C_ORDER_MIN_INTERIOR"])
+
+    # Un solo passaggio sulle finestre: raggruppiamo gli eventi per
+    # (fine, IP) una volta, senza indicare ogni evento in ogni finestra.
+    per_finestra: dict[tuple[datetime, str], list[dict[str, Any]]] = {}
+    inizi: dict[tuple[datetime, str], datetime] = {}
+    for fine, ip, eventi_finestra in finestre_per_ip(events, finestra_sec):
+        chiave = (fine, ip)
+        per_finestra[chiave] = eventi_finestra
+        inizi[chiave] = fine - timedelta(seconds=finestra_sec)
+    if sum(len(e) for e in per_finestra.values()) != len(events):
+        # Ogni evento deve appartenere a una sola finestra: nessuno scarto
+        # silenzioso se finestre_per_ip cambiasse semantica.
+        raise ValueError("ordine: eventi non assegnati a nessuna finestra")
+
+    # finestre_per_ip non emette finestre vuote: restano fuori e non allarmano.
+    punteggi: dict[tuple[datetime, str], dict[str, Any]] = {
+        chiave: {"secondi_in_ingresso": 0.0, "interni_distinti": 0}
+        for chiave in sorted(inizi)
+    }
+    primi: dict[str, datetime] = {}
+    visti: dict[str, set[str]] = {}
+    # Ordine esplicito per (fine, IP): le finestre di un IP sono cronologiche.
+    for chiave in sorted(per_finestra):
+        fine, ip = chiave
+        insieme = visti.setdefault(ip, set())
+        for event in ordina_eventi(per_finestra[chiave]):
+            # L'IP è solo chiave di sessione; l'unica feature è il path.
+            if ip not in primi:
+                primi[ip] = event["timestamp_utc"]
+            path = str(event["path"])
+            if path in interni:
+                insieme.add(path)
+        if len(insieme) >= min_interni:
+            # Uscita dalla fase d'ingresso: il tempo trascorso non è anomalo.
+            punteggi[chiave] = {
+                "secondi_in_ingresso": 0.0,
+                "interni_distinti": len(insieme),
+            }
+            continue
+        inizio = primi.get(ip)
+        # inizio è None solo per finestre vuote: score zero esplicito.
+        secondi = 0.0 if inizio is None else max(0.0, (fine - inizio).total_seconds())
+        punteggi[chiave] = {
+            "secondi_in_ingresso": arrotonda_score(secondi, config),
+            "interni_distinti": len(insieme),
+        }
+    return punteggi
+
+
+def rileva_progressione(
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    test: list[dict[str, Any]],
+    config: dict[str, str],
+) -> list[Allarme]:
+    """Allarma se la sessione non esce dalla fase d'ingresso entro la finestra.
+
+    Il flusso normale visita subito abbastanza path interni; restare su soli
+    ingressi per tutta la finestra indica un bot o uno scanner.
+    """
+    ingressi, normali = apprendi_flusso(train)
+    interni = set(normali) - set(ingressi)
+    # Nessun set iterato in output: solo appartenenza e len.
+    valori_val = _punteggi_progressione(val, interni, config)
+    valori_test = _punteggi_progressione(test, interni, config)
+
+    punteggi_val = [
+        float(dati["secondi_in_ingresso"]) for dati in valori_val.values()
+    ]
+    if not punteggi_val:
+        raise ValueError("ordine: val senza finestre, impossibile calibrare la soglia")
+    # Calibrazione solo su val; test resta fatto di soli punteggi di finestra.
+    soglia = arrotonda_score(
+        calibra_soglia(punteggi_val, float(config["TC_VAL_PERCENTILE"])), config
+    )
+    min_interni = int(config["C_ORDER_MIN_INTERIOR"])
+    finestra_sec = int(config["WINDOW_SIZE_SEC"])
+
+    allarmi: list[Allarme] = []
+    for chiave in sorted(valori_test):
+        fine, ip = chiave
+        dati = valori_test[chiave]
+        score = arrotonda_score(dati["secondi_in_ingresso"], config)
+        if score <= soglia:
+            continue
+        allarmi.append(
+            Allarme(
+                tentativo="C-progressione",
+                granularita="finestra",
+                timestamp_utc=fine,
+                ip=ip,
+                request_id="",
+                score=score,
+                features={
+                    "secondi_in_ingresso": score,
+                    "interni_distinti": dati["interni_distinti"],
+                },
+                valori_normali={"soglia": soglia, "min_interni": min_interni},
+                finestra_start=fine - timedelta(seconds=finestra_sec),
+                finestra_end=fine,
+            )
+        )
+    return allarmi

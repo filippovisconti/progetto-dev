@@ -412,6 +412,8 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 **Estensione grafici (approvata).** `src/sweep_parametri.py` varia un parametro alla volta (griglie `SWEEP_*` in `config.env`) su `train`/`val`/`test` fissi e scrive in `results/` un CSV e un PNG per coppia modulo/parametro, con falsi allarmi/ora e recall per episodio. `matplotlib==3.11.2` entra nei requirements; il tag temporaneo `cyberai-grafici:local` serve solo a non disturbare la run in corso e va rimosso a lavoro finito. Il nucleo di `valutazione.py` (metriche D22) è anticipato dalla Fase 6 per evitare di duplicare il calcolo: la tabella di confronto resta della Fase 6.
 
+**Modello d'ordine e campagna realistica (esperimento).** Per rendere significativo il confronto sui path noti è stata aggiunta la modalità `ATTACK_REALISTIC_MODE` (gli attacchi usano solo endpoint osservati nel normale; `FUZZ` spostato in query) e il modello `C-progressione` in `esperimenti/ordine.py`: dal training si apprendono gli endpoint d'ingresso (primo path di ogni sessione) e i path interni; la sessione esce dalla fase d'ingresso dopo `C_ORDER_MIN_INTERIOR` path interni distinti; lo score è il tempo trascorso in ingresso, soglia su val. L'harness `esperimenti/valuta_strategie.py` confronta tutti i rilevatori e riporta anche il `recall_stretto` (stesso IP dell'episodio) come diagnostica; il recall D22 resta invariato. La spiegazione completa è in `relazione.md`, sezione «Modello d'ordine e confronto onesto».
+
 ### Fase 6: valutazione
 
 **Obiettivo.** Tabelle generate dallo script, mai copiate a mano.

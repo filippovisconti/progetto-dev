@@ -28,6 +28,18 @@ Soglie, percentili e scaler si calcolano solo su addestramento o validazione, ma
 
 Sono previsti quattro approcci a confronto: il Tentativo 0 usa una soglia sullo scarto assoluto mediano dalla lunghezza della URI; il Tentativo A modella la distribuzione dei caratteri dei parametri secondo Kruegel e Vigna; il Tentativo B usa Isolation Forest su feature per IP in finestre temporali; il Tentativo C segue la sequenza di endpoint delle slide del corso: endpoint interni visitati senza l'ingresso abituale e path mai visti (nessun n-gramma). Il vincitore si sceglie con una regola dichiarata: tra i tentativi entro il budget di falsi allarmi orari vince il recall per episodio più alto, con spareggi su ritardo e spiegabilità. Il Tentativo D resta un'estensione facoltativa in standby.
 
+### Modello d'ordine e confronto onesto
+
+La prima versione del Tentativo C segnalava i path mai visti nel training. Quando gli attacchi sono stati resi «living off the land» (con `ATTACK_REALISTIC_MODE` in `config.env`, usando solo endpoint già presenti nel normale), il recall è crollato e sono comparsi falsi allarmi: quel vantaggio dipendeva dalla novità del percorso, non dall'ordine della sequenza. Una variante senza whitelist ha dato gli stessi numeri: il segnale residuo era la presenza o l'assenza dell'endpoint d'ingresso. Il lavoro è quindi passato a un modello d'ordine vero, senza n-grammi.
+
+Il primo modello d'ordine ha appreso prerequisiti e rango di prima visita per ogni endpoint, con conteggi assoluti o normalizzati per richieste. Non ha retto: le regressioni colpiscono le sessioni normali lunghe e i conteggi assoluti sono dominati dalla lunghezza della sessione. La variante che sommava la deviazione del volume sembrava vincente, ma il confronto ha mostrato un artefatto: la deviazione era bilaterale, quindi premiava le finestre quasi vuote tipiche degli attacchi lenti, e il recall ufficiale per episodio accetta qualsiasi IP del pool attaccante.
+
+Il modello che ha funzionato, `C-progressione`, segue l'idea delle slide sul flusso normale: dal training si apprendono gli endpoint d'ingresso (il primo path di ogni sessione) e gli endpoint interni (gli altri path del normale); una sessione esce dalla fase d'ingresso quando ha visitato `C_ORDER_MIN_INTERIOR` path interni distinti. Lo score di ogni finestra è il tempo trascorso dall'inizio della sessione finché resta in ingresso, zero quando è uscita; la soglia è il percentile di validazione `TC_VAL_PERCENTILE`, come per gli altri tentativi. Il modello non usa n-grammi né novità dei path, ogni allarme si spiega con due numeri (secondi in ingresso ed endpoint interni distinti) e il costo di calcolo è trascurabile.
+
+Oltre al recall ufficiale per episodio si riporta il `recall_stretto`, che richiede lo stesso IP dell'episodio: il primo accetta qualsiasi IP del pool attaccante e può gonfiare i risultati dei modelli a finestra. La tabella seguente è prodotta da `esperimenti/valuta_strategie.py` sulla campagna con path noti.
+
+<!-- TABELLA: results/esperimenti/progressione_realistico.md -->
+
 ## Valutazione
 
 Le tabelle seguenti sono generate da `src/valutazione.py` a partire dai risultati, mai scritte a mano. La valutazione confronta gli allarmi con ogni episodio del registro, riporta il ritardo di rilevamento e normalizza i falsi allarmi per ora di traffico normale; la granularità del conteggio è indicata in tabella.
@@ -52,6 +64,8 @@ Per ogni allarme `src/spiegazione.py` riporta timestamp, IP, richiesta, feature 
 - La scelta del modello avviene sul test, unico insieme con attacchi: questo limite è dichiarato esplicitamente.
 - La risoluzione temporale delle feature aggregate è la finestra scelta in `config.env`: episodi più brevi di una finestra non sono separabili.
 - Il container di consegna richiede rete in uscita in build e all'avvio.
+- Il modello di progressione assume che una sessione normale avanzi oltre la fase d'ingresso in breve tempo: un visitatore legittimo da una sola pagina potrebbe essere segnalato e un attaccante che visiti due endpoint interni normali prima di attaccare lo supera. È complementare agli altri rilevatori, non li sostituisce.
+- Il recall per episodio della regola D22 accetta qualsiasi IP del pool attaccante; il recall stretto (stesso IP dell'episodio) è riportato come diagnostica a parte.
 
 ## Riproducibilità
 

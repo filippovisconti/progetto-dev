@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import patch
 
 from esperimenti import c_flusso, valuta_strategie
+from src import valutazione
 from src.rilevatori_comuni import Allarme
 
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -231,6 +232,7 @@ class TestHarness(unittest.TestCase):
                 if riga["tentativo"] == "tentativo_c_sequenze"
             )
             self.assertEqual(float(riga_c["recall_episodio"]), 1.0)
+            self.assertEqual(float(riga_c["recall_stretto"]), 1.0)
 
             righe_md = md_path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(celle(righe_md[0]), list(valuta_strategie.COLONNE_MD))
@@ -244,6 +246,34 @@ class TestHarness(unittest.TestCase):
             stampato = output.getvalue()
             self.assertIn(str(root / "results" / "esperimenti" / "cli.csv"), stampato)
             self.assertIn(str(root / "results" / "esperimenti" / "cli.md"), stampato)
+
+    def test_recall_stretto_ip_esatto(self) -> None:
+        # Stesso prefisso ma IP diverso: D22 lo accetta, lo stretto no.
+        allarmi = [allarme(140, "10.55.2.99")]
+        self.assertEqual(
+            valutazione.recall_per_episodio(allarmi, EPISODI, CONFIG_TEST), 1.0
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio(
+                allarmi, EPISODI, CONFIG_TEST, ip_esatto=True
+            ),
+            0.0,
+        )
+        # Con IP esatto entrambi lo contano.
+        esatti = [allarme(140, "10.55.2.10")]
+        self.assertEqual(
+            valutazione.recall_per_episodio(esatti, EPISODI, CONFIG_TEST), 1.0
+        )
+        self.assertEqual(
+            valutazione.recall_per_episodio(
+                esatti, EPISODI, CONFIG_TEST, ip_esatto=True
+            ),
+            1.0,
+        )
+        with self.assertRaises(ValueError):
+            valutazione.recall_per_episodio(
+                esatti, [], CONFIG_TEST, ip_esatto=True
+            )
 
     def test_nome_obbligatorio(self) -> None:
         with patch.object(sys, "argv", ["valuta_strategie"]):
