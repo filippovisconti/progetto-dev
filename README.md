@@ -256,6 +256,22 @@ In `results/` scrive, per ogni coppia, un `sweep_<tentativo>_<parametro>.csv` e 
 serve a scegliere il punto di funzionamento prima della valutazione finale: non modifica le soglie
 usate sul test e non introduce numeri scritti a mano nella relazione.
 
+### Modello d'ordine (esperimento)
+
+`esperimenti/ordine.py` impara su `train` un ordine parziale dei path: prerequisiti con
+supporto `C_ORDER_SUPPORT` e rango tipico di prima visita con `C_ORDER_TOLERANCE`. Su
+`test` conta violazioni e regressioni, normalizzate per il numero di richieste della
+sessione IP (`violazioni / richieste`), e opzionalmente somma la deviazione robusta del
+conteggio per finestra. Non usa n-grammi né whitelist di path.
+
+```bash
+python3 -m esperimenti.valuta_strategie --nome <nome>
+```
+
+Scrive `results/esperimenti/<nome>.csv` e `.md` con tutti i rilevatori e il vincitore
+D22. La variante `C-ordine-rate+tasso` è quella che regge meglio sulla campagna con
+path noti; confronti e razionali in `results/esperimenti/confronto_ordine.md`.
+
 ## Rete e isolamento
 
 - Due reti Docker con `internal: true`: `lab_net` collega Nginx, Locust e attacker;
@@ -278,5 +294,7 @@ usate sul test e non introduce numeri scritti a mano nella relazione.
   (`ATTACK_REALISTIC_MODE=1`) il suo recall crolla da 1,000 a 0,269 e compaiono falsi
   allarmi: il confronto originario era un artefatto della novità dei path. Anche la
   variante senza whitelist (`esperimenti/c_flusso.py`) dà gli stessi numeri: il segnale
-  reale è la presenza dell'endpoint d'ingresso. Dettagli in
-  `results/esperimenti/confronto_strategie.md`.
+  reale è la presenza dell'endpoint d'ingresso. Il modello d'ordine in
+  `esperimenti/ordine.py` corregge il difetto (0 FA/ora, recall 0,942 con path noti):
+  dettagli in `results/esperimenti/confronto_ordine.md`. Rimane il limite dell'assenza
+  di session id: lo stato per IP è cumulativo per tutta la run.

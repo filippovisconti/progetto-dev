@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Harness di confronto: quattro tentativi baseline più la variante C-flusso."""
+"""Harness di confronto: quattro tentativi baseline e cinque varianti C."""
 from __future__ import annotations
 
 import argparse
 import csv
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-from esperimenti import c_flusso
+from esperimenti import c_flusso, ordine
 from src import (
     tentativo0_soglia,
     tentativo_a_caratteri,
@@ -56,13 +57,27 @@ _RILEVATORI: tuple[tuple[str, Any, bool], ...] = (
     ),
     # C-flusso è spiegabile per costruzione: due conteggi, nessun modello opaco.
     ("C-flusso", c_flusso, True),
+    # C-ordine è spiegabile per costruzione: prereq violati e regressioni,
+    # più il tasso di volume nella variante mista (sempre conteggi noti).
+    ("C-ordine", ordine, True),
+    # L'harness chiama `modulo.rileva`: la variante mista espone lo stesso
+    # nome con la funzione che somma anche il tasso di volume.
+    ("C-ordine+tasso", SimpleNamespace(rileva=ordine.rileva_con_tasso), True),
+    # Normalizzazione per richieste: i conteggi assoluti penalizzavano le
+    # sessioni lunghe, il tasso separa gli attacchi brevi ad alta deviazione.
+    ("C-ordine-rate", SimpleNamespace(rileva=ordine.rileva_rate), True),
+    (
+        "C-ordine-rate+tasso",
+        SimpleNamespace(rileva=ordine.rileva_rate_con_tasso),
+        True,
+    ),
 )
 
 
 def esegui(
     config: dict[str, str], root: Path
 ) -> dict[str, dict[str, Any]]:
-    """Carica train/val/test una sola volta e calcola le metriche dei 5 rilevatori."""
+    """Carica train/val/test una sola volta e calcola le metriche dei 9 rilevatori."""
     train = load_events("train", root).events
     val = load_events("val", root).events
     test = load_events("test", root).events
