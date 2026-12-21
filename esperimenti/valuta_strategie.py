@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Harness di confronto: quattro tentativi baseline e sei varianti C."""
+"""Harness di confronto: quattro tentativi baseline, sei varianti C e quattro fusioni B+C."""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from esperimenti import c_flusso, ordine
+from esperimenti import c_flusso, fusione, ordine
 from src import (
     tentativo0_soglia,
     tentativo_a_caratteri,
@@ -74,13 +74,19 @@ _RILEVATORI: tuple[tuple[str, Any, bool], ...] = (
         True,
     ),
     ("C-progressione", SimpleNamespace(rileva=ordine.rileva_progressione), True),
+    # Fusioni B+C: score binario e B è un modello opaco, quindi la fusione non
+    # è completamente spiegabile (nessun flag true arbitrario).
+    ("BC-AND", SimpleNamespace(rileva=fusione.rileva_bc_and), False),
+    ("BC-OR", SimpleNamespace(rileva=fusione.rileva_bc_or), False),
+    ("BC-prog-AND", SimpleNamespace(rileva=fusione.rileva_bc_prog_and), False),
+    ("BC-prog-OR", SimpleNamespace(rileva=fusione.rileva_bc_prog_or), False),
 )
 
 
 def esegui(
     config: dict[str, str], root: Path
 ) -> dict[str, dict[str, Any]]:
-    """Carica train/val/test una sola volta e calcola le metriche dei 10 rilevatori."""
+    """Carica train/val/test una sola volta e calcola le metriche dei 14 rilevatori."""
     train = load_events("train", root).events
     val = load_events("val", root).events
     test = load_events("test", root).events

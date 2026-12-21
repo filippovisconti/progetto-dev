@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Modello d'ordine per il Tentativo C: ordine parziale appreso, non n-grammi.
+"""Sequenza e progressione del flusso per il Tentativo C: ordine parziale appreso, non n-grammi.
 
 Da train apprendiamo, per IP, i path distinti in ordine di prima comparsa.
 Ne deriviamo i prerequisiti di ogni path e il suo rango mediano. In rilevamento

@@ -71,7 +71,7 @@ class Attack:
     attack_type: str
     category: str
     path: str
-    runner: str  # "http" oppure il nome del wrapper .sh
+    runner: str  # "http", wrapper .sh oppure runner .py delle challenge
     method: str = "GET"
     payload: str = ""
     # low-and-slow: più richieste ravvicinate con lo stesso IP, un solo episodio nel CSV.
@@ -82,6 +82,24 @@ class Attack:
 # ingresso, infine si sfruttano le vulnerabilità. I percorsi sono sempre relativi
 # a TARGET_URL; {id} è sostituito con l'ottetto dell'IP dell'attaccante.
 ATTACKS: tuple[Attack, ...] = (
+    # Challenge OWASP Juice Shop risolvibili via HTTP: partono presto in ogni run.
+    # Il runner Python usa solo l'origine di url (il path "/" è solo il default).
+    Attack(
+        "sfruttamento", "challenges", "juice-challenges-config", "info_disclosure",
+        "/", "challenges.py", payload="config",
+    ),
+    Attack(
+        "sfruttamento", "challenges", "juice-challenges-access", "broken_access",
+        "/", "challenges.py", payload="access",
+    ),
+    Attack(
+        "sfruttamento", "challenges", "juice-challenges-auth", "auth_failure",
+        "/", "challenges.py", payload="auth",
+    ),
+    Attack(
+        "sfruttamento", "challenges", "juice-challenges-injection", "sqli_union",
+        "/", "challenges.py", payload="injection",
+    ),
     Attack("ricognizione", "nikto", "ricognizione-nikto", "nikto", "", "nikto.sh"),
     # Seconda ricognizione Nikto su un sottopercorso: piu' volume senza aumentare
     # l'aggressivita' per scansione (il tetto wall-clock resta in config.env).
@@ -280,12 +298,18 @@ def _http(attack: Attack, url: str, ip: str, timeout: float) -> None:
 
 
 def _wrapper(attack: Attack, url: str, ip: str, timeout: float) -> None:
-    """Lancia lo scanner tramite il suo wrapper, che accetta solo TARGET_URL."""
-    command = [str(SCRIPT_DIR / attack.runner), url, ip]
-    if attack.runner == "ffuf.sh":
-        command.append(_env("WORDLIST_PATH"))
-    elif attack.runner == "sqlmap.sh":
-        command.append(attack.payload)
+    """Lancia lo scanner tramite il suo wrapper, che accetta solo TARGET_URL.
+
+    I runner Python (.py) sono challenge HTTP e ricevono url, ip e gruppo payload.
+    """
+    if attack.runner.endswith(".py"):
+        command = [sys.executable, str(SCRIPT_DIR / attack.runner), url, ip, attack.payload]
+    else:
+        command = [str(SCRIPT_DIR / attack.runner), url, ip]
+        if attack.runner == "ffuf.sh":
+            command.append(_env("WORDLIST_PATH"))
+        elif attack.runner == "sqlmap.sh":
+            command.append(attack.payload)
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test mirati al modello d'ordine: prerequisiti, regressioni, determinismo.
+"""Test mirati alla sequenza e progressione del flusso: prerequisiti, regressioni, determinismo.
 
 Usa solo sessioni sintetiche: nessuna lettura di data/ reali.
 """
@@ -325,7 +325,7 @@ class TestOrdine(unittest.TestCase):
         self.assertIn("C-ordine-rate", nomi)
         self.assertIn("C-ordine-rate+tasso", nomi)
         self.assertIn("C-progressione", nomi)
-        self.assertEqual(len(nomi), 10)
+        self.assertEqual(len(nomi), 14)
 
 
 if __name__ == "__main__":

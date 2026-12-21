@@ -103,8 +103,18 @@ Ogni riga di `data/registro_attacchi.csv` riporta inizio/fine UTC, IP del pool,
 strumento e categoria OWASP 2025. Ricostruire l'immagine con `00_prepara.sh` dopo
 una modifica ad `attacchi/`, altrimenti il container usa il codice precedente.
 Senza `RUN_PROFILE=dev` la run usa il profilo `prod` (30 minuti): la campagna
-copre 18 tipi di attacco distinti (16 storici più due episodi "slow" con parametri
-puliti e pause lunghe, `ATTACK_SLOW_*`) e termina 2 minuti prima della fine della run.
+copre 22 episodi distinti: 18 storici (16 più due episodi "slow" con parametri
+puliti e pause lunghe, `ATTACK_SLOW_*`) più quattro gruppi di challenge Juice Shop
+(`config`, `access`, `auth`, `injection`) eseguiti all'inizio di ogni ciclo.
+
+Le challenge sono in `attacchi/challenges.py`: implementano 24 soluzioni lato server
+prese dalla guida ufficiale (FTP/intranet, security policy, metrics, errori, backup,
+traduzioni, log, IDOR/cestino/feedback/redirect, credenziali note, reset password,
+JWT non firmato, SQLi, XSS persistente, NoSQL). Sono escluse le challenge che
+richiedono browser/DOM, blockchain, servizi esterni, interazioni UI o upload non
+riproducibili via HTTP. Lo script accetta `<url> <ip> <gruppo>`, usa solo l'origine
+interna, non segue redirect, invia `X-Forwarded-For` e legge il timeout da
+`CHALLENGE_TIMEOUT_SEC`. Tutte le richieste restano verso `nginx` nella rete interna.
 
 ### Dataset e release
 
@@ -256,9 +266,9 @@ In `results/` scrive, per ogni coppia, un `sweep_<tentativo>_<parametro>.csv` e 
 serve a scegliere il punto di funzionamento prima della valutazione finale: non modifica le soglie
 usate sul test e non introduce numeri scritti a mano nella relazione.
 
-### Modello d'ordine (esperimento)
+### Sequenza e progressione del flusso (esperimento)
 
-`esperimenti/ordine.py` contiene le varianti provate per un modello d'ordine senza
+`esperimenti/ordine.py` contiene le varianti provate per modellare la sequenza degli endpoint senza
 n-grammi:
 
 - **ordine parziale** (`C-ordine`, `C-ordine+tasso`, `C-ordine-rate`, `C-ordine-rate+tasso`):
@@ -282,6 +292,22 @@ Scrive `results/esperimenti/<nome>.csv` e `.md` con tutti i rilevatori, il recal
 e il `recall_stretto` (stesso IP dell'episodio), più il vincitore D22. La variante
 `C-progressione` è quella che regge meglio sulla campagna realistica con path noti;
 confronti e razionali in `results/esperimenti/confronto_progressione.md`.
+
+### Fusione B+C (quinto tentativo, esperimento)
+
+`esperimenti/fusione.py` combina gli allarmi a finestra di B e C sulla stessa coppia
+`(IP, finestra)`: **AND** tiene solo le finestre segnalate da entrambi, **OR** tiene
+l'unione senza duplicati. Ogni allarme fuso conserva feature e soglie dei
+componenti (gli score di B e C restano nelle feature, lo score fuso è binario); B resta
+un modello opaco, quindi la fusione non è dichiarata spiegabile.
+L'harness confronta le due politiche sia con il C ufficiale sia con `C-progressione`
+(`BC-AND`, `BC-OR`, `BC-prog-AND`, `BC-prog-OR`).
+
+L'OR eredita i falsi allarmi di B; l'AND con il C ufficiale non regge sulla campagna
+realistica; l'AND con `C-progressione` azzera i falsi allarmi di B ma non batte
+recall e costo di `C-progressione` da sola. Tabelle in
+`results/esperimenti/confronto_fusione.md` (campagne realistica e con path nuovi) e
+`results/esperimenti/fusione_*.csv`.
 
 ## Rete e isolamento
 
@@ -315,3 +341,12 @@ confronti e razionali in `results/esperimenti/confronto_progressione.md`.
 - Il recall D22 per episodio accetta qualsiasi IP del pool attaccante; il `recall_stretto`
   (stesso IP dell'episodio) è riportato come diagnostica nel harness: alcuni risultati
   sembrano migliori di quanto siano (per `C-ordine-rate+tasso` 0,942 contro 0,654).
+- Lo script delle challenge copre 24 soluzioni server-side su 120 della guida ufficiale:
+  le altre richiedono browser, blockchain, servizi esterni o interazioni UI. La verifica
+  di riconoscimento è stata fatta con una run `dev` di 2 minuti e 4 episodi challenge
+  (profilo diverso da `train`/`val`): C e `C-progressione` riconoscono gli episodi, B
+  non allarma in questa run breve. Una run `prod` completa con le challenge non è stata
+  rieseguita.
+- La fusione OR non migliora il budget perché eredita i falsi allarmi di B; l'AND con
+  `C-progressione` riduce i falsi allarmi di B ma costa più di `C-progressione` e ha
+  recall inferiore. `C-progressione` resta il riferimento sperimentale.

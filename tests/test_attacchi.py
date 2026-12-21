@@ -9,7 +9,10 @@ i test vengono saltati con un messaggio esplicito.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import csv
+import io
 import json
 import os
 import sys
@@ -20,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 # `requests` è installato nel container attacker ma non necessariamente sull'host
 # di test: si inietta uno stub minimo, perché le richieste reali sono sostituite.
@@ -31,7 +34,7 @@ except ModuleNotFoundError:
     _requests_stub.RequestException = RuntimeError  # type: ignore[attr-defined]
     sys.modules["requests"] = _requests_stub
 
-from attacchi import campagna
+from attacchi import campagna, challenges
 from tests.test_traffico import ip_pool, load_config, parse_utc
 
 # Colonne esatte del registro, nell'ordine previsto.
@@ -190,7 +193,7 @@ class CampagnaRealisticaTest(unittest.TestCase):
         """In modalità 1 ogni bersaglio usa un path presente nella lista di config."""
         with tempfile.TemporaryDirectory() as tmp:
             rows = self._esegui(tmp, "1")
-        self.assertGreaterEqual(len(rows), 18, "campagna incompleta")
+        self.assertGreaterEqual(len(rows), len(campagna.ATTACKS), "campagna incompleta")
         for number, row in enumerate(rows, start=2):
             path = urlsplit(row["bersaglio"]).path
             self.assertIn(path, self.paths, f"riga {number}: path {path!r} non nella lista")
@@ -232,6 +235,194 @@ class CampagnaRealisticaTest(unittest.TestCase):
             rows = self._esegui(tmp, "0")
         paths = {urlsplit(row["bersaglio"]).path for row in rows}
         self.assertIn("/FUZZ", paths, "modalità 0 ha perso il path ffuf storico")
+
+
+# Episodi challenge: gruppo payload, chiave categoria campagna e tipo attacco.
+CHALLENGE_ATTACKS = (
+    ("config", "info_disclosure", "juice-challenges-config"),
+    ("access", "broken_access", "juice-challenges-access"),
+    ("auth", "auth_failure", "juice-challenges-auth"),
+    ("injection", "sqli_union", "juice-challenges-injection"),
+)
+
+
+class ChallengeCampagnaTest(unittest.TestCase):
+    """Verifica integrazione degli episodi challenge nella campagna."""
+
+    def test_episodi_challenge_presenti(self) -> None:
+        by_type = {attack.attack_type: attack for attack in campagna.ATTACKS}
+        self.assertEqual(
+            [attack.attack_type for attack in campagna.ATTACKS[:4]],
+            [attack_type for _, _, attack_type in CHALLENGE_ATTACKS],
+        )
+        for group, category, attack_type in CHALLENGE_ATTACKS:
+            attack = by_type[attack_type]
+            self.assertEqual(attack.tool, "challenges")
+            self.assertEqual(attack.attack_type, attack_type)
+            self.assertEqual(attack.category, category)
+            self.assertEqual(attack.runner, "challenges.py")
+            self.assertEqual(attack.path, "/")
+            self.assertEqual(attack.payload, group)
+            self.assertIn(campagna.CATEGORY[attack.category], ALLOWED_CATEGORIES)
+
+    def test_wrapper_runner_python(self) -> None:
+        attack = next(item for item in campagna.ATTACKS if item.runner == "challenges.py")
+        completed = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(campagna.subprocess, "run", return_value=completed) as run:
+            campagna._wrapper(attack, "http://nginx:8080/path", "10.66.0.7", 12.0)
+        command = run.call_args.args[0]
+        self.assertEqual(command, [
+            sys.executable,
+            str(campagna.SCRIPT_DIR / "challenges.py"),
+            "http://nginx:8080/path",
+            "10.66.0.7",
+            attack.payload,
+        ])
+        self.assertTrue(run.call_args.kwargs["capture_output"])
+        self.assertTrue(run.call_args.kwargs["text"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 12.0)
+        self.assertFalse(run.call_args.kwargs["check"])
+
+    def test_execute_delega_wrapper(self) -> None:
+        attack = next(item for item in campagna.ATTACKS if item.runner == "challenges.py")
+        with mock.patch.object(campagna, "_wrapper") as wrapper:
+            campagna._execute(attack, "http://nginx:8080/", "10.66.0.7", 5.0)
+        wrapper.assert_called_once_with(attack, "http://nginx:8080/", "10.66.0.7", 5.0)
+
+
+def _fake_jwt() -> str:
+    header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').decode().rstrip("=")
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"email": "challenger@example.com"}).encode("utf-8")
+    ).decode().rstrip("=")
+    return f"{header}.{payload}.firma"
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int = 200, payload: Any = None, text: str = "") -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text
+
+    def json(self) -> Any:
+        if self._payload is None:
+            raise ValueError("risposta senza JSON")
+        return self._payload
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def request(self, method: str, url: str, **kwargs: Any) -> _FakeResponse:
+        self.calls.append({"method": method, "url": url, **kwargs})
+        path = urlsplit(url).path
+        if path == "/rest/captcha/":
+            return _FakeResponse(200, {"captchaId": 1, "captcha": "1+1", "answer": "2"})
+        if path == "/api/Users" and method == "POST":
+            return _FakeResponse(201, {"id": 1})
+        if path == "/rest/user/login" and method == "POST":
+            return _FakeResponse(200, {"authentication": {"token": _fake_jwt(), "bid": 2}})
+        if path == "/rest/user/security-question":
+            return _FakeResponse(200, {"question": {"id": 1, "question": "?"}})
+        if path == "/support/logs/":
+            return _FakeResponse(200, text='<a href="access.log.2026-01-01">log</a>')
+        return _FakeResponse(200, {})
+
+
+class ChallengesTest(unittest.TestCase):
+    """Verifica i gruppi HTTP delle challenge con sessioni finte, senza rete."""
+
+    TARGET = "http://nginx:8080/percorso/qualsiasi"
+    ORIGIN = "http://nginx:8080"
+    IP = "10.66.0.7"
+
+    def _esegui_gruppo(
+        self, group: str, timeout: str | None = "4.5",
+    ) -> tuple[int, _FakeSession, str]:
+        fake = _FakeSession()
+        env = {} if timeout is None else {"CHALLENGE_TIMEOUT_SEC": timeout}
+        stderr = io.StringIO()
+        with mock.patch.object(challenges, "_new_session", return_value=fake), \
+                mock.patch.dict(os.environ, env, clear=True), \
+                contextlib.redirect_stderr(stderr):
+            code = challenges.main([self.TARGET, self.IP, group])
+        return code, fake, stderr.getvalue()
+
+    def test_gruppi_solo_origine_xff_timeout_senza_redirect(self) -> None:
+        for group in challenges.GROUPS:
+            code, fake, stderr = self._esegui_gruppo(group)
+            self.assertEqual(code, 0, f"gruppo {group}: uscita {code}")
+            self.assertTrue(fake.calls, f"gruppo {group}: nessuna richiesta")
+            for call in fake.calls:
+                parts = urlsplit(call["url"])
+                self.assertEqual(f"{parts.scheme}://{parts.netloc}", self.ORIGIN)
+                self.assertEqual(call["headers"]["X-Forwarded-For"], self.IP)
+                self.assertIs(call["allow_redirects"], False)
+                self.assertEqual(call["timeout"], 4.5)
+            lines = stderr.strip().splitlines()
+            self.assertEqual(len(lines), len(challenges.GROUPS[group]))
+            for slug, _ in challenges.GROUPS[group]:
+                self.assertTrue(
+                    any(f"[challenges] {group}/{slug} status=" in line for line in lines),
+                    f"riga mancante per {group}/{slug}: {lines}",
+                )
+
+    def test_correzioni_live(self) -> None:
+        """Copre backup .md, campi new/repeat e UNION a 10 colonne."""
+        _, fake_config, _ = self._esegui_gruppo("config")
+        config_paths = [urlsplit(call["url"]).path for call in fake_config.calls]
+        self.assertIn("/ftp/package.json.bak%2500.md", config_paths)
+        self.assertNotIn("/ftp/package.json.bak%2500.adoc", config_paths)
+
+        _, fake_auth, _ = self._esegui_gruppo("auth")
+        reset_bodies = [
+            json.loads(call["data"])
+            for call in fake_auth.calls
+            if urlsplit(call["url"]).path == "/rest/user/reset-password"
+        ]
+        self.assertEqual(len(reset_bodies), 2)
+        for body in reset_bodies:
+            self.assertEqual(set(body), {"email", "answer", "new", "repeat"})
+            self.assertTrue(body["new"])
+            self.assertEqual(body["new"], body["repeat"])
+        answers = {body["email"]: body["answer"] for body in reset_bodies}
+        self.assertEqual(answers["bender@juice-sh.op"], "Stop'n'Drop")
+
+        _, fake_inj, _ = self._esegui_gruppo("injection")
+        queries = [
+            parse_qs(urlsplit(call["url"]).query)["q"][0]
+            for call in fake_inj.calls
+            if urlsplit(call["url"]).path == "/rest/products/search"
+        ]
+        self.assertTrue(any(
+            "SELECT id, email, password, '4', '5', '6', '7', '8', '9', '10' FROM Users--" in q
+            for q in queries
+        ))
+        self.assertTrue(any(
+            "SELECT sql, '2', '3', '4', '5', '6', '7', '8', '9', '10' FROM sqlite_master--" in q
+            for q in queries
+        ))
+
+    def test_argomenti_gruppo_e_timeout_invalidi(self) -> None:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertNotEqual(challenges.main([]), 0)
+            self.assertNotEqual(
+                challenges.main([self.TARGET, self.IP, "sconosciuto"]), 0,
+            )
+        self.assertIn("Uso:", stderr.getvalue())
+        self.assertIn("gruppo sconosciuto", stderr.getvalue())
+
+        code, fake, message = self._esegui_gruppo("config", timeout=None)
+        self.assertNotEqual(code, 0)
+        self.assertIn("CHALLENGE_TIMEOUT_SEC", message)
+        self.assertEqual(fake.calls, [])
+
+        code, fake, message = self._esegui_gruppo("config", timeout="non-un-numero")
+        self.assertNotEqual(code, 0)
+        self.assertIn("CHALLENGE_TIMEOUT_SEC", message)
+        self.assertEqual(fake.calls, [])
 
 
 if __name__ == "__main__":
