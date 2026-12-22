@@ -42,7 +42,7 @@ REQUIRED_LOG_FIELDS = {
     "body",
 }
 
-# Stessa sanificazione di scripts/verifica_log.py: Nginx può
+# Stessa sanificazione di src/strumenti/verifica_log.py: Nginx può
 # emettere escape non JSON come \xNN dentro $request_body/uri.
 HEX_ESCAPE_RE = re.compile(r"(?<!\\)\\x([0-9a-fA-F]{2})")
 
@@ -65,16 +65,26 @@ _TIMESPAN_RE = re.compile(r"([1-9][0-9]*)([smh])")
 
 
 def load_config(config_path: Path) -> dict[str, str]:
-    """Carica le coppie KEY=VALUE da config.env ignorando commenti e righe vuote."""
+    """Carica KEY=VALUE da config_path e dal sibling config.esperimento.env, se esiste.
+
+    Le chiavi del file indicato prevalgono in caso di conflitto.
+    """
     if not config_path.is_file():
         raise FileNotFoundError(f"File di configurazione non trovato: {config_path}")
+    paths = [config_path]
+    esperimento = config_path.with_name("config.esperimento.env")
+    if esperimento.is_file():
+        paths.append(esperimento)
     config: dict[str, str] = {}
-    for raw_line in config_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        config[key.strip()] = value.strip()
+    for path in paths:
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if path == config_path or key not in config:
+                config[key] = value.strip()
     return config
 
 

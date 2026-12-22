@@ -6,51 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/lib.sh
 . "$SCRIPT_DIR/lib.sh"
-NGINX_CONF="$ROOT_DIR/nginx/nginx.conf"
-
 cd "$ROOT_DIR"
-
-# Primo argomento di una direttiva attiva di nginx.conf (commenti esclusi).
-nginx_value() {
-    awk -v key="$1" '
-        /^[[:space:]]*#/ { next }
-        $1 == key {
-            value = $2
-            sub(/;$/, "", value)
-            print value
-            exit
-        }
-    ' "$NGINX_CONF"
-}
-
-# Converte un valore con suffisso k/m in byte (case sul suffisso, portabile BSD/GNU).
-size_to_bytes() {
-    local raw="$1" number multiplier
-    case "$raw" in
-        *k|*K) number="${raw%?}"; multiplier=1024 ;;
-        *m|*M) number="${raw%?}"; multiplier=1048576 ;;
-        *) number="$raw"; multiplier=1 ;;
-    esac
-    case "$number" in
-        ''|*[!0-9]*)
-            printf 'ERRORE: dimensione non valida "%s"\n' "$raw" >&2
-            return 1
-            ;;
-    esac
-    printf '%s\n' "$((number * multiplier))"
-}
-
-MISMATCHES=0
-
-check_match() {
-    # $1 etichetta, $2 valore atteso (config.env), $3 valore trovato, $4 file
-    if [ "$2" = "$3" ]; then
-        printf 'OK    %s = %s\n' "$1" "$2"
-    else
-        printf 'ERRORE %s: config.env=%s, %s=%s\n' "$1" "$2" "$4" "$3" >&2
-        MISMATCHES=$((MISMATCHES + 1))
-    fi
-}
 
 PLATFORM="$(read_config PLATFORM)"
 
@@ -91,53 +47,7 @@ else
 fi
 
 printf '[00_prepara] Confronto nginx/nginx.conf con config.env...\n'
-subnet_config="$(read_config DOCKER_INTERNAL_SUBNET)"
-subnet_nginx="$(nginx_value set_real_ip_from)"
-check_match "set_real_ip_from (DOCKER_INTERNAL_SUBNET)" "$subnet_config" "$subnet_nginx" "nginx/nginx.conf"
-
-port_config="$(read_config TARGET_PORT)"
-port_nginx="$(nginx_value listen)"
-check_match "listen (TARGET_PORT)" "$port_config" "$port_nginx" "nginx/nginx.conf"
-
-# Valore letterale della direttiva, non un parametro di config.env.
-real_ip_header="$(nginx_value real_ip_header)"
-if [ "$real_ip_header" = "X-Forwarded-For" ]; then
-    printf 'OK    real_ip_header = X-Forwarded-For\n'
-else
-    printf 'ERRORE real_ip_header: atteso X-Forwarded-For, nginx/nginx.conf=%s\n' "$real_ip_header" >&2
-    MISMATCHES=$((MISMATCHES + 1))
-fi
-
-buffer_config="$(read_config CLIENT_BODY_BUFFER_SIZE)"
-buffer_nginx="$(nginx_value client_body_buffer_size)"
-check_match "client_body_buffer_size (CLIENT_BODY_BUFFER_SIZE)" "$buffer_config" "$buffer_nginx" "nginx/nginx.conf"
-
-max_body_config="$(read_config CLIENT_MAX_BODY_SIZE)"
-max_body_nginx="$(nginx_value client_max_body_size)"
-check_match "client_max_body_size (CLIENT_MAX_BODY_SIZE)" "$max_body_config" "$max_body_nginx" "nginx/nginx.conf"
-
-access_log_config="$(read_config NGINX_ACCESS_LOG)"
-access_log_nginx="$(nginx_value access_log)"
-check_match "access_log (NGINX_ACCESS_LOG)" "$access_log_config" "$access_log_nginx" "nginx/nginx.conf"
-
-max_log_bytes="$(read_config MAX_BODY_LOG_BYTES)"
-buffer_bytes="$(size_to_bytes "$buffer_config")"
-nginx_buffer_bytes=""
-if [ -n "$buffer_nginx" ]; then
-    nginx_buffer_bytes="$(size_to_bytes "$buffer_nginx")"
-fi
-if [ "$buffer_bytes" = "$max_log_bytes" ] && [ "$nginx_buffer_bytes" = "$max_log_bytes" ]; then
-    printf 'OK    client_body_buffer_size = %s byte (MAX_BODY_LOG_BYTES)\n' "$buffer_bytes"
-else
-    printf 'ERRORE buffer: config.env CLIENT_BODY_BUFFER_SIZE=%s (%s byte), MAX_BODY_LOG_BYTES=%s byte, nginx/nginx.conf=%s (%s byte)\n' \
-        "$buffer_config" "$buffer_bytes" "$max_log_bytes" "$buffer_nginx" "$nginx_buffer_bytes" >&2
-    MISMATCHES=$((MISMATCHES + 1))
-fi
-
-if [ "$MISMATCHES" -ne 0 ]; then
-    printf 'ERRORE: %s divergenze tra config.env e nginx/nginx.conf; correggere prima di proseguire.\n' "$MISMATCHES" >&2
-    exit 1
-fi
+python3 -m src.strumenti.confronta_nginx
 
 VALUTAZIONE_IMAGE="$(read_config VALUTAZIONE_IMAGE)"
 printf '[00_prepara] Build immagine di valutazione %s...\n' "$VALUTAZIONE_IMAGE"

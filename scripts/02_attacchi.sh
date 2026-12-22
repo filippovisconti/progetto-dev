@@ -18,7 +18,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-# RUN_PROFILE può arrivare dalla shell (come in 01_genera_traffico.sh), altrimenti da config.env.
+# RUN_PROFILE può arrivare dalla shell (come in 01_genera_traffico.sh), altrimenti da config.esperimento.env.
 resolve_profile
 resolve_run "$1"
 if [ -z "$ATTACK_MODE" ]; then
@@ -28,7 +28,8 @@ fi
 
 RESULTS_DIR="$(read_config RESULTS_DIR)"
 DATA_DIR="$(read_config DATA_DIR)"
-ATTACKER_RESULTS_DIR="$(read_config ATTACKER_RESULTS_DIR)"
+# Directory dei risultati vista dal container attacker (volume locust_results).
+ATTACKER_RESULTS_DIR=/work/results
 ATTACK_MARGIN="$(read_config "ATTACK_END_MARGIN_$PROFILE_SUFFIX")"
 RUN_UPPER="$(printf '%s' "$RUN" | tr '[:lower:]' '[:upper:]')"
 ATTACK_SEED="$(read_config "SEED_ATTACK_$RUN_UPPER")"
@@ -43,19 +44,7 @@ if [ ! -f "$MANIFEST" ]; then
 fi
 
 # Deadline = planned_end_utc - margine, calcolata in Python (nessun `date -d`, portabile GNU/BSD).
-DEADLINE_UTC="$(python3 - "$MANIFEST" "$ATTACK_MARGIN" <<'PY'
-import json
-import sys
-from datetime import datetime, timedelta, timezone
-
-manifest_path, margin = sys.argv[1], int(sys.argv[2])
-with open(manifest_path, encoding="utf-8") as handle:
-    manifest = json.load(handle)
-planned_end = datetime.fromisoformat(manifest["planned_end_utc"].replace("Z", "+00:00"))
-deadline = (planned_end - timedelta(seconds=margin)).astimezone(timezone.utc)
-print(deadline.isoformat().replace("+00:00", "Z"))
-PY
-)"
+DEADLINE_UTC="$(python3 -m src.strumenti.manifest_traffico scadenza "$MANIFEST" "$ATTACK_MARGIN")"
 
 printf '[02_attacchi] Campagna %s (%s) verso nginx, deadline %s (profilo %s, margine %ss).\n' \
     "$RUN" "$ATTACK_MODE" "$DEADLINE_UTC" "$RUN_PROFILE" "$ATTACK_MARGIN"

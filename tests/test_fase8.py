@@ -14,7 +14,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-import scarica_dati
+from src import scarica_dati
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -47,7 +47,7 @@ class ScaricaDatiTest(unittest.TestCase):
         self.data_names = data_names
         self.results_names = results_names
         self.contents = {
-            name: f"contenuto sintetico di {name}\n".encode("utf-8")
+            name: f"contenuto sintetico di {name}\n".encode()
             for name in sorted(data_names | results_names)
         }
         rows = [

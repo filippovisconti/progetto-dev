@@ -6,6 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/lib.sh
 . "$SCRIPT_DIR/lib.sh"
+MANIFEST_TOOL="src.strumenti.manifest_traffico"
 cd "$ROOT_DIR"
 
 usage() {
@@ -17,7 +18,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-# RUN_PROFILE e RUN_DURATION possono arrivare da shell (prove brevi); altrimenti config.env.
+# RUN_PROFILE e RUN_DURATION possono arrivare da shell (prove brevi); altrimenti config.esperimento.env.
 resolve_profile
 resolve_run "$1"
 
@@ -28,25 +29,16 @@ else
 fi
 RUN_DURATION="${RUN_DURATION:-$(read_config "$DURATION_KEY")}"
 # I secondi servono per planned_end_utc e per la finestra della campagna; date -d non è portabile.
-DURATION_SEC="$(python3 - "$RUN_DURATION" <<'PY'
-import re
-import sys
-
-raw = sys.argv[1].strip()
-match = re.fullmatch(r"([1-9][0-9]*)([smh])", raw)
-if match is None:
-    sys.exit(f'ERRORE: durata non valida "{raw}" (attesi es. 60s, 2m, 1h)')
-multiplier = {"s": 1, "m": 60, "h": 3600}[match.group(2)]
-print(int(match.group(1)) * multiplier)
-PY
-)"
+DURATION_SEC="$(python3 -m "$MANIFEST_TOOL" durata "$RUN_DURATION")"
 
 RUN_UPPER="$(printf '%s' "$RUN" | tr '[:lower:]' '[:upper:]')"
 SEED="$(read_config "SEED_$RUN_UPPER")"
 USERS="$(read_config "LOCUST_USERS_$PROFILE_SUFFIX")"
-SPAWN_RATE="$(read_config LOCUST_SPAWN_RATE)"
-READINESS_TIMEOUT_SEC="$(read_config READINESS_TIMEOUT_SEC)"
-READINESS_POLL_SEC="$(read_config READINESS_POLL_SEC)"
+# Costanti locali dello script (non più in config.env): attesa readiness e spawn-rate Locust.
+READINESS_TIMEOUT_SEC=180
+READINESS_POLL_SEC=2
+LOCUST_SPAWN_RATE=2
+SPAWN_RATE="$LOCUST_SPAWN_RATE"
 TARGET_URL="$(read_config TARGET_URL)"
 ACCESS_LOG="$(read_config NGINX_ACCESS_LOG)"
 DATA_DIR="$(read_config DATA_DIR)"
@@ -84,28 +76,8 @@ finalize_run() {
     if [ "$RUN_STARTED" != "1" ]; then
         return 0
     fi
-    python3 - "$MANIFEST" <<'PY'
-import json
-import sys
-from datetime import datetime, timezone
-
-path = sys.argv[1]
-with open(path, encoding="utf-8") as handle:
-    manifest = json.load(handle)
-manifest["end_run_utc"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump(manifest, handle, indent=2)
-    handle.write("\n")
-PY
-    if [ "$(docker inspect -f '{{.State.Running}}' nginx 2>/dev/null || true)" = "true" ]; then
-        if docker exec nginx cat "$ACCESS_LOG" > "$ROOT_DIR/$DATA_DIR/$LOG_FILE"; then
-            printf 'OK    log Nginx copiato in %s/%s\n' "$DATA_DIR" "$LOG_FILE"
-        else
-            printf 'ATTENZIONE: copia del log Nginx fallita.\n' >&2
-        fi
-    else
-        printf 'ATTENZIONE: container nginx non attivo, log non copiato.\n' >&2
-    fi
+    python3 -m "$MANIFEST_TOOL" finalizza "$MANIFEST" nginx "$ACCESS_LOG" \
+        "$ROOT_DIR/$DATA_DIR/$LOG_FILE" "$DATA_DIR/$LOG_FILE"
 }
 
 cleanup() {
@@ -128,43 +100,13 @@ trap cleanup EXIT INT TERM
 wait_for_target() {
     printf '[01_genera_traffico] Attesa readiness di %s (max %ss)...\n' "$TARGET_URL" "$READINESS_TIMEOUT_SEC"
     docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
-        --entrypoint python locust - "$TARGET_URL" "$READINESS_TIMEOUT_SEC" "$READINESS_POLL_SEC" <<'PY'
-import sys
-import time
-import urllib.error
-import urllib.request
-
-url, timeout, poll = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-deadline = time.monotonic() + timeout
-last_error = "nessun tentativo"
-while time.monotonic() < deadline:
-    try:
-        with urllib.request.urlopen(url, timeout=5) as response:
-            if response.getcode() < 500:
-                print(f"OK    {url} -> HTTP {response.getcode()}")
-                sys.exit(0)
-    except (urllib.error.URLError, OSError) as exc:
-        last_error = str(exc)
-    time.sleep(poll)
-sys.exit(f"ERRORE: {url} non pronto entro {timeout:.0f}s (ultimo errore: {last_error})")
-PY
+        --entrypoint python locust - "$TARGET_URL" "$READINESS_TIMEOUT_SEC" "$READINESS_POLL_SEC" \
+        < "$ROOT_DIR/src/strumenti/attendi_nginx.py"
 }
 
 # Attende start_run_utc + ATTACK_START_DELAY_*: la finestra si misura dal manifest.
 sleep_until_attack() {
-    python3 - "$MANIFEST" "$ATTACK_DELAY" <<'PY'
-import json
-import sys
-import time
-from datetime import datetime
-
-with open(sys.argv[1], encoding="utf-8") as handle:
-    manifest = json.load(handle)
-start = datetime.fromisoformat(manifest["start_run_utc"].replace("Z", "+00:00"))
-remaining = start.timestamp() + int(sys.argv[2]) - time.time()
-if remaining > 0:
-    time.sleep(remaining)
-PY
+    python3 -m "$MANIFEST_TOOL" attendi "$MANIFEST" "$ATTACK_DELAY"
 }
 
 printf '[01_genera_traffico] Run %s — profilo %s, durata %s (%ss), seed %s, utenti %s, spawn-rate %s.\n' \
@@ -186,25 +128,8 @@ docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps
     --user root --entrypoint sh locust -c 'chown -R locust:locust /results'
 
 mkdir -p "$ROOT_DIR/$RESULTS_DIR" "$ROOT_DIR/$DATA_DIR"
-python3 - "$MANIFEST" "$RUN" "$RUN_PROFILE" "$SEED" "$USERS" "$DURATION_SEC" <<'PY'
-import json
-import sys
-from datetime import datetime, timedelta, timezone
-
-manifest_path, run, profile, seed, users, duration = sys.argv[1:7]
-start = datetime.now(timezone.utc)
-payload = {
-    "run": run,
-    "profile": profile,
-    "seed": int(seed),
-    "users": int(users),
-    "start_run_utc": start.isoformat().replace("+00:00", "Z"),
-    "planned_end_utc": (start + timedelta(seconds=int(duration))).isoformat().replace("+00:00", "Z"),
-}
-with open(manifest_path, "w", encoding="utf-8") as handle:
-    json.dump(payload, handle, indent=2)
-    handle.write("\n")
-PY
+python3 -m "$MANIFEST_TOOL" crea \
+    "$MANIFEST" "$RUN" "$RUN_PROFILE" "$SEED" "$USERS" "$DURATION_SEC"
 RUN_STARTED=1
 printf 'OK    manifest %s/%s\n' "$RESULTS_DIR" "$(basename "$MANIFEST")"
 

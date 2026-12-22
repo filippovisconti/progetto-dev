@@ -29,7 +29,7 @@ cd "$ROOT_DIR"
 RESULTS_DIR="$(read_config RESULTS_DIR)"
 
 printf '==> Download degli asset della release e verifica delle impronte\n'
-python3 scarica_dati.py
+python3 -m src.scarica_dati
 
 printf '==> Valutazione, addestramento e spiegazione degli allarmi\n'
 python3 -m src.valutazione
