@@ -97,7 +97,7 @@ def finalize_run(
     close_manifest(manifest_path)
     inspect = subprocess.run(
         ["docker", "inspect", "-f", "{{.State.Running}}", container],
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
         stderr=subprocess.DEVNULL,
         check=False,
