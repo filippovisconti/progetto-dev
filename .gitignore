@@ -207,7 +207,8 @@ pyrightconfig.json
 .LSOverride
 
 # Icon must end with two \r
-Icon
+Icon
+
 
 # Thumbnails
 ._*
@@ -240,3 +241,4 @@ results/*
 !data/.gitkeep
 !results/.gitkeep
 registro_attacchi.csv
+paper_anomaly_detection.pdf

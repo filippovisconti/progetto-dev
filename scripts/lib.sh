@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Helper condivisi dagli script lanciati sull'host (si sorgono, non si eseguono):
-# percorsi del progetto e unico punto di lettura di config.env.
+# percorsi del progetto e unico punto di lettura di config.env e
+# config.esperimento.env (chiavi disgiunte).
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     printf 'ERRORE: scripts/lib.sh va sorgato da bash, non eseguito.\n' >&2
@@ -10,13 +11,20 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_FILE="$ROOT_DIR/config.env"
+CONFIG_ESPERIMENTO_FILE="$ROOT_DIR/config.esperimento.env"
 
-# read_config <chiave>: valore esatto da config.env, commenti e righe vuote ignorati.
+# read_config <chiave>: valore esatto da config.env o config.esperimento.env,
+# commenti e righe vuote ignorati.
 read_config() {
     local key="$1"
     local value
     if [ -z "${CONFIG_FILE:-}" ] || [ ! -f "$CONFIG_FILE" ]; then
         printf 'ERRORE: config.env non trovato: %s\n' "${CONFIG_FILE:-<non impostato>}" >&2
+        return 1
+    fi
+    if [ -z "${CONFIG_ESPERIMENTO_FILE:-}" ] || [ ! -f "$CONFIG_ESPERIMENTO_FILE" ]; then
+        printf 'ERRORE: config.esperimento.env non trovato: %s\n' \
+            "${CONFIG_ESPERIMENTO_FILE:-<non impostato>}" >&2
         return 1
     fi
     value="$(awk -F= -v key="$key" '
@@ -26,9 +34,10 @@ read_config() {
             print
             exit
         }
-    ' "$CONFIG_FILE")"
+    ' "$CONFIG_FILE" "$CONFIG_ESPERIMENTO_FILE")"
     if [ -z "$value" ]; then
-        printf 'ERRORE: parametro %s mancante o vuoto in %s\n' "$key" "$CONFIG_FILE" >&2
+        printf 'ERRORE: parametro %s mancante o vuoto in %s e %s\n' \
+            "$key" "$CONFIG_FILE" "$CONFIG_ESPERIMENTO_FILE" >&2
         return 1
     fi
     printf '%s\n' "$value"

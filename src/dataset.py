@@ -13,10 +13,12 @@ import json
 import re
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
+
+from src.impostazioni import DEFAULTS
 
 # Nginx può emettere escape \xNN non validi in JSON dentro URI/body: vanno
 # convertiti in \u00NN PRIMA di json.loads, non dopo.
@@ -61,8 +63,8 @@ class Window:
     events: list[dict[str, Any]]
 
 
-def load_config(path: Path) -> dict[str, str]:
-    """Legge coppie CHIAVE=VALORE da config.env, ignorando commenti e righe vuote."""
+def _parse_config_file(path: Path) -> dict[str, str]:
+    """Legge coppie CHIAVE=VALORE ignorando commenti e righe vuote."""
     config: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         text = line.strip()
@@ -70,6 +72,19 @@ def load_config(path: Path) -> dict[str, str]:
             continue
         key, _, value = text.partition("=")
         config[key.strip()] = value.strip().strip('"').strip("'")
+    return config
+
+
+def load_config(path: Path) -> dict[str, str]:
+    """Carica la configurazione con precedenza crescente:
+    default di `src/impostazioni.py` -> sibling `config.esperimento.env` (se esiste)
+    -> file `path`. Commenti, righe vuote e apici esterni sono gestiti come prima.
+    """
+    config = dict(DEFAULTS)
+    sibling = path.parent / "config.esperimento.env"
+    if sibling.is_file():
+        config.update(_parse_config_file(sibling))
+    config.update(_parse_config_file(path))
     return config
 
 
@@ -83,7 +98,7 @@ def parse_duration(raw: str) -> int:
 
 def parse_utc(raw: Any) -> datetime:
     """Interpreta un timestamp ISO e verifica che sia rigorosamente UTC."""
-    parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    parsed = datetime.fromisoformat(str(raw))
     if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
         raise ValueError(f"timestamp non UTC: {raw!r}")
     return parsed
@@ -156,8 +171,7 @@ def _normalize_event(
 ) -> dict[str, Any]:
     """Normalizza una riga JSON: UTC, IP, cast, URI e body."""
     ip = str(raw.get("ip", ""))
-    if ip.startswith("::ffff:"):  # prefisso IPv4-mapped di Nginx, non è un IP distinto.
-        ip = ip[len("::ffff:") :]
+    ip = ip.removeprefix("::ffff:")
     raw_uri = str(raw.get("uri", ""))
     parts = urlsplit(raw_uri)
     path, path_percent = decode_component(parts.path, max_decode_passes)

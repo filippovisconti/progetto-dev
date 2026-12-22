@@ -18,13 +18,13 @@ REPORT = ROOT / "relazione_compilata.md"
 def main() -> int:
     config = load_config(ROOT / "config.env")
     if "MAX_REPORT_WORDS" not in config:
-        raise KeyError("MAX_REPORT_WORDS mancante in config.env")
+        raise KeyError("MAX_REPORT_WORDS mancante nella configurazione")
     limite = int(config["MAX_REPORT_WORDS"])
 
     percorso = Path(sys.argv[1]) if len(sys.argv) > 1 else REPORT
     testo = percorso.read_text(encoding="utf-8")
     testo = re.sub(r"<!--.*?-->", " ", testo, flags=re.DOTALL)
-    testo = re.split(r"^#{1,6}\s+(?:Appendici|Riferimenti)\b", testo, maxsplit=1, flags=re.M)[0]
+    testo = re.split(r"^#{1,6}\s+(?:Appendici|Riferimenti)\b", testo, maxsplit=1, flags=re.MULTILINE)[0]
     result = subprocess.run(
         ["wc", "-w"], input=testo, text=True, capture_output=True, check=True
     )

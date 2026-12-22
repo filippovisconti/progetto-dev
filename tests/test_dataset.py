@@ -14,7 +14,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +64,10 @@ class DatasetTest(unittest.TestCase):
         (self.root / "data").mkdir()
         (self.root / "results").mkdir()
         shutil.copy(REPO_ROOT / "config.env", self.root / "config.env")
+        shutil.copy(
+            REPO_ROOT / "config.esperimento.env",
+            self.root / "config.esperimento.env",
+        )
         (self.root / "results" / "run_train.json").write_text(
             json.dumps({"run": "train", "profile": "dev", "start_run_utc": START_UTC}),
             encoding="utf-8",
@@ -128,7 +132,7 @@ class DatasetTest(unittest.TestCase):
         result, _ = self._load()
         event = self._by_id(result, "late")
         self.assertEqual(
-            event["timestamp_utc"], datetime(2026, 12, 19, 10, 0, 11, tzinfo=timezone.utc)
+            event["timestamp_utc"], datetime(2026, 12, 19, 10, 0, 11, tzinfo=UTC)
         )
         self.assertEqual(event["timestamp_utc"].utcoffset(), timedelta(0))
 
@@ -148,7 +152,7 @@ class DatasetTest(unittest.TestCase):
         self.assertNotIn("warm", ids)
         warmup = load_config(self.root / "config.env")["WARMUP_DURATION_DEV"]
         seconds = int(warmup.rstrip("smh"))
-        cutoff = datetime(2026, 12, 19, 10, 0, seconds, tzinfo=timezone.utc)
+        cutoff = datetime(2026, 12, 19, 10, 0, seconds, tzinfo=UTC)
         self.assertTrue(all(event["timestamp_utc"] >= cutoff for event in result.events))
 
     def test_ordinamento_deterministico(self) -> None:
@@ -211,7 +215,7 @@ class DatasetTest(unittest.TestCase):
         self.assertEqual(lista_run(config, "RUNS_TEST"), ["test1", "test2", "test3"])
         self.assertEqual(lista_run(config, "RUNS_CHALLENGE"), ["challenge"])
         warmup = config["WARMUP_DURATION_DEV"]
-        cutoff = datetime(2026, 12, 19, 10, 0, int(warmup.rstrip("smh")), tzinfo=timezone.utc)
+        cutoff = datetime(2026, 12, 19, 10, 0, int(warmup.rstrip("smh")), tzinfo=UTC)
         for run in ("test1", "test2", "challenge"):
             (self.root / "results" / f"run_{run}.json").write_text(
                 json.dumps(
