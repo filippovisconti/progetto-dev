@@ -90,6 +90,7 @@ def _matrix_episode(
     seed: int,
     known_paths: tuple[str, ...],
     scan_paths: tuple[str, ...],
+    richieste: int,
 ) -> Episodio:
     """Costruisce un episodio della matrice applicando le leve della difficoltà."""
     rng = random.Random(f"{seed}:matrice:{famiglia}:{difficolta}:{occurrence}")
@@ -103,9 +104,8 @@ def _matrix_episode(
     history = not known_slow
     shared_ip = known_slow
     slow = known_slow
-    richieste = 2 if facade else (3 if media else 5)
-    # Il numero di richieste slow viene poi allineato da campagna.py ad
-    # ATTACK_SLOW_REQUESTS; qui resta il ritmo di burst/moderato.
+    # Richieste per difficoltà lette da config.env: burst facile, moderato
+    # media, low-and-slow difficile con pause brevi configurate a parte.
     tool = "requests"
     runner = "http"
     method = "GET"
@@ -204,18 +204,18 @@ def _matrix_episode(
     )
 
 
-def _episodi_per_cella(explicit: int | None) -> int:
-    """Legge EPISODI_PER_CELLA da argomento o ambiente, senza default cablato."""
+def _env_positive_int(name: str, explicit: int | None = None, *, minimum: int = 1) -> int:
+    """Legge un intero positivo da argomento o ambiente, senza default cablato."""
     if explicit is None:
-        raw = os.environ.get("EPISODI_PER_CELLA", "").strip()
+        raw = os.environ.get(name, "").strip()
         if not raw:
-            raise RuntimeError("variabile d'ambiente mancante o vuota: EPISODI_PER_CELLA")
+            raise RuntimeError(f"variabile d'ambiente mancante o vuota: {name}")
         try:
             explicit = int(raw)
         except ValueError as exc:
-            raise RuntimeError(f"EPISODI_PER_CELLA non intero: {raw!r}") from exc
-    if explicit < 1:
-        raise RuntimeError(f"EPISODI_PER_CELLA deve essere >= 1: {explicit}")
+            raise RuntimeError(f"{name} non intero: {raw!r}") from exc
+    if explicit < minimum:
+        raise RuntimeError(f"{name} deve essere >= {minimum}: {explicit}")
     return explicit
 
 
@@ -229,9 +229,16 @@ def episodi_matriz(
     """Genera gli episodi deterministici (4 famiglie × 3 difficoltà × episodi)."""
     known = tuple(known_paths) or DEFAULT_KNOWN_PATHS
     scan = tuple(scan_paths) or DEFAULT_SCAN_PATHS
-    count = _episodi_per_cella(episodi_per_cella)
+    count = _env_positive_int("EPISODI_PER_CELLA", episodi_per_cella)
+    richieste = {
+        "facile": _env_positive_int("ATTACK_EASY_REQUESTS"),
+        "media": _env_positive_int("ATTACK_MEDIA_REQUESTS"),
+        "difficile": _env_positive_int("ATTACK_SLOW_REQUESTS", minimum=2),
+    }
     return [
-        _matrix_episode(famiglia, difficolta, occurrence, seed, known, scan)
+        _matrix_episode(
+            famiglia, difficolta, occurrence, seed, known, scan, richieste[difficolta]
+        )
         for famiglia in FAMIGLIE
         for difficolta in DIFFICOLTA
         for occurrence in range(1, count + 1)

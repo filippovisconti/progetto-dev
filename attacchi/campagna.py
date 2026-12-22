@@ -25,7 +25,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -478,7 +477,7 @@ def _episode_tool_budget(episode: varianti.Episodio, challenge_timeout: float) -
 def _required_for_episode(
     episode: varianti.Episodio,
     *,
-    slow_requests: int,
+    history_requests: int,
     max_pause: float,
     slow_max: float,
     locust_wait_max: float,
@@ -487,7 +486,7 @@ def _required_for_episode(
     """Tetto deterministico di un singolo episodio (pause + limite strumento)."""
     total = 0.0
     if episode.history:
-        total += max(0, slow_requests - 1) * locust_wait_max
+        total += max(0, history_requests - 1) * locust_wait_max
     if episode.runner == "http":
         count = max(1, episode.richieste)
         if episode.slow:
@@ -502,7 +501,7 @@ def _required_for_episode(
 def _required_seconds(
     episodes: Sequence[varianti.Episodio],
     *,
-    slow_requests: int,
+    history_requests: int,
     max_pause: float,
     slow_max: float,
     locust_wait_max: float,
@@ -512,7 +511,7 @@ def _required_seconds(
     return sum(
         _required_for_episode(
             episode,
-            slow_requests=slow_requests,
+            history_requests=history_requests,
             max_pause=max_pause,
             slow_max=slow_max,
             locust_wait_max=locust_wait_max,
@@ -608,9 +607,9 @@ def main() -> None:
     seed = _env_int("SEED_ATTACK")
     deadline = _parse_deadline(_env("ATTACK_DEADLINE_UTC"))
     base_url = _env("TARGET_URL").rstrip("/")
-    slow_requests = _env_int("ATTACK_SLOW_REQUESTS")
-    if slow_requests < 2:
-        raise RuntimeError(f"ATTACK_SLOW_REQUESTS deve essere >= 2: {slow_requests}")
+    history_requests = _env_int("ATTACK_HISTORY_REQUESTS")
+    if history_requests < 1:
+        raise RuntimeError(f"ATTACK_HISTORY_REQUESTS deve essere >= 1: {history_requests}")
     min_pause = _env_float("ATTACK_MIN_PAUSE_SEC")
     max_pause = _env_float("ATTACK_MAX_PAUSE_SEC")
     slow_min = _env_float("ATTACK_SLOW_MIN_PAUSE_SEC")
@@ -631,10 +630,6 @@ def main() -> None:
             _scan_paths(),
             episodi_per_cella=_env_int("EPISODI_PER_CELLA"),
         )
-        # Il ritmo low-and-slow usa il numero di richieste da config.env.
-        episodes = [
-            replace(ep, richieste=slow_requests) if ep.slow else ep for ep in episodes
-        ]
     else:
         episodes = varianti.episodi_challenge(run, seed)
 
@@ -643,7 +638,7 @@ def main() -> None:
     costs = [
         _required_for_episode(
             episode,
-            slow_requests=slow_requests,
+            history_requests=history_requests,
             max_pause=max_pause,
             slow_max=slow_max,
             locust_wait_max=locust_wait_max,
@@ -658,7 +653,7 @@ def main() -> None:
             costs = [
                 _required_for_episode(
                     episode,
-                    slow_requests=slow_requests,
+                    history_requests=history_requests,
                     max_pause=max_pause,
                     slow_max=slow_max,
                     locust_wait_max=locust_wait_max,
@@ -691,7 +686,7 @@ def main() -> None:
             remaining = (deadline - _utc_now()).total_seconds()
             episode_need = _required_for_episode(
                 episode,
-                slow_requests=slow_requests,
+                history_requests=history_requests,
                 max_pause=max_pause,
                 slow_max=slow_max,
                 locust_wait_max=locust_wait_max,
@@ -704,7 +699,7 @@ def main() -> None:
                 )
             rng = random.Random(f"{seed}:pause:{episode.id_episodio}")
             if episode.history:
-                _benign_history(known_paths, base_url, ip, slow_requests, rng)
+                _benign_history(known_paths, base_url, ip, history_requests, rng)
             start = _utc_now()
             url = f"{base_url}{episode.path}"
             user_agent = _episode_ua(run, episode)

@@ -16,11 +16,11 @@ import io
 import json
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import types
 import unittest
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -61,8 +61,27 @@ ALLOWED_CATEGORIES = {
 }
 
 
+PROPOSED_CONFIG = {
+    # Valori proposti nel report per il potenziamento richieste (attesa @infra su config.env).
+    "ATTACK_EASY_REQUESTS": "60",
+    "ATTACK_MEDIA_REQUESTS": "60",
+    "ATTACK_SLOW_REQUESTS": "60",
+    "ATTACK_HISTORY_REQUESTS": "5",
+    "ATTACK_MIN_PAUSE_SEC": "0.5",
+    "ATTACK_MAX_PAUSE_SEC": "1.5",
+    "ATTACK_SLOW_MIN_PAUSE_SEC": "1",
+    "ATTACK_SLOW_MAX_PAUSE_SEC": "3",
+    "NIKTO_MAX_DURATION_SEC": "60",
+    "SQLMAP_MAX_DURATION_SEC": "20",
+    "CHALLENGE_REPEATS": "5",
+}
+
+
 def _config() -> dict[str, str]:
-    return load_config(Path(__file__).resolve().parent.parent / "config.env")
+    config = load_config(Path(__file__).resolve().parent.parent / "config.env")
+    if "ATTACK_EASY_REQUESTS" not in config:
+        config.update(PROPOSED_CONFIG)
+    return config
 
 
 class _Clock:
@@ -96,6 +115,9 @@ class VariantiTest(unittest.TestCase):
     def setUp(self) -> None:
         self.config = _config()
         self.episodi = int(self.config["EPISODI_PER_CELLA"])
+        patcher = mock.patch.dict(os.environ, self.config, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_matrice_36_celle_e_leve(self) -> None:
         episodes = varianti.episodi_matriz(
@@ -137,6 +159,18 @@ class VariantiTest(unittest.TestCase):
             varianti.episodi_matriz("test1", 411, episodi_per_cella=self.episodi),
         )
 
+    def test_richieste_per_difficolta_da_config(self) -> None:
+        episodes = varianti.episodi_matriz(
+            "test1", 411, episodi_per_cella=self.episodi
+        )
+        expected = {
+            "facile": int(self.config["ATTACK_EASY_REQUESTS"]),
+            "media": int(self.config["ATTACK_MEDIA_REQUESTS"]),
+            "difficile": int(self.config["ATTACK_SLOW_REQUESTS"]),
+        }
+        for episode in episodes:
+            self.assertEqual(episode.richieste, expected[episode.difficolta])
+
     def test_challenge_24_una_volta(self) -> None:
         episodes = varianti.episodi_challenge("challenge", 414)
         self.assertEqual(len(episodes), 24)
@@ -155,6 +189,9 @@ class CampagnaTest(unittest.TestCase):
         self.cidr = self.config["IP_POOL_CIDR"]
         self.episodi = int(self.config["EPISODI_PER_CELLA"])
         self.active = ["10.55.1.10", "10.55.1.11"]
+        patcher = mock.patch.dict(os.environ, self.config, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _run(
         self,
@@ -351,9 +388,9 @@ class CampagnaTest(unittest.TestCase):
                 mock.patch.object(campagna, "_pause"):
             campagna._benign_history(
                 known, "http://nginx:8080", "10.55.1.10",
-                int(self.config["ATTACK_SLOW_REQUESTS"]), random.Random(1),
+                int(self.config["ATTACK_HISTORY_REQUESTS"]), random.Random(1),
             )
-        self.assertEqual(len(calls), int(self.config["ATTACK_SLOW_REQUESTS"]))
+        self.assertEqual(len(calls), int(self.config["ATTACK_HISTORY_REQUESTS"]))
         for url, headers in calls:
             self.assertEqual(headers.get("X-Forwarded-For"), "10.55.1.10")
             self.assertNotIn("User-Agent", headers)
@@ -362,24 +399,21 @@ class CampagnaTest(unittest.TestCase):
 
     def test_finestra_run_copre_tutti_gli_episodi(self) -> None:
         kwargs = {
-            "slow_requests": int(self.config["ATTACK_SLOW_REQUESTS"]),
+            "history_requests": int(self.config["ATTACK_HISTORY_REQUESTS"]),
             "max_pause": float(self.config["ATTACK_MAX_PAUSE_SEC"]),
             "slow_max": float(self.config["ATTACK_SLOW_MAX_PAUSE_SEC"]),
             "locust_wait_max": float(self.config["LOCUST_WAIT_MAX_SEC"]),
             "challenge_timeout": float(self.config["CHALLENGE_TIMEOUT_SEC"]),
         }
-        matrix = [
-            replace(episode, richieste=kwargs["slow_requests"]) if episode.slow else episode
-            for episode in varianti.episodi_matriz(
+        with mock.patch.dict(os.environ, self.config, clear=True):
+            matrix = varianti.episodi_matriz(
                 "test1", 411, episodi_per_cella=self.episodi
             )
-        ]
-        window_test = (
-            parse_timespan_seconds(self.config["RUN_DURATION_TEST"])
-            - int(self.config["ATTACK_START_DELAY_PROD"])
-            - int(self.config["ATTACK_END_MARGIN_PROD"])
-        )
-        with mock.patch.dict(os.environ, self.config, clear=True):
+            window_test = (
+                parse_timespan_seconds(self.config["RUN_DURATION_TEST"])
+                - int(self.config["ATTACK_START_DELAY_PROD"])
+                - int(self.config["ATTACK_END_MARGIN_PROD"])
+            )
             self.assertLessEqual(campagna._required_seconds(matrix, **kwargs), window_test)
             window_challenge = (
                 parse_timespan_seconds(self.config["RUN_DURATION_CHALLENGE"])
@@ -400,6 +434,51 @@ def _fake_jwt() -> str:
         json.dumps({"email": "challenger@example.com"}).encode("utf-8")
     ).decode().rstrip("=")
     return f"{header}.{payload}.firma"
+
+
+class NiktoScriptTest(unittest.TestCase):
+    """nikto.sh invia sempre XFF e non lascia probe TRACE/PROPFIND senza header."""
+
+    def test_esclude_httpoptions_e_invia_xff(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        script = root / "attacchi" / "nikto.sh"
+        required = {
+            "TARGET_URL": "http://nginx:8080",
+            "NIKTO_MAX_DURATION_SEC": "60",
+            "NIKTO_PAUSE_SEC": "1",
+            "ATTACK_USER_AGENT": "cyberai-attack/test1/e1",
+        }
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            fake_timeout = fake_bin / "timeout"
+            fake_timeout.write_text(
+                "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"$NIKTO_ARGS_FILE\"\n"
+            )
+            fake_timeout.chmod(0o755)
+            args_file = tmp / "args.txt"
+            env = dict(required)
+            env["PATH"] = f"{fake_bin}:{os.environ['PATH']}"
+            env["NIKTO_ARGS_FILE"] = str(args_file)
+            result = subprocess.run(
+                [str(script), "http://nginx:8080/rest/products/search/", "10.55.1.10"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = args_file.read_text().splitlines()
+            self.assertEqual(args[args.index("@@DEFAULT;-httpoptions") - 1], "-Plugins")
+            self.assertIn("X-Forwarded-For: 10.55.1.10", args)
+            self.assertEqual(args[args.index("X-Forwarded-For: 10.55.1.10") - 1], "-Add-header")
+            # Senza IP attaccante lo script rifiuta di partire (mai richieste senza XFF).
+            env.pop("NIKTO_ARGS_FILE")
+            args_file.unlink()
+            result = subprocess.run(
+                [str(script), "http://nginx:8080/rest/products/search/"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(args_file.exists())
 
 
 class _FakeResponse:
@@ -444,10 +523,12 @@ class ChallengesTest(unittest.TestCase):
     def _esegui_gruppo(
         self, group: str, timeout: str | None = "4.5",
         *, slug: str | None = None, log_path: str | None = None,
-        user_agent: str | None = None,
+        user_agent: str | None = None, repeats: str | None = "1",
     ) -> tuple[int, _FakeSession, str]:
         fake = _FakeSession()
         env: dict[str, str] = {} if timeout is None else {"CHALLENGE_TIMEOUT_SEC": timeout}
+        if repeats is not None:
+            env["CHALLENGE_REPEATS"] = repeats
         if log_path:
             env["CHALLENGE_REQUEST_LOG_FILE"] = log_path
         if user_agent:
@@ -490,6 +571,24 @@ class ChallengesTest(unittest.TestCase):
             self.assertEqual(rows[0]["ip"], self.IP)
             parse_utc(rows[0]["timestamp_utc"])
             self.assertIn("config/metrics", stderr)
+
+    def test_ripetizione_challenge_da_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = str(Path(tmp) / "richieste.csv")
+            code, fake, _ = self._esegui_gruppo(
+                "config", slug="metrics", log_path=log_path, repeats="3"
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(len(fake.calls), 3)
+            rows = list(csv.DictReader(Path(log_path).open()))
+            self.assertEqual(len(rows), 3)
+        code, fake, message = self._esegui_gruppo("config", repeats=None)
+        self.assertNotEqual(code, 0)
+        self.assertIn("CHALLENGE_REPEATS", message)
+        self.assertEqual(fake.calls, [])
+        code, fake, message = self._esegui_gruppo("config", repeats="0")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(fake.calls, [])
 
     def test_argomenti_e_timeout_invalidi(self) -> None:
         stderr = io.StringIO()
