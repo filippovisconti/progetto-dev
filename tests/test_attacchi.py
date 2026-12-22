@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import csv
+import importlib.util
 import io
 import json
 import os
@@ -21,22 +22,22 @@ import sys
 import tempfile
 import types
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-try:
-    import requests  # noqa: F401
-except ModuleNotFoundError:
+if importlib.util.find_spec("requests") is None:
     _stub = types.ModuleType("requests")
     _stub.RequestException = RuntimeError  # type: ignore[attr-defined]
-    _stub.get = _stub.post = _stub.delete = _stub.put = lambda *a, **k: None  # type: ignore[attr-defined]
+    _stub.get = _stub.post = _stub.delete = _stub.put = lambda *a, **k: None
     _stub.Session = object  # type: ignore[attr-defined]
     sys.modules["requests"] = _stub
 
-from attacchi import campagna, challenges, varianti
+from src.attacchi import challenges, varianti
+from src.attacchi.campagna_lib import episodi, impostazioni, piano, strumenti
+from src.attacchi.challenges_lib import trasporto
 from tests.test_traffico import load_config, parse_timespan_seconds, parse_utc
 
 ATTACK_COLUMNS = [
@@ -88,11 +89,16 @@ class _Clock:
     """Clock finto che avanza di un secondo a ogni lettura."""
 
     def __init__(self, start: datetime | None = None) -> None:
-        self.now = start or datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+        self.now = start or datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
 
     def __call__(self) -> datetime:
         self.now += timedelta(seconds=1)
         return self.now
+
+
+def _csv_rows(path: Path) -> list[dict[str, str]]:
+    with path.open(encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
 
 
 def _pool_file(tmp: Path, run: str, ips: list[str]) -> Path:
@@ -159,6 +165,35 @@ class VariantiTest(unittest.TestCase):
             varianti.episodi_matriz("test1", 411, episodi_per_cella=self.episodi),
         )
 
+    def test_variazioni_http_uniche_e_deterministiche(self) -> None:
+        for run, seed in (("test1", 411), ("test2", 412), ("test3", 413)):
+            episodes = varianti.episodi_matriz(
+                run, seed, episodi_per_cella=self.episodi
+            )
+            self.assertEqual(
+                episodes,
+                varianti.episodi_matriz(run, seed, episodi_per_cella=self.episodi),
+            )
+            self.assertTrue(any(e.runner == "http" for e in episodes))
+            for episode in episodes:
+                if episode.runner != "http":
+                    self.assertEqual(episode.variazioni, ())
+                    continue
+                self.assertEqual(len(episode.variazioni), episode.richieste)
+                self.assertEqual(
+                    episode.variazioni[0], (episode.path, episode.payload)
+                )
+                self.assertEqual(
+                    len(set(episode.variazioni)),
+                    episode.richieste,
+                    f"{run}: coppie duplicate in {episode.id_episodio}",
+                )
+                for path, _ in episode.variazioni:
+                    self.assertTrue(path.startswith("/"))
+                    self.assertNotIn("://", path)
+        for episode in varianti.episodi_challenge("challenge", 414):
+            self.assertEqual(episode.variazioni, ())
+
     def test_richieste_per_difficolta_da_config(self) -> None:
         episodes = varianti.episodi_matriz(
             "test1", 411, episodi_per_cella=self.episodi
@@ -170,6 +205,41 @@ class VariantiTest(unittest.TestCase):
         }
         for episode in episodes:
             self.assertEqual(episode.richieste, expected[episode.difficolta])
+
+    @staticmethod
+    def _signature(episode: varianti.Episodio) -> tuple[Any, ...]:
+        return (
+            episode.famiglia,
+            episode.difficolta,
+            episode.strumento,
+            episode.method,
+            episode.path,
+            episode.payload,
+            episode.runner,
+        )
+
+    def test_varianti_uniche_tre_semi(self) -> None:
+        signatures: list[tuple[Any, ...]] = []
+        for run, seed in (("test1", 411), ("test2", 412), ("test3", 413)):
+            episodes = varianti.episodi_matriz(
+                run, seed, episodi_per_cella=self.episodi
+            )
+            self.assertEqual(
+                episodes,
+                varianti.episodi_matriz(run, seed, episodi_per_cella=self.episodi),
+            )
+            self.assertEqual(len(episodes), 36)
+            seed_signatures = [self._signature(episode) for episode in episodes]
+            self.assertEqual(len(set(seed_signatures)), 36)
+            signatures.extend(seed_signatures)
+            for episode in episodes:
+                self.assertTrue(episode.path.startswith("/"))
+                self.assertNotIn("://", episode.path)
+                if episode.famiglia == "autenticazione":
+                    self.assertTrue(json.loads(episode.payload))
+                elif episode.famiglia == "injection" and episode.difficolta == "difficile":
+                    self.assertIn(json.loads(episode.payload)["rating"], range(1, 6))
+        self.assertEqual(len(set(signatures)), 108)
 
     def test_challenge_24_una_volta(self) -> None:
         episodes = varianti.episodi_challenge("challenge", 414)
@@ -212,7 +282,9 @@ class CampagnaTest(unittest.TestCase):
             "RUN_SEED": str(seed),
             "SEED_ATTACK": str(seed),
             "ATTACK_MODE": mode,
-            "ATTACK_DEADLINE_UTC": campagna._stamp(clock.now + timedelta(seconds=seconds)),
+            "ATTACK_DEADLINE_UTC": impostazioni._stamp(
+                clock.now + timedelta(seconds=seconds)
+            ),
             "ATTACK_OUT_DIR": str(tmp),
         })
         if pool_path is not None:
@@ -220,23 +292,23 @@ class CampagnaTest(unittest.TestCase):
         else:
             env.pop("IP_POOL_PATH", None)
         benign_calls: list[tuple[Any, ...]] = []
-        with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(campagna, "_utc_now", new=clock), \
-                mock.patch.object(campagna, "_pause", new=lambda *a, **k: None), \
-                mock.patch.object(campagna, "_benign_history", new=lambda *a, **k: benign_calls.append(a)), \
-                mock.patch.object(campagna, "_execute", new=lambda *a, **k: None):
-            campagna.main()
+        with mock.patch.dict(os.environ, env, clear=True):
+            piano.main(
+                utc_now=clock,
+                benign_history=lambda *a, **k: benign_calls.append(a),
+                execute=lambda *a, **k: None,
+            )
         return clock, benign_calls
 
     def test_matrice_prod_completa(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_name:
             tmp = Path(tmp_name)
             pool = _pool_file(tmp, "test1", self.active)
-            clock, benign_calls = self._run(
+            _clock, benign_calls = self._run(
                 mode="matrice", run="test1", seed=411, tmp=tmp, pool_path=pool
             )
-            attack = list(csv.DictReader((tmp / "registro_attacchi_test1.csv").open()))
-            requests_rows = list(csv.DictReader((tmp / "registro_richieste_test1.csv").open()))
+            attack = _csv_rows(tmp / "registro_attacchi_test1.csv")
+            requests_rows = _csv_rows(tmp / "registro_richieste_test1.csv")
         self.assertEqual(len(attack), 36)
         self.assertEqual(list(attack[0]), ATTACK_COLUMNS)
         self.assertEqual(list(requests_rows[0]), REQUEST_COLUMNS)
@@ -265,6 +337,59 @@ class CampagnaTest(unittest.TestCase):
         self.assertTrue(all(row["user_agent"] in uas for row in requests_rows))
         self.assertTrue(all(row["metodo"] in {"GET", "POST", "DELETE"} for row in requests_rows))
 
+    def test_http_episode_varia_richieste_e_registro(self) -> None:
+        episode = next(
+            e
+            for e in varianti.episodi_matriz(
+                "test1", 411, episodi_per_cella=self.episodi
+            )
+            if e.runner == "http"
+            and e.famiglia == "injection"
+            and e.difficolta == "facile"
+        )
+        sent: list[tuple[str, str, str]] = []
+
+        def fake_send(
+            method: str,
+            url: str,
+            ip: str,
+            timeout: float,
+            user_agent: str = "",
+            payload: str = "",
+        ) -> None:
+            sent.append((method, url, payload))
+
+        base_url = self.config["TARGET_URL"]
+        rows: list[tuple[str, str, str, str, str]] = []
+        ticks = iter(range(1000))
+        start = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
+
+        def fake_now() -> datetime:
+            return start + timedelta(seconds=next(ticks))
+
+        with mock.patch.object(episodi, "_send_http", side_effect=fake_send), \
+                mock.patch.object(episodi, "_pause"), \
+                mock.patch.object(episodi, "_utc_now", side_effect=fake_now):
+            episodi._http_episode(
+                episode,
+                f"{base_url}{episode.path}",
+                "10.55.1.10",
+                "cyberai-attack/test1/e1",
+                random.Random(1),
+                rows,
+                100.0,
+            )
+        self.assertEqual(len(sent), episode.richieste)
+        self.assertEqual(len(rows), episode.richieste)
+        self.assertEqual(len(set(rows)), episode.richieste)
+        for (method, url, payload), (path, expected_payload) in zip(
+            sent, episode.variazioni
+        ):
+            self.assertEqual(method, episode.method)
+            self.assertEqual(url, f"{base_url}{path}")
+            self.assertEqual(payload, expected_payload)
+        self.assertEqual(len({row[3] for row in rows}), episode.richieste)
+
     def test_challenge_24_una_volta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_name:
             tmp = Path(tmp_name)
@@ -272,8 +397,8 @@ class CampagnaTest(unittest.TestCase):
             self._run(
                 mode="challenge", run="challenge", seed=414, tmp=tmp, pool_path=pool
             )
-            attack = list(csv.DictReader((tmp / "registro_attacchi_challenge.csv").open()))
-            requests_rows = list(csv.DictReader((tmp / "registro_richieste_challenge.csv").open()))
+            attack = _csv_rows(tmp / "registro_attacchi_challenge.csv")
+            requests_rows = _csv_rows(tmp / "registro_richieste_challenge.csv")
         self.assertEqual(len(attack), 24)
         self.assertEqual(len({row["id_episodio"] for row in attack}), 24)
         self.assertTrue(all(row["difficolta"] == "challenge" for row in attack))
@@ -291,18 +416,20 @@ class CampagnaTest(unittest.TestCase):
                 "RUN_PROFILE": "dev",
                 "SEED_ATTACK": "411",
                 "ATTACK_MODE": "matrice",
-                "ATTACK_DEADLINE_UTC": campagna._stamp(clock.now + timedelta(seconds=260)),
+                "ATTACK_DEADLINE_UTC": impostazioni._stamp(
+                    clock.now + timedelta(seconds=260)
+                ),
                 "ATTACK_OUT_DIR": str(tmp),
             })
             stderr = io.StringIO()
             with mock.patch.dict(os.environ, env, clear=True), \
-                    mock.patch.object(campagna, "_utc_now", new=clock), \
-                    mock.patch.object(campagna, "_pause", new=lambda *a, **k: None), \
-                    mock.patch.object(campagna, "_benign_history", new=lambda *a, **k: None), \
-                    mock.patch.object(campagna, "_execute", new=lambda *a, **k: None), \
                     contextlib.redirect_stderr(stderr):
-                campagna.main()
-            rows = list(csv.DictReader((tmp / "registro_attacchi_test1.csv").open()))
+                piano.main(
+                    utc_now=clock,
+                    benign_history=lambda *a, **k: None,
+                    execute=lambda *a, **k: None,
+                )
+            rows = _csv_rows(tmp / "registro_attacchi_test1.csv")
         self.assertLess(len(rows), 36)
         self.assertGreater(len(rows), 0)
         self.assertIn("DEVIZIONE dev", stderr.getvalue())
@@ -317,13 +444,14 @@ class CampagnaTest(unittest.TestCase):
                 "RUN_PROFILE": "prod",
                 "SEED_ATTACK": "411",
                 "ATTACK_MODE": "matrice",
-                "ATTACK_DEADLINE_UTC": campagna._stamp(clock.now + timedelta(seconds=200)),
+                "ATTACK_DEADLINE_UTC": impostazioni._stamp(
+                    clock.now + timedelta(seconds=200)
+                ),
                 "ATTACK_OUT_DIR": str(tmp),
             })
             with mock.patch.dict(os.environ, env, clear=True), \
-                    mock.patch.object(campagna, "_utc_now", new=clock), \
                     self.assertRaises(RuntimeError) as raised:
-                campagna.main()
+                piano.main(utc_now=clock)
             self.assertIn("richiesti", str(raised.exception))
             self.assertIn("disponibili", str(raised.exception))
             self.assertFalse((tmp / "registro_attacchi_test1.csv").exists())
@@ -335,13 +463,20 @@ class CampagnaTest(unittest.TestCase):
         )
         completed = mock.Mock(returncode=0, stdout="", stderr="")
         sink: list[tuple[str, str, str, str, str]] = []
-        with mock.patch.object(campagna.subprocess, "run", return_value=completed) as run:
-            campagna._wrapper(
+        with mock.patch.object(strumenti.subprocess, "run", return_value=completed) as run:
+            strumenti._wrapper(
                 episode, "http://nginx:8080/", "10.55.1.10", 5.0,
                 "cyberai-attack/challenge/c1", sink,
             )
         command = run.call_args.args[0]
-        self.assertEqual(command[:3], [sys.executable, str(campagna.SCRIPT_DIR / "challenges.py"), "http://nginx:8080/"])
+        self.assertEqual(
+            command[:3],
+            [
+                sys.executable,
+                str(impostazioni.SCRIPT_DIR / "challenges.py"),
+                "http://nginx:8080/",
+            ],
+        )
         self.assertEqual(command[3:], ["10.55.1.10", "config", episode.challenge_slug])
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["ATTACK_USER_AGENT"], "cyberai-attack/challenge/c1")
@@ -356,8 +491,8 @@ class CampagnaTest(unittest.TestCase):
         completed = mock.Mock(returncode=0, stdout="", stderr="")
         sink: list[tuple[str, str, str, str, str]] = []
         with mock.patch.dict(os.environ, self.config, clear=True), \
-                mock.patch.object(campagna.subprocess, "run", return_value=completed) as run:
-            campagna._wrapper(
+                mock.patch.object(strumenti.subprocess, "run", return_value=completed) as run:
+            strumenti._wrapper(
                 episode, "http://nginx:8080/rest/products/search?q=FUZZ",
                 "10.55.1.10", 5.0, "cyberai-attack/test1/x", sink,
             )
@@ -366,8 +501,8 @@ class CampagnaTest(unittest.TestCase):
         self.assertEqual(len(sink), 1)
 
     def test_send_http_forza_ua_e_xff(self) -> None:
-        with mock.patch.object(campagna.requests, "get") as get:
-            campagna._send_http(
+        with mock.patch.object(episodi.requests, "get") as get:
+            episodi._send_http(
                 "GET", "http://nginx:8080/rest/products/search?q=x",
                 "10.55.1.10", 5.0, user_agent="cyberai-attack/test1/e1",
             )
@@ -384,9 +519,9 @@ class CampagnaTest(unittest.TestCase):
             return mock.Mock(status_code=200)
 
         with mock.patch.dict(os.environ, self.config, clear=True), \
-                mock.patch.object(campagna.requests, "get", side_effect=fake_get), \
-                mock.patch.object(campagna, "_pause"):
-            campagna._benign_history(
+                mock.patch.object(episodi.requests, "get", side_effect=fake_get), \
+                mock.patch.object(episodi, "_pause"):
+            episodi._benign_history(
                 known, "http://nginx:8080", "10.55.1.10",
                 int(self.config["ATTACK_HISTORY_REQUESTS"]), random.Random(1),
             )
@@ -414,14 +549,16 @@ class CampagnaTest(unittest.TestCase):
                 - int(self.config["ATTACK_START_DELAY_PROD"])
                 - int(self.config["ATTACK_END_MARGIN_PROD"])
             )
-            self.assertLessEqual(campagna._required_seconds(matrix, **kwargs), window_test)
+            self.assertLessEqual(
+                strumenti._required_seconds(matrix, **kwargs), window_test
+            )
             window_challenge = (
                 parse_timespan_seconds(self.config["RUN_DURATION_CHALLENGE"])
                 - int(self.config["ATTACK_START_DELAY_PROD"])
                 - int(self.config["ATTACK_END_MARGIN_PROD"])
             )
             self.assertLessEqual(
-                campagna._required_seconds(
+                strumenti._required_seconds(
                     varianti.episodi_challenge("challenge", 414), **kwargs
                 ),
                 window_challenge,
@@ -441,7 +578,7 @@ class NiktoScriptTest(unittest.TestCase):
 
     def test_esclude_httpoptions_e_invia_xff(self) -> None:
         root = Path(__file__).resolve().parent.parent
-        script = root / "attacchi" / "nikto.sh"
+        script = root / "src" / "attacchi" / "nikto.sh"
         required = {
             "TARGET_URL": "http://nginx:8080",
             "NIKTO_MAX_DURATION_SEC": "60",
@@ -463,7 +600,7 @@ class NiktoScriptTest(unittest.TestCase):
             env["NIKTO_ARGS_FILE"] = str(args_file)
             result = subprocess.run(
                 [str(script), "http://nginx:8080/rest/products/search/", "10.55.1.10"],
-                env=env, capture_output=True, text=True,
+                env=env, capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             args = args_file.read_text().splitlines()
@@ -475,7 +612,7 @@ class NiktoScriptTest(unittest.TestCase):
             args_file.unlink()
             result = subprocess.run(
                 [str(script), "http://nginx:8080/rest/products/search/"],
-                env=env, capture_output=True, text=True,
+                env=env, capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 2)
             self.assertFalse(args_file.exists())
@@ -535,7 +672,7 @@ class ChallengesTest(unittest.TestCase):
             env["ATTACK_USER_AGENT"] = user_agent
         stderr = io.StringIO()
         argv = [self.TARGET, self.IP, group] + ([slug] if slug else [])
-        with mock.patch.object(challenges, "_new_session", return_value=fake), \
+        with mock.patch.object(trasporto, "_new_session", return_value=fake), \
                 mock.patch.dict(os.environ, env, clear=True), \
                 contextlib.redirect_stderr(stderr):
             code = challenges.main(argv)
@@ -563,7 +700,8 @@ class ChallengesTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(len(fake.calls), 1)
             self.assertEqual(fake.calls[0]["headers"]["User-Agent"], ua)
-            rows = list(csv.DictReader(Path(log_path).open()))
+            with Path(log_path).open(encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
             self.assertEqual(list(rows[0]), REQUEST_COLUMNS)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["user_agent"], ua)
@@ -580,7 +718,8 @@ class ChallengesTest(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             self.assertEqual(len(fake.calls), 3)
-            rows = list(csv.DictReader(Path(log_path).open()))
+            with Path(log_path).open(encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
             self.assertEqual(len(rows), 3)
         code, fake, message = self._esegui_gruppo("config", repeats=None)
         self.assertNotEqual(code, 0)

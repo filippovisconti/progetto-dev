@@ -23,7 +23,7 @@ RUN git clone --depth 1 --branch "${NIKTO_TAG}" https://github.com/sullo/nikto.g
   && git clone --depth 1 --branch "${SQLMAP_TAG}" https://github.com/sqlmapproject/sqlmap.git /opt/sqlmap
 
 RUN pip install --no-cache-dir "requests==${REQUESTS_VERSION}"
-COPY attacchi/ /opt/campagna/
+COPY src/attacchi/ /opt/campagna/
 # /work/out è il punto di mount del volume attacker_out: lo assegnamo a lab
 # affinché una volume appena creato erediti i permessi di scrittura dell'utente non root.
 RUN useradd -m lab \
