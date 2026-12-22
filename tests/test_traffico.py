@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Controllo di uscita del traffico generato: manifest, log e distribuzione delle run.
 
-Valida i prodotti delle tre run `train`, `val`, `test` generati da
-`scripts/01_genera_traffico.sh`: `results/run_<run>.json` e `data/<run>_nginx.log`.
+Valida i prodotti delle run `train`, `val`, `test1`, `test2`, `test3` e
+`challenge` generate da `scripts/01_genera_traffico.sh`:
+`results/run_<run>.json` e `data/<run>_nginx.log`. Il pool IP resta nel volume
+`locust_results` (D26): qui si verifica che ogni IP del log stia in
+`IP_POOL_CIDR` e che il traffico normale non porti l'UA d'attacco (D27).
 
 Eseguibile con:
     python3 -m unittest tests/test_traffico.py
@@ -14,6 +17,7 @@ se ne manca solo una parte fallisce elencando i file assenti, perché la generaz
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import unittest
@@ -22,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-RUNS = ("train", "val", "test")
+RUNS = ("train", "val", "test1", "test2", "test3", "challenge")
 
 # Campi scritti da nginx/log_format.conf: ogni riga del log deve averli tutti.
 REQUIRED_LOG_FIELDS = {
@@ -91,9 +95,22 @@ def parse_utc(raw: Any) -> datetime:
     return parsed
 
 
-def ip_pool(prefix: str, start: int, end: int) -> set[str]:
-    """Costruisce il pool di IP simulati PREFIX.START..END."""
-    return {f"{prefix}.{octet}" for octet in range(start, end + 1)}
+def pattern_file(pattern: str, run: str) -> str:
+    """Sostituisce <run> nel pattern di config.env."""
+    return str(pattern).replace("<run>", run)
+
+
+def duration_key(run: str, profile: str) -> str:
+    """Chiave config.env della durata attesa per una run."""
+    if profile == "dev":
+        return "RUN_DURATION_DEV"
+    if run == "train":
+        return "RUN_DURATION_TRAIN"
+    if run == "val":
+        return "RUN_DURATION_VAL"
+    if run.startswith("test"):
+        return "RUN_DURATION_TEST"
+    return "RUN_DURATION_CHALLENGE"
 
 
 def load_log(path: Path) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
@@ -130,16 +147,26 @@ class TrafficoTest(unittest.TestCase):
 
         artifacts = {
             run: (
-                cls.results_dir / f"run_{run}.json",
-                cls.data_dir / f"{cls.config[f'{run.upper()}_LOG_FILE']}",
+                cls.results_dir / pattern_file(cls.config["MANIFEST_FILE_PATTERN"], run),
+                cls.data_dir / pattern_file(cls.config["LOG_FILE_PATTERN"], run),
             )
             for run in RUNS
         }
+        if not any(
+            any(path.is_file() for path in artifacts[run])
+            for run in ("test1", "test2", "test3", "challenge")
+        ):
+            raise unittest.SkipTest(
+                "artefatti D25–D30 assenti (nessuna run test1..3/challenge): "
+                "esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
+            )
         all_missing = all(not any(path.is_file() for path in paths) for paths in artifacts.values())
         if all_missing:
             raise unittest.SkipTest(
-                "artefatti Fase 2 assenti: esegui prima scripts/01_genera_traffico.sh train|val|test"
+                "artefatti Fase 2 assenti: esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
             )
+
+        cls.network = ipaddress.ip_network(cls.config["IP_POOL_CIDR"], strict=False)
 
         for run, (manifest_path, log_path) in artifacts.items():
             missing = [str(path.relative_to(cls.root)) for path in (manifest_path, log_path) if not path.is_file()]
@@ -151,17 +178,6 @@ class TrafficoTest(unittest.TestCase):
             except json.JSONDecodeError as exc:
                 cls.manifest_errors[run] = f"JSON non valido in {manifest_path.name}: {exc}"
             cls.entries[run], cls.invalid_lines[run] = load_log(log_path)
-
-        cls.locust_ips = ip_pool(
-            cls.config["LOCUST_IP_PREFIX"],
-            int(cls.config["LOCUST_IP_START"]),
-            int(cls.config["LOCUST_IP_END"]),
-        )
-        cls.attacker_ips = ip_pool(
-            cls.config["ATTACKER_IP_PREFIX"],
-            int(cls.config["ATTACKER_IP_START"]),
-            int(cls.config["ATTACKER_IP_END"]),
-        )
 
     # --- Helper che falliscono con messaggi chiari ---------------------------
 
@@ -184,6 +200,14 @@ class TrafficoTest(unittest.TestCase):
         if run in self.manifest_errors:
             self.fail(f"run {run}: {self.manifest_errors[run]}")
         return self.entries[run]
+
+    def _normal_entries(self, run: str) -> list[dict[str, Any]]:
+        # D27: gli episodi d'attacco portano l'UA dedicato; la storia benigna no.
+        return [
+            entry
+            for entry in self._entries(run)
+            if not str(entry.get("user_agent", "")).startswith("cyberai-attack/")
+        ]
 
     def _utc(self, raw: Any, context: str) -> datetime:
         try:
@@ -229,7 +253,7 @@ class TrafficoTest(unittest.TestCase):
                 self.assertLessEqual(
                     start, end, f"run {run}: start_run_utc ({start}) successivo a end_run_utc ({end})"
                 )
-                expected = parse_timespan_seconds(self.config[f"RUN_DURATION_{profile.upper()}"])
+                expected = parse_timespan_seconds(self.config[duration_key(run, profile)])
                 actual = (planned_end - start).total_seconds()
                 self.assertAlmostEqual(
                     actual,
@@ -237,7 +261,7 @@ class TrafficoTest(unittest.TestCase):
                     delta=DURATION_TOLERANCE_SEC,
                     msg=(
                         f"run {run}: planned_end - start = {actual:.0f}s, "
-                        f"atteso {expected}s da RUN_DURATION_{profile.upper()}"
+                        f"atteso {expected}s da {duration_key(run, profile)}"
                     ),
                 )
 
@@ -281,20 +305,24 @@ class TrafficoTest(unittest.TestCase):
         for run in RUNS:
             with self.subTest(run=run):
                 entries = self._entries(run)
-                # La run di test ospiterà anche la campagna attacker.
-                allowed = self.locust_ips | (self.attacker_ips if run == "test" else set())
-                unexpected = sorted(
-                    {entry.get("ip") for entry in entries if entry.get("ip") not in allowed}
-                )
+                invalid: list[Any] = []
+                for entry in entries:
+                    raw = entry.get("ip")
+                    try:
+                        if ipaddress.ip_address(str(raw)) not in self.network:
+                            invalid.append(raw)
+                    except ValueError:
+                        invalid.append(raw)
                 self.assertFalse(
-                    unexpected,
-                    f"run {run}: IP fuori dai pool ammessi {unexpected[:5]}",
+                    invalid, f"run {run}: IP fuori da IP_POOL_CIDR {invalid[:5]}"
                 )
-                distinct_locust = {entry.get("ip") for entry in entries} & self.locust_ips
+                distinct_normal = {
+                    entry.get("ip") for entry in self._normal_entries(run)
+                }
                 self.assertGreaterEqual(
-                    len(distinct_locust),
+                    len(distinct_normal),
                     MIN_DISTINCT_LOCUST_IPS,
-                    f"run {run}: solo {len(distinct_locust)} IP distinti dal pool Locust",
+                    f"run {run}: solo {len(distinct_normal)} IP distinti nel traffico normale",
                 )
 
     # --- Distribuzione dei profili ------------------------------------------
@@ -303,7 +331,7 @@ class TrafficoTest(unittest.TestCase):
         for run in RUNS:
             with self.subTest(run=run):
                 manifest = self._manifest(run)
-                entries = [entry for entry in self._entries(run) if entry.get("ip") in self.locust_ips]
+                entries = self._normal_entries(run)
                 profile = manifest["profile"]
                 warmup = parse_timespan_seconds(self.config[f"WARMUP_DURATION_{profile.upper()}"])
                 start = self._utc(manifest["start_run_utc"], f"run {run}: start_run_utc")
@@ -353,7 +381,7 @@ class TrafficoTest(unittest.TestCase):
     def test_firme_profili(self) -> None:
         for run in RUNS:
             with self.subTest(run=run):
-                entries = [entry for entry in self._entries(run) if entry.get("ip") in self.locust_ips]
+                entries = self._normal_entries(run)
                 requests = [
                     (str(entry.get("method", "")).upper(), str(entry.get("uri", "")), int(entry.get("status", 0)))
                     for entry in entries

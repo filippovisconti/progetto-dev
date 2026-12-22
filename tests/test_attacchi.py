@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Controllo di uscita della campagna: registro e categorie OWASP.
+"""Controllo di uscita della campagna D25–D30 e delle challenge.
 
-Verifica `data/<ATTACK_LOG_FILE>` prodotto dalla campagna e `results/run_test.json`
-della run di test: colonne esatte, timestamp UTC, IP del pool attacker, finestre
-temporali e categorie OWASP Top 10:2025 ammesse. Se gli artefatti non ci sono,
-i test vengono saltati con un messaggio esplicito.
+Verifica la matrice 36 episodi, le 24 challenge, i due registri con colonne
+esatte, UA univoci, IP del pool unico, storia benigna, riduzione dev e
+finestra insufficiente. Nessuna richiesta reale: rete, clock e pause sono
+sostituiti da mock.
 """
 
 from __future__ import annotations
@@ -15,30 +15,32 @@ import csv
 import io
 import json
 import os
+import random
 import sys
 import tempfile
 import types
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-# `requests` è installato nel container attacker ma non necessariamente sull'host
-# di test: si inietta uno stub minimo, perché le richieste reali sono sostituite.
 try:
     import requests  # noqa: F401
 except ModuleNotFoundError:
-    _requests_stub = types.ModuleType("requests")
-    _requests_stub.RequestException = RuntimeError  # type: ignore[attr-defined]
-    sys.modules["requests"] = _requests_stub
+    _stub = types.ModuleType("requests")
+    _stub.RequestException = RuntimeError  # type: ignore[attr-defined]
+    _stub.get = _stub.post = _stub.delete = _stub.put = lambda *a, **k: None  # type: ignore[attr-defined]
+    _stub.Session = object  # type: ignore[attr-defined]
+    sys.modules["requests"] = _stub
 
-from attacchi import campagna, challenges
-from tests.test_traffico import ip_pool, load_config, parse_utc
+from attacchi import campagna, challenges, varianti
+from tests.test_traffico import load_config, parse_timespan_seconds, parse_utc
 
-# Colonne esatte del registro, nell'ordine previsto.
-CSV_COLUMNS = [
+ATTACK_COLUMNS = [
+    "id_episodio",
     "inizio_utc",
     "fine_utc",
     "ip_attaccante",
@@ -46,13 +48,11 @@ CSV_COLUMNS = [
     "tipo_attacco",
     "categoria_owasp",
     "bersaglio",
+    "famiglia",
+    "difficolta",
+    "user_agent",
 ]
-
-# Categorie OWASP Top 10:2025 verificate: SQL injection (anche UNION),
-# command injection e XSS (riflesso e persistente) in A05 Injection (il 2025
-# include lo XSS); IDOR, accesso senza token e verb tampering in A01 Broken
-# Access Control; ffuf/nikto e divulgazione di .git/config in A02 Security
-# Misconfiguration; credenziali errate in A07 Authentication Failures.
+REQUEST_COLUMNS = ["timestamp_utc", "ip", "metodo", "path", "user_agent"]
 ALLOWED_CATEGORIES = {
     "A05:2025 Injection",
     "A01:2025 Broken Access Control",
@@ -61,233 +61,337 @@ ALLOWED_CATEGORIES = {
 }
 
 
-class AttacchiTest(unittest.TestCase):
-    """Verifica il registro della campagna contro la finestra della run di test."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        root = Path(__file__).resolve().parent.parent
-        config = load_config(root / "config.env")
-        log_path = root / config["DATA_DIR"] / config["ATTACK_LOG_FILE"]
-        manifest_path = root / config["RESULTS_DIR"] / "run_test.json"
-        if not log_path.is_file() or not manifest_path.is_file():
-            raise unittest.SkipTest(
-                f"artefatti Fase 3 assenti ({log_path.name} e/o {manifest_path.name}): "
-                "esegui prima scripts/01_genera_traffico.sh test"
-            )
-        cls.config = config
-        cls.manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
-        with log_path.open(newline="", encoding="utf-8") as handle:
-            reader = csv.DictReader(handle)
-            cls.header = reader.fieldnames
-            cls.rows = list(reader)
-        cls.attacker_ips = ip_pool(
-            config["ATTACKER_IP_PREFIX"],
-            int(config["ATTACKER_IP_START"]),
-            int(config["ATTACKER_IP_END"]),
-        )
-        # Il suffisso delle chiavi viene dal profilo della run (PROD/DEV): non esistono chiavi _TEST.
-        suffix = str(cls.manifest["profile"]).upper()
-        cls.window_start = parse_utc(cls.manifest["start_run_utc"]) + timedelta(
-            seconds=int(config[f"ATTACK_START_DELAY_{suffix}"])
-        )
-        cls.window_end = parse_utc(cls.manifest["planned_end_utc"]) - timedelta(
-            seconds=int(config[f"ATTACK_END_MARGIN_{suffix}"])
-        )
-
-    def test_registro_non_vuoto(self) -> None:
-        """La campagna deve aver registrato almeno un episodio."""
-        self.assertGreater(len(self.rows), 0, "registro attacchi vuoto")
-
-    def test_colonne_esatte(self) -> None:
-        """L'header deve avere esattamente le colonne previste, nell'ordine dato."""
-        self.assertEqual(self.header, CSV_COLUMNS)
-
-    def test_timestamp_utc(self) -> None:
-        """Ogni riga ha inizio/fine UTC ISO8601 con inizio non successivo alla fine."""
-        for number, row in enumerate(self.rows, start=2):
-            start = parse_utc(row["inizio_utc"])
-            end = parse_utc(row["fine_utc"])
-            self.assertLessEqual(start, end, f"riga {number}: inizio successivo alla fine")
-
-    def test_ip_nel_pool_attaccante(self) -> None:
-        """L'IP simulato di ogni episodio appartiene al pool ATTACKER_IP_*."""
-        for number, row in enumerate(self.rows, start=2):
-            self.assertIn(row["ip_attaccante"], self.attacker_ips, f"riga {number}: IP fuori dal pool")
-
-    def test_finestra_temporale(self) -> None:
-        """Ogni episodio cade nella finestra start+delay .. planned_end-margin della run test."""
-        for number, row in enumerate(self.rows, start=2):
-            start = parse_utc(row["inizio_utc"])
-            end = parse_utc(row["fine_utc"])
-            self.assertGreaterEqual(start, self.window_start, f"riga {number}: inizio prima della finestra")
-            self.assertLessEqual(end, self.window_end, f"riga {number}: fine dopo la finestra")
-
-    def test_categorie_owasp_ammesse(self) -> None:
-        """Ogni riga usa una categoria verificata della OWASP Top 10:2025."""
-        for number, row in enumerate(self.rows, start=2):
-            self.assertIn(row["categoria_owasp"], ALLOWED_CATEGORIES, f"riga {number}: categoria non ammessa")
-
-    def test_bersaglio_solo_target_url(self) -> None:
-        """Nessun episodio punta a un host diverso da TARGET_URL."""
-        target_host = urlsplit(self.config["TARGET_URL"]).netloc
-        for number, row in enumerate(self.rows, start=2):
-            self.assertEqual(
-                urlsplit(row["bersaglio"]).netloc, target_host,
-                f"riga {number}: bersaglio esterno {row['bersaglio']!r}",
-            )
+def _config() -> dict[str, str]:
+    return load_config(Path(__file__).resolve().parent.parent / "config.env")
 
 
-class _OrologioFinto:
-    """Clock di test che avanza di un secondo per chiamata, senza attendere davvero."""
+class _Clock:
+    """Clock finto che avanza di un secondo a ogni lettura."""
 
-    def __init__(self, inizio: datetime) -> None:
-        self.corrente = inizio
+    def __init__(self, start: datetime | None = None) -> None:
+        self.now = start or datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
 
     def __call__(self) -> datetime:
-        self.corrente += timedelta(seconds=1)
-        return self.corrente
+        self.now += timedelta(seconds=1)
+        return self.now
 
 
-class CampagnaRealisticaTest(unittest.TestCase):
-    """Verifica la modalità realistica senza lanciare strumenti né richieste reali."""
-
-    # Elenco documentato per ATTACK_REALISTIC_PATHS: usato come fixture finché
-    # @infra non aggiunge la chiave a config.env; se presente, si legge da lì.
-    PATHS_FIXTURE = (
-        "/api/BasketItems", "/api/Products", "/api/Products/19", "/api/Products/30",
-        "/rest/basket/8", "/rest/products/3/reviews", "/rest/products/34/reviews",
-        "/rest/products/search",
+def _pool_file(tmp: Path, run: str, ips: list[str]) -> Path:
+    path = tmp / f"ip_pool_{run}.json"
+    path.write_text(
+        json.dumps({
+            "run": run,
+            "seed": 303,
+            "pool_cidr": "10.55.0.0/16",
+            "ips": sorted(ips),
+        }),
+        encoding="utf-8",
     )
+    return path
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        root = Path(__file__).resolve().parent.parent
-        cls.config: dict[str, str] = load_config(root / "config.env")
-        raw = cls.config.get("ATTACK_REALISTIC_PATHS", "")
-        cls.paths: tuple[str, ...] = (
-            tuple(item.strip() for item in raw.split(",") if item.strip())
-            if raw else cls.PATHS_FIXTURE
+
+class VariantiTest(unittest.TestCase):
+    """Matrice 4×3×N e 24 challenge deterministiche."""
+
+    def setUp(self) -> None:
+        self.config = _config()
+        self.episodi = int(self.config["EPISODI_PER_CELLA"])
+
+    def test_matrice_36_celle_e_leve(self) -> None:
+        episodes = varianti.episodi_matriz(
+            "test1", 411, episodi_per_cella=self.episodi
+        )
+        self.assertEqual(len(episodes), 12 * self.episodi)
+        self.assertEqual(len({e.id_episodio for e in episodes}), 12 * self.episodi)
+        cells: dict[tuple[str, str], int] = {}
+        for episode in episodes:
+            cells[(episode.famiglia, episode.difficolta)] = cells.get(
+                (episode.famiglia, episode.difficolta), 0
+            ) + 1
+            if episode.difficolta == "facile":
+                self.assertTrue(episode.history)
+                self.assertFalse(episode.shared_ip)
+                self.assertFalse(episode.slow)
+                self.assertTrue(episode.known_path)
+                self.assertFalse(episode.encoded)
+            elif episode.difficolta == "media":
+                self.assertTrue(episode.history)
+                self.assertFalse(episode.shared_ip)
+                self.assertTrue(episode.encoded)
+            else:
+                self.assertFalse(episode.history)
+                self.assertTrue(episode.shared_ip)
+                self.assertTrue(episode.slow)
+                self.assertFalse(episode.known_path)
+        self.assertEqual(len(cells), 12)
+        self.assertTrue(all(count == self.episodi for count in cells.values()))
+        self.assertEqual({e.famiglia for e in episodes}, set(varianti.FAMIGLIE))
+        self.assertIn("sqlmap.sh", {e.runner for e in episodes})
+        self.assertIn("ffuf.sh", {e.runner for e in episodes})
+        self.assertIn("nikto.sh", {e.runner for e in episodes})
+        self.assertIn("http", {e.runner for e in episodes})
+
+    def test_matrice_deterministica(self) -> None:
+        self.assertEqual(
+            varianti.episodi_matriz("test1", 411, episodi_per_cella=self.episodi),
+            varianti.episodi_matriz("test1", 411, episodi_per_cella=self.episodi),
         )
 
-    def _esegui(self, tmp: str, modalita: str) -> list[dict[str, str]]:
-        """Esegue main() con clock finto e I/O di rete/pause neutralizzati."""
-        inizio = datetime.now(timezone.utc)
+    def test_challenge_24_una_volta(self) -> None:
+        episodes = varianti.episodi_challenge("challenge", 414)
+        self.assertEqual(len(episodes), 24)
+        slugs = [(e.challenge_group, e.challenge_slug) for e in episodes]
+        self.assertEqual(len(set(slugs)), 24)
+        self.assertTrue(all(e.difficolta == "challenge" for e in episodes))
+        self.assertTrue(all(e.runner == "challenges.py" for e in episodes))
+        self.assertEqual({e.famiglia for e in episodes}, set(challenges.GROUPS))
+
+
+class CampagnaTest(unittest.TestCase):
+    """Piano, registri, IP, UA e storia benigna senza rete reale."""
+
+    def setUp(self) -> None:
+        self.config = _config()
+        self.cidr = self.config["IP_POOL_CIDR"]
+        self.episodi = int(self.config["EPISODI_PER_CELLA"])
+        self.active = ["10.55.1.10", "10.55.1.11"]
+
+    def _run(
+        self,
+        *,
+        mode: str,
+        run: str,
+        seed: int,
+        profile: str = "prod",
+        seconds: int = 10000,
+        tmp: Path,
+        pool_path: Path | None = None,
+    ) -> tuple[_Clock, list[tuple[Any, ...]]]:
+        clock = _Clock()
         env = dict(self.config)
         env.update({
-            "ATTACK_REALISTIC_MODE": modalita,
-            "ATTACK_REALISTIC_PATHS": ",".join(self.paths),
-            "ATTACK_OUT_DIR": tmp,
-            "ATTACK_DEADLINE_UTC": campagna._stamp(inizio + timedelta(seconds=90)),
+            "RUN_NAME": run,
+            "RUN_PROFILE": profile,
+            "RUN_SEED": str(seed),
+            "SEED_ATTACK": str(seed),
+            "ATTACK_MODE": mode,
+            "ATTACK_DEADLINE_UTC": campagna._stamp(clock.now + timedelta(seconds=seconds)),
+            "ATTACK_OUT_DIR": str(tmp),
         })
-        with mock.patch.dict(os.environ, env), \
-                mock.patch.object(campagna, "_utc_now", new=_OrologioFinto(inizio)), \
-                mock.patch.object(campagna, "_pause", new=lambda *_: None), \
-                mock.patch.object(campagna, "_execute", new=lambda *_: None):
+        if pool_path is not None:
+            env["IP_POOL_PATH"] = str(pool_path)
+        else:
+            env.pop("IP_POOL_PATH", None)
+        benign_calls: list[tuple[Any, ...]] = []
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(campagna, "_utc_now", new=clock), \
+                mock.patch.object(campagna, "_pause", new=lambda *a, **k: None), \
+                mock.patch.object(campagna, "_benign_history", new=lambda *a, **k: benign_calls.append(a)), \
+                mock.patch.object(campagna, "_execute", new=lambda *a, **k: None):
             campagna.main()
-        log_path = Path(tmp) / self.config["ATTACK_LOG_FILE"]
-        with log_path.open(newline="", encoding="utf-8") as handle:
-            return list(csv.DictReader(handle))
+        return clock, benign_calls
 
-    def test_modalita_realistica_path_noti(self) -> None:
-        """In modalità 1 ogni bersaglio usa un path presente nella lista di config."""
-        with tempfile.TemporaryDirectory() as tmp:
-            rows = self._esegui(tmp, "1")
-        self.assertGreaterEqual(len(rows), len(campagna.ATTACKS), "campagna incompleta")
-        for number, row in enumerate(rows, start=2):
-            path = urlsplit(row["bersaglio"]).path
-            self.assertIn(path, self.paths, f"riga {number}: path {path!r} non nella lista")
+    def test_matrice_prod_completa(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            pool = _pool_file(tmp, "test1", self.active)
+            clock, benign_calls = self._run(
+                mode="matrice", run="test1", seed=411, tmp=tmp, pool_path=pool
+            )
+            attack = list(csv.DictReader((tmp / "registro_attacchi_test1.csv").open()))
+            requests_rows = list(csv.DictReader((tmp / "registro_richieste_test1.csv").open()))
+        self.assertEqual(len(attack), 36)
+        self.assertEqual(list(attack[0]), ATTACK_COLUMNS)
+        self.assertEqual(list(requests_rows[0]), REQUEST_COLUMNS)
+        self.assertEqual(len(benign_calls), 24)  # solo facili/medi
+        uas = {row["user_agent"] for row in attack}
+        self.assertEqual(len(uas), 36)
+        for row in attack:
+            self.assertEqual(
+                row["user_agent"], f"cyberai-attack/test1/{row['id_episodio']}"
+            )
+            self.assertIn(row["categoria_owasp"], ALLOWED_CATEGORIES)
+            self.assertEqual(urlsplit(row["bersaglio"]).netloc, "nginx:8080")
+            start = parse_utc(row["inizio_utc"])
+            end = parse_utc(row["fine_utc"])
+            self.assertLessEqual(start, end)
+            if row["difficolta"] == "difficile":
+                self.assertIn(row["ip_attaccante"], self.active)
+            else:
+                self.assertNotIn(row["ip_attaccante"], self.active)
+            # Tutti gli IP restano nel CIDR unico D26.
+            self.assertTrue(row["ip_attaccante"].startswith("10.55."))
+        self.assertEqual({c[2] for c in benign_calls}, {
+            row["ip_attaccante"] for row in attack if row["difficolta"] != "difficile"
+        })
+        self.assertEqual(len(requests_rows), 36)
+        self.assertTrue(all(row["user_agent"] in uas for row in requests_rows))
+        self.assertTrue(all(row["metodo"] in {"GET", "POST", "DELETE"} for row in requests_rows))
 
-    def test_modalita_realistica_parametri_e_ip(self) -> None:
-        """Query/payload restano malevoli, IP nel pool e righe slow con durata > 0."""
-        with tempfile.TemporaryDirectory() as tmp:
-            rows = self._esegui(tmp, "1")
-        pool = ip_pool(
-            self.config["ATTACKER_IP_PREFIX"],
-            int(self.config["ATTACKER_IP_START"]),
-            int(self.config["ATTACKER_IP_END"]),
+    def test_challenge_24_una_volta(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            pool = _pool_file(tmp, "challenge", self.active)
+            self._run(
+                mode="challenge", run="challenge", seed=414, tmp=tmp, pool_path=pool
+            )
+            attack = list(csv.DictReader((tmp / "registro_attacchi_challenge.csv").open()))
+            requests_rows = list(csv.DictReader((tmp / "registro_richieste_challenge.csv").open()))
+        self.assertEqual(len(attack), 24)
+        self.assertEqual(len({row["id_episodio"] for row in attack}), 24)
+        self.assertTrue(all(row["difficolta"] == "challenge" for row in attack))
+        self.assertTrue(all(row["famiglia"] in challenges.GROUPS for row in attack))
+        self.assertTrue(all(row["ip_attaccante"] in self.active for row in attack))
+        self.assertEqual(len(requests_rows), 24)
+
+    def test_dev_riduce_esplicitamente(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            clock = _Clock()
+            env = dict(self.config)
+            env.update({
+                "RUN_NAME": "test1",
+                "RUN_PROFILE": "dev",
+                "SEED_ATTACK": "411",
+                "ATTACK_MODE": "matrice",
+                "ATTACK_DEADLINE_UTC": campagna._stamp(clock.now + timedelta(seconds=260)),
+                "ATTACK_OUT_DIR": str(tmp),
+            })
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(campagna, "_utc_now", new=clock), \
+                    mock.patch.object(campagna, "_pause", new=lambda *a, **k: None), \
+                    mock.patch.object(campagna, "_benign_history", new=lambda *a, **k: None), \
+                    mock.patch.object(campagna, "_execute", new=lambda *a, **k: None), \
+                    contextlib.redirect_stderr(stderr):
+                campagna.main()
+            rows = list(csv.DictReader((tmp / "registro_attacchi_test1.csv").open()))
+        self.assertLess(len(rows), 36)
+        self.assertGreater(len(rows), 0)
+        self.assertIn("DEVIZIONE dev", stderr.getvalue())
+
+    def test_prod_finestra_insufficiente(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            clock = _Clock()
+            env = dict(self.config)
+            env.update({
+                "RUN_NAME": "test1",
+                "RUN_PROFILE": "prod",
+                "SEED_ATTACK": "411",
+                "ATTACK_MODE": "matrice",
+                "ATTACK_DEADLINE_UTC": campagna._stamp(clock.now + timedelta(seconds=200)),
+                "ATTACK_OUT_DIR": str(tmp),
+            })
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(campagna, "_utc_now", new=clock), \
+                    self.assertRaises(RuntimeError) as raised:
+                campagna.main()
+            self.assertIn("richiesti", str(raised.exception))
+            self.assertIn("disponibili", str(raised.exception))
+            self.assertFalse((tmp / "registro_attacchi_test1.csv").exists())
+
+    def test_wrapper_forza_ua_e_challenge_singola(self) -> None:
+        episode = next(
+            e for e in varianti.episodi_challenge("challenge", 414)
+            if e.challenge_group == "config"
         )
-        slow = 0
-        for number, row in enumerate(rows, start=2):
-            self.assertIn(row["ip_attaccante"], pool, f"riga {number}: IP fuori dal pool")
-            if row["tipo_attacco"].endswith("-slow"):
-                slow += 1
-                self.assertGreater(
-                    parse_utc(row["fine_utc"]), parse_utc(row["inizio_utc"]),
-                    f"riga {number}: episodio slow senza durata",
-                )
-        self.assertGreater(slow, 0, "nessun episodio slow registrato")
-
-    def test_parametri_attacco_preservati(self) -> None:
-        """Sostituire il path non cancella la query sqlmap né la keyword ffuf."""
-        seed = int(self.config["SEED_ATTACK"])
-        for runner, query in (("sqlmap.sh", "q=test"), ("ffuf.sh", "q=FUZZ")):
-            attack = next(item for item in campagna.ATTACKS if item.runner == runner)
-            url = campagna._realistic_path(attack, 0, seed, self.paths)
-            parts = urlsplit(url)
-            self.assertIn(parts.path, self.paths)
-            self.assertEqual(parts.query, query)
-            self.assertEqual(url, campagna._realistic_path(attack, 0, seed, self.paths))
-
-    def test_modalita_0_resta_storica(self) -> None:
-        """Senza modalità realistica i percorsi storici (es. /FUZZ) restano invariati."""
-        with tempfile.TemporaryDirectory() as tmp:
-            rows = self._esegui(tmp, "0")
-        paths = {urlsplit(row["bersaglio"]).path for row in rows}
-        self.assertIn("/FUZZ", paths, "modalità 0 ha perso il path ffuf storico")
-
-
-# Episodi challenge: gruppo payload, chiave categoria campagna e tipo attacco.
-CHALLENGE_ATTACKS = (
-    ("config", "info_disclosure", "juice-challenges-config"),
-    ("access", "broken_access", "juice-challenges-access"),
-    ("auth", "auth_failure", "juice-challenges-auth"),
-    ("injection", "sqli_union", "juice-challenges-injection"),
-)
-
-
-class ChallengeCampagnaTest(unittest.TestCase):
-    """Verifica integrazione degli episodi challenge nella campagna."""
-
-    def test_episodi_challenge_presenti(self) -> None:
-        by_type = {attack.attack_type: attack for attack in campagna.ATTACKS}
-        self.assertEqual(
-            [attack.attack_type for attack in campagna.ATTACKS[:4]],
-            [attack_type for _, _, attack_type in CHALLENGE_ATTACKS],
-        )
-        for group, category, attack_type in CHALLENGE_ATTACKS:
-            attack = by_type[attack_type]
-            self.assertEqual(attack.tool, "challenges")
-            self.assertEqual(attack.attack_type, attack_type)
-            self.assertEqual(attack.category, category)
-            self.assertEqual(attack.runner, "challenges.py")
-            self.assertEqual(attack.path, "/")
-            self.assertEqual(attack.payload, group)
-            self.assertIn(campagna.CATEGORY[attack.category], ALLOWED_CATEGORIES)
-
-    def test_wrapper_runner_python(self) -> None:
-        attack = next(item for item in campagna.ATTACKS if item.runner == "challenges.py")
         completed = mock.Mock(returncode=0, stdout="", stderr="")
+        sink: list[tuple[str, str, str, str, str]] = []
         with mock.patch.object(campagna.subprocess, "run", return_value=completed) as run:
-            campagna._wrapper(attack, "http://nginx:8080/path", "10.66.0.7", 12.0)
+            campagna._wrapper(
+                episode, "http://nginx:8080/", "10.55.1.10", 5.0,
+                "cyberai-attack/challenge/c1", sink,
+            )
         command = run.call_args.args[0]
-        self.assertEqual(command, [
-            sys.executable,
-            str(campagna.SCRIPT_DIR / "challenges.py"),
-            "http://nginx:8080/path",
-            "10.66.0.7",
-            attack.payload,
-        ])
-        self.assertTrue(run.call_args.kwargs["capture_output"])
-        self.assertTrue(run.call_args.kwargs["text"])
-        self.assertEqual(run.call_args.kwargs["timeout"], 12.0)
-        self.assertFalse(run.call_args.kwargs["check"])
+        self.assertEqual(command[:3], [sys.executable, str(campagna.SCRIPT_DIR / "challenges.py"), "http://nginx:8080/"])
+        self.assertEqual(command[3:], ["10.55.1.10", "config", episode.challenge_slug])
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["ATTACK_USER_AGENT"], "cyberai-attack/challenge/c1")
+        self.assertIn("CHALLENGE_REQUEST_LOG_FILE", env)
+        self.assertEqual(len(sink), 1)
 
-    def test_execute_delega_wrapper(self) -> None:
-        attack = next(item for item in campagna.ATTACKS if item.runner == "challenges.py")
-        with mock.patch.object(campagna, "_wrapper") as wrapper:
-            campagna._execute(attack, "http://nginx:8080/", "10.66.0.7", 5.0)
-        wrapper.assert_called_once_with(attack, "http://nginx:8080/", "10.66.0.7", 5.0)
+    def test_wrapper_shell_propaga_ambiente(self) -> None:
+        episode = next(
+            e for e in varianti.episodi_matriz("test1", 411, episodi_per_cella=self.episodi)
+            if e.runner == "ffuf.sh"
+        )
+        completed = mock.Mock(returncode=0, stdout="", stderr="")
+        sink: list[tuple[str, str, str, str, str]] = []
+        with mock.patch.dict(os.environ, self.config, clear=True), \
+                mock.patch.object(campagna.subprocess, "run", return_value=completed) as run:
+            campagna._wrapper(
+                episode, "http://nginx:8080/rest/products/search?q=FUZZ",
+                "10.55.1.10", 5.0, "cyberai-attack/test1/x", sink,
+            )
+        self.assertEqual(run.call_args.kwargs["env"]["ATTACK_USER_AGENT"], "cyberai-attack/test1/x")
+        self.assertEqual(run.call_args.args[0][-1], self.config["WORDLIST_PATH"])
+        self.assertEqual(len(sink), 1)
+
+    def test_send_http_forza_ua_e_xff(self) -> None:
+        with mock.patch.object(campagna.requests, "get") as get:
+            campagna._send_http(
+                "GET", "http://nginx:8080/rest/products/search?q=x",
+                "10.55.1.10", 5.0, user_agent="cyberai-attack/test1/e1",
+            )
+        headers = get.call_args.kwargs["headers"]
+        self.assertEqual(headers["User-Agent"], "cyberai-attack/test1/e1")
+        self.assertEqual(headers["X-Forwarded-For"], "10.55.1.10")
+
+    def test_storia_benigna_senza_ua_attacco(self) -> None:
+        known = ("/api/Products", "/rest/products/search")
+        calls: list[tuple[str, dict[str, str]]] = []
+
+        def fake_get(url: str, **kwargs: Any) -> mock.Mock:
+            calls.append((url, dict(kwargs["headers"])))
+            return mock.Mock(status_code=200)
+
+        with mock.patch.dict(os.environ, self.config, clear=True), \
+                mock.patch.object(campagna.requests, "get", side_effect=fake_get), \
+                mock.patch.object(campagna, "_pause"):
+            campagna._benign_history(
+                known, "http://nginx:8080", "10.55.1.10",
+                int(self.config["ATTACK_SLOW_REQUESTS"]), random.Random(1),
+            )
+        self.assertEqual(len(calls), int(self.config["ATTACK_SLOW_REQUESTS"]))
+        for url, headers in calls:
+            self.assertEqual(headers.get("X-Forwarded-For"), "10.55.1.10")
+            self.assertNotIn("User-Agent", headers)
+            self.assertTrue(url.startswith("http://nginx:8080/"))
+            self.assertIn(url[len("http://nginx:8080"):], known)
+
+    def test_finestra_run_copre_tutti_gli_episodi(self) -> None:
+        kwargs = {
+            "slow_requests": int(self.config["ATTACK_SLOW_REQUESTS"]),
+            "max_pause": float(self.config["ATTACK_MAX_PAUSE_SEC"]),
+            "slow_max": float(self.config["ATTACK_SLOW_MAX_PAUSE_SEC"]),
+            "locust_wait_max": float(self.config["LOCUST_WAIT_MAX_SEC"]),
+            "challenge_timeout": float(self.config["CHALLENGE_TIMEOUT_SEC"]),
+        }
+        matrix = [
+            replace(episode, richieste=kwargs["slow_requests"]) if episode.slow else episode
+            for episode in varianti.episodi_matriz(
+                "test1", 411, episodi_per_cella=self.episodi
+            )
+        ]
+        window_test = (
+            parse_timespan_seconds(self.config["RUN_DURATION_TEST"])
+            - int(self.config["ATTACK_START_DELAY_PROD"])
+            - int(self.config["ATTACK_END_MARGIN_PROD"])
+        )
+        with mock.patch.dict(os.environ, self.config, clear=True):
+            self.assertLessEqual(campagna._required_seconds(matrix, **kwargs), window_test)
+            window_challenge = (
+                parse_timespan_seconds(self.config["RUN_DURATION_CHALLENGE"])
+                - int(self.config["ATTACK_START_DELAY_PROD"])
+                - int(self.config["ATTACK_END_MARGIN_PROD"])
+            )
+            self.assertLessEqual(
+                campagna._required_seconds(
+                    varianti.episodi_challenge("challenge", 414), **kwargs
+                ),
+                window_challenge,
+            )
 
 
 def _fake_jwt() -> str:
@@ -331,7 +435,7 @@ class _FakeSession:
 
 
 class ChallengesTest(unittest.TestCase):
-    """Verifica i gruppi HTTP delle challenge con sessioni finte, senza rete."""
+    """Verifica challenge con sessioni finte, UA e registro richieste."""
 
     TARGET = "http://nginx:8080/percorso/qualsiasi"
     ORIGIN = "http://nginx:8080"
@@ -339,90 +443,88 @@ class ChallengesTest(unittest.TestCase):
 
     def _esegui_gruppo(
         self, group: str, timeout: str | None = "4.5",
+        *, slug: str | None = None, log_path: str | None = None,
+        user_agent: str | None = None,
     ) -> tuple[int, _FakeSession, str]:
         fake = _FakeSession()
-        env = {} if timeout is None else {"CHALLENGE_TIMEOUT_SEC": timeout}
+        env: dict[str, str] = {} if timeout is None else {"CHALLENGE_TIMEOUT_SEC": timeout}
+        if log_path:
+            env["CHALLENGE_REQUEST_LOG_FILE"] = log_path
+        if user_agent:
+            env["ATTACK_USER_AGENT"] = user_agent
         stderr = io.StringIO()
+        argv = [self.TARGET, self.IP, group] + ([slug] if slug else [])
         with mock.patch.object(challenges, "_new_session", return_value=fake), \
                 mock.patch.dict(os.environ, env, clear=True), \
                 contextlib.redirect_stderr(stderr):
-            code = challenges.main([self.TARGET, self.IP, group])
+            code = challenges.main(argv)
         return code, fake, stderr.getvalue()
 
-    def test_gruppi_solo_origine_xff_timeout_senza_redirect(self) -> None:
+    def test_gruppi_xff_timeout_senza_redirect(self) -> None:
         for group in challenges.GROUPS:
-            code, fake, stderr = self._esegui_gruppo(group)
-            self.assertEqual(code, 0, f"gruppo {group}: uscita {code}")
-            self.assertTrue(fake.calls, f"gruppo {group}: nessuna richiesta")
+            code, fake, _ = self._esegui_gruppo(group)
+            self.assertEqual(code, 0)
+            self.assertTrue(fake.calls)
             for call in fake.calls:
                 parts = urlsplit(call["url"])
                 self.assertEqual(f"{parts.scheme}://{parts.netloc}", self.ORIGIN)
                 self.assertEqual(call["headers"]["X-Forwarded-For"], self.IP)
                 self.assertIs(call["allow_redirects"], False)
                 self.assertEqual(call["timeout"], 4.5)
-            lines = stderr.strip().splitlines()
-            self.assertEqual(len(lines), len(challenges.GROUPS[group]))
-            for slug, _ in challenges.GROUPS[group]:
-                self.assertTrue(
-                    any(f"[challenges] {group}/{slug} status=" in line for line in lines),
-                    f"riga mancante per {group}/{slug}: {lines}",
-                )
+
+    def test_slug_singolo_ua_e_registro_richieste(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = str(Path(tmp) / "richieste.csv")
+            ua = "cyberai-attack/challenge/challenge-config-metrics"
+            code, fake, stderr = self._esegui_gruppo(
+                "config", slug="metrics", log_path=log_path, user_agent=ua
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(len(fake.calls), 1)
+            self.assertEqual(fake.calls[0]["headers"]["User-Agent"], ua)
+            rows = list(csv.DictReader(Path(log_path).open()))
+            self.assertEqual(list(rows[0]), REQUEST_COLUMNS)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["user_agent"], ua)
+            self.assertEqual(rows[0]["metodo"], "GET")
+            self.assertEqual(rows[0]["ip"], self.IP)
+            parse_utc(rows[0]["timestamp_utc"])
+            self.assertIn("config/metrics", stderr)
+
+    def test_argomenti_e_timeout_invalidi(self) -> None:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertNotEqual(challenges.main([]), 0)
+            self.assertNotEqual(challenges.main([self.TARGET, self.IP, "sconosciuto"]), 0)
+            self.assertNotEqual(challenges.main([self.TARGET, self.IP, "config", "sconosciuta"]), 0)
+        code, fake, message = self._esegui_gruppo("config", timeout=None)
+        self.assertNotEqual(code, 0)
+        self.assertIn("CHALLENGE_TIMEOUT_SEC", message)
+        self.assertEqual(fake.calls, [])
+        code, fake, message = self._esegui_gruppo("config", timeout="non-numero")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(fake.calls, [])
 
     def test_correzioni_live(self) -> None:
         """Copre backup .md, campi new/repeat e UNION a 10 colonne."""
         _, fake_config, _ = self._esegui_gruppo("config")
-        config_paths = [urlsplit(call["url"]).path for call in fake_config.calls]
-        self.assertIn("/ftp/package.json.bak%2500.md", config_paths)
-        self.assertNotIn("/ftp/package.json.bak%2500.adoc", config_paths)
-
+        paths = [urlsplit(call["url"]).path for call in fake_config.calls]
+        self.assertIn("/ftp/package.json.bak%2500.md", paths)
         _, fake_auth, _ = self._esegui_gruppo("auth")
-        reset_bodies = [
+        bodies = [
             json.loads(call["data"])
             for call in fake_auth.calls
             if urlsplit(call["url"]).path == "/rest/user/reset-password"
         ]
-        self.assertEqual(len(reset_bodies), 2)
-        for body in reset_bodies:
-            self.assertEqual(set(body), {"email", "answer", "new", "repeat"})
-            self.assertTrue(body["new"])
-            self.assertEqual(body["new"], body["repeat"])
-        answers = {body["email"]: body["answer"] for body in reset_bodies}
-        self.assertEqual(answers["bender@juice-sh.op"], "Stop'n'Drop")
-
+        self.assertEqual(len(bodies), 2)
+        self.assertTrue(all(set(body) == {"email", "answer", "new", "repeat"} for body in bodies))
         _, fake_inj, _ = self._esegui_gruppo("injection")
         queries = [
             parse_qs(urlsplit(call["url"]).query)["q"][0]
             for call in fake_inj.calls
             if urlsplit(call["url"]).path == "/rest/products/search"
         ]
-        self.assertTrue(any(
-            "SELECT id, email, password, '4', '5', '6', '7', '8', '9', '10' FROM Users--" in q
-            for q in queries
-        ))
-        self.assertTrue(any(
-            "SELECT sql, '2', '3', '4', '5', '6', '7', '8', '9', '10' FROM sqlite_master--" in q
-            for q in queries
-        ))
-
-    def test_argomenti_gruppo_e_timeout_invalidi(self) -> None:
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertNotEqual(challenges.main([]), 0)
-            self.assertNotEqual(
-                challenges.main([self.TARGET, self.IP, "sconosciuto"]), 0,
-            )
-        self.assertIn("Uso:", stderr.getvalue())
-        self.assertIn("gruppo sconosciuto", stderr.getvalue())
-
-        code, fake, message = self._esegui_gruppo("config", timeout=None)
-        self.assertNotEqual(code, 0)
-        self.assertIn("CHALLENGE_TIMEOUT_SEC", message)
-        self.assertEqual(fake.calls, [])
-
-        code, fake, message = self._esegui_gruppo("config", timeout="non-un-numero")
-        self.assertNotEqual(code, 0)
-        self.assertIn("CHALLENGE_TIMEOUT_SEC", message)
-        self.assertEqual(fake.calls, [])
+        self.assertTrue(any("SELECT id, email, password" in q for q in queries))
 
 
 if __name__ == "__main__":

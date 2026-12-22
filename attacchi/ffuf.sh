@@ -29,6 +29,10 @@ if [ ! -r "$wordlist" ]; then
 fi
 
 args=(-u "$target" -w "$wordlist" -noninteractive -s)
+if [ -n "${ATTACK_USER_AGENT:-}" ]; then
+    # UA univoco per episodio (D27), propagato dalla campagna via ambiente.
+    args+=(-H "User-Agent: $ATTACK_USER_AGENT")
+fi
 if [ -n "$xff" ]; then
     args+=(-H "X-Forwarded-For: $xff")
 fi

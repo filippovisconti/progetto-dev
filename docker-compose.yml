@@ -70,6 +70,8 @@ services:
       - config.env
     volumes:
       - attacker_out:/work/out
+      # Pool IP della run (ip_pool_<run>.json) scritto da Locust, in sola lettura
+      - locust_results:/work/results:ro
     profiles:
       - attack
     networks:

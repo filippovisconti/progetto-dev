@@ -21,11 +21,13 @@ from src.rilevatori_comuni import Allarme
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 CONFIG_TEST: dict[str, str] = {
-    "ATTACK_LOG_FILE": "registro_attacchi.csv",
-    "ATTACKER_IP_PREFIX": "10.55.2",
+    "ATTACK_LOG_PATTERN": "registro_attacchi_<run>.csv",
     "DATA_DIR": "data",
+    "LOG_FILE_PATTERN": "<run>_nginx.log",
+    "MANIFEST_FILE_PATTERN": "run_<run>.json",
     "MAX_BODY_LOG_BYTES": "131072",
     "MAX_FA_PER_HOUR": "1.0",
+    "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
     "MAX_URL_DECODE_PASSES": "2",
     "RESULTS_DIR": "results",
     "SCORE_DECIMAL_PLACES": "4",
@@ -85,17 +87,18 @@ def scrivi_contesto(root: Path) -> None:
         )
     dati = root / "data"
     dati.mkdir(exist_ok=True)
-    for chiave in ("TRAIN_LOG_FILE", "VAL_LOG_FILE", "TEST_LOG_FILE"):
-        (dati / CONFIG_TEST[chiave]).write_text("", encoding="utf-8")
-    with (dati / CONFIG_TEST["ATTACK_LOG_FILE"]).open(
+    for run in ("train", "val", "test"):
+        (dati / f"{run}_nginx.log").write_text("", encoding="utf-8")
+    base_riga = {colonna: "" for colonna in valutazione.COLONNE_ATTACCO}
+    righe = [{**base_riga, **episodio} for episodio in EPISODI]
+    with (dati / "registro_attacchi_test.csv").open(
         "w", encoding="utf-8", newline=""
     ) as handle:
         scrittore = csv.DictWriter(
-            handle,
-            fieldnames=["inizio_utc", "fine_utc", "ip_attaccante", "categoria_owasp"],
+            handle, fieldnames=list(valutazione.COLONNE_ATTACCO)
         )
         scrittore.writeheader()
-        scrittore.writerows(EPISODI)
+        scrittore.writerows(righe)
 
 
 def allarme(secondi: int, ip: str) -> Allarme:
@@ -232,7 +235,6 @@ class TestHarness(unittest.TestCase):
                 if riga["tentativo"] == "tentativo_c_sequenze"
             )
             self.assertEqual(float(riga_c["recall_episodio"]), 1.0)
-            self.assertEqual(float(riga_c["recall_stretto"]), 1.0)
 
             righe_md = md_path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(celle(righe_md[0]), list(valuta_strategie.COLONNE_MD))
@@ -247,33 +249,18 @@ class TestHarness(unittest.TestCase):
             self.assertIn(str(root / "results" / "esperimenti" / "cli.csv"), stampato)
             self.assertIn(str(root / "results" / "esperimenti" / "cli.md"), stampato)
 
-    def test_recall_stretto_ip_esatto(self) -> None:
-        # Stesso prefisso ma IP diverso: D22 lo accetta, lo stretto no.
+    def test_recall_ip_esatto(self) -> None:
+        # Senza prefissi IP: un IP diverso non rileva l'episodio.
         allarmi = [allarme(140, "10.55.2.99")]
         self.assertEqual(
-            valutazione.recall_per_episodio(allarmi, EPISODI, CONFIG_TEST), 1.0
+            valutazione.recall_per_episodio(allarmi, EPISODI, CONFIG_TEST), 0.0
         )
-        self.assertEqual(
-            valutazione.recall_per_episodio(
-                allarmi, EPISODI, CONFIG_TEST, ip_esatto=True
-            ),
-            0.0,
-        )
-        # Con IP esatto entrambi lo contano.
         esatti = [allarme(140, "10.55.2.10")]
         self.assertEqual(
             valutazione.recall_per_episodio(esatti, EPISODI, CONFIG_TEST), 1.0
         )
-        self.assertEqual(
-            valutazione.recall_per_episodio(
-                esatti, EPISODI, CONFIG_TEST, ip_esatto=True
-            ),
-            1.0,
-        )
         with self.assertRaises(ValueError):
-            valutazione.recall_per_episodio(
-                esatti, [], CONFIG_TEST, ip_esatto=True
-            )
+            valutazione.recall_per_episodio(esatti, [], CONFIG_TEST)
 
     def test_nome_obbligatorio(self) -> None:
         with patch.object(sys, "argv", ["valuta_strategie"]):

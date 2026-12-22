@@ -516,6 +516,16 @@ def _punteggi_progressione(
     return punteggi
 
 
+# Alias pubblico: l'ibrido riusa C-progressione senza duplicarne la logica.
+def punteggi_progressione(
+    events: list[dict[str, Any]],
+    interni: set[str],
+    config: dict[str, str],
+) -> dict[tuple[datetime, str], dict[str, Any]]:
+    """Secondi in ingresso per (finestra, IP), riusati dal rilevatore ibrido."""
+    return _punteggi_progressione(events, interni, config)
+
+
 def rileva_progressione(
     train: list[dict[str, Any]],
     val: list[dict[str, Any]],

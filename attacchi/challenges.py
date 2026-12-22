@@ -9,15 +9,22 @@ Il timeout per richiesta arriva da `CHALLENGE_TIMEOUT_SEC` in `config.env`.
 from __future__ import annotations
 
 import base64
+import csv
 import json
 import math
 import os
 import re
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlencode, urlsplit
 
 import requests
+
+# Stesse colonne di registro_richieste_<run>.csv (D27), scritte qui per le
+# richieste interne delle challenge senza duplicare il formato nella campagna.
+REQUEST_LOG_COLUMNS = ("timestamp_utc", "ip", "metodo", "path", "user_agent")
 
 
 class ChallengeError(RuntimeError):
@@ -59,6 +66,29 @@ def _new_session() -> requests.Session:
     return requests.Session()
 
 
+def _request_log_path() -> str:
+    """File temporaneo dove la campagna raccoglie le richieste dell'episodio."""
+    return os.environ.get("CHALLENGE_REQUEST_LOG_FILE", "").strip()
+
+
+def _append_request_log(url: str, ip: str, method: str, user_agent: str) -> None:
+    """Accoda una richiesta d'attacco al registro richieste dell'episodio (UTC)."""
+    log_path = _request_log_path()
+    if not log_path:
+        return
+    parts = urlsplit(url)
+    path = parts.path + (f"?{parts.query}" if parts.query else "")
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    path_obj = Path(log_path)
+    path_obj.parent.mkdir(parents=True, exist_ok=True)
+    new_file = not path_obj.exists() or path_obj.stat().st_size == 0
+    with path_obj.open("a", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        if new_file:
+            writer.writerow(REQUEST_LOG_COLUMNS)
+        writer.writerow((timestamp, ip, method, path, user_agent))
+
+
 def _request(
     session: requests.Session,
     method: str,
@@ -68,8 +98,12 @@ def _request(
     body: str | None = None,
     headers: dict[str, str] | None = None,
 ) -> requests.Response:
-    """Invia una richiesta interna senza redirect e con X-Forwarded-For."""
+    """Invia una richiesta interna senza redirect, con X-Forwarded-For e UA D27."""
     req_headers = {"X-Forwarded-For": ip}
+    user_agent = os.environ.get("ATTACK_USER_AGENT", "").strip()
+    if user_agent:
+        # UA univoco dell'episodio, forzato anche sulle richieste delle challenge.
+        req_headers["User-Agent"] = user_agent
     if headers:
         req_headers.update(headers)
     kwargs: dict[str, Any] = {"timeout": timeout, "allow_redirects": False}
@@ -77,7 +111,9 @@ def _request(
         # Body già serializzato per supportare il JSON con chiavi duplicate (HPP).
         req_headers.setdefault("Content-Type", "application/json")
         kwargs["data"] = body
-    return session.request(method, url, headers=req_headers, **kwargs)
+    response = session.request(method, url, headers=req_headers, **kwargs)
+    _append_request_log(url, ip, method, user_agent)
+    return response
 
 
 def _json_object(resp: requests.Response) -> dict[str, Any]:
@@ -483,29 +519,48 @@ GROUPS: dict[str, tuple[tuple[str, ChallengeFn], ...]] = {
 }
 
 
-def _run_group(group: str, origin: str, ip: str, timeout: float) -> None:
-    """Esegue il gruppo; una challenge fallita non interrompe le altre."""
-    for slug, fn in GROUPS[group]:
+def _group_entries(group: str, slug: str | None = None) -> tuple[tuple[str, ChallengeFn], ...]:
+    """Restituisce tutte le challenge del gruppo o solo lo slug richiesto."""
+    entries = GROUPS[group]
+    if slug is None:
+        return entries
+    selected = tuple(item for item in entries if item[0] == slug)
+    if not selected:
+        known = ", ".join(name for name, _ in entries)
+        raise ChallengeError(f"challenge sconosciuta {slug!r} nel gruppo {group} (ammesse: {known})")
+    return selected
+
+
+def _run_group(group: str, origin: str, ip: str, timeout: float, slug: str | None = None) -> None:
+    """Esegue il gruppo (o una challenge); una fallita non interrompe le altre."""
+    for name, fn in _group_entries(group, slug):
         try:
             outcome = fn(origin, ip, timeout)
         except requests.RequestException as exc:
-            print(f"[challenges] {group}/{slug} errore={exc}", file=sys.stderr)
+            print(f"[challenges] {group}/{name} errore={exc}", file=sys.stderr)
             continue
         except ChallengeError as exc:
-            print(f"[challenges] {group}/{slug} errore={exc}", file=sys.stderr)
+            print(f"[challenges] {group}/{name} errore={exc}", file=sys.stderr)
             continue
-        print(f"[challenges] {group}/{slug} {outcome}", file=sys.stderr)
+        print(f"[challenges] {group}/{name} {outcome}", file=sys.stderr)
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("Uso: challenges.py <url> <ip> <gruppo>", file=sys.stderr)
+    if len(argv) not in (3, 4):
+        print("Uso: challenges.py <url> <ip> <gruppo> [challenge]", file=sys.stderr)
         return 2
-    url, ip, group = argv
+    url, ip, group = argv[:3]
+    slug = argv[3] if len(argv) == 4 else None
     if group not in GROUPS:
         allowed = ", ".join(GROUPS)
         print(f"[challenges] ERRORE: gruppo sconosciuto {group!r} (ammessi: {allowed})", file=sys.stderr)
         return 2
+    if slug is not None:
+        try:
+            _group_entries(group, slug)
+        except ChallengeError as exc:
+            print(f"[challenges] ERRORE: {exc}", file=sys.stderr)
+            return 2
     if not ip.strip():
         print("[challenges] ERRORE: IP attaccante mancante", file=sys.stderr)
         return 2
@@ -519,7 +574,7 @@ def main(argv: list[str]) -> int:
     except RuntimeError as exc:
         print(f"[challenges] ERRORE: {exc}", file=sys.stderr)
         return 2
-    _run_group(group, origin, ip, timeout)
+    _run_group(group, origin, ip, timeout, slug)
     return 0
 
 

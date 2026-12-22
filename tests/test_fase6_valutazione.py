@@ -1,122 +1,45 @@
 #!/usr/bin/env python3
-"""Controlli mirati sulla Fase 6: ritardo, D22, tabelle e determinismo."""
+"""Controlli D28: incidenti, matching UA/registri, punto operativo, bootstrap, ibrido."""
 from __future__ import annotations
 
 import csv
+import io
 import json
+import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src import valutazione
-from src.dataset import parse_duration
+from esperimenti import ordine
+from src import tentativo_ibrido, valutazione
 from src.rilevatori_comuni import Allarme
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
-NOMI = (
-    "tentativo0_soglia",
-    "tentativo_a_caratteri",
-    "tentativo_b_iforest",
-    "tentativo_c_sequenze",
-)
-
-CONFIG_TEST: dict[str, str] = {
-    "ATTACK_LOG_FILE": "registro_attacchi.csv",
-    "ATTACKER_IP_PREFIX": "10.55.2",
-    "DATA_DIR": "data",
-    "MAX_BODY_LOG_BYTES": "131072",
-    "MAX_FA_PER_HOUR": "1.0",
-    "MAX_URL_DECODE_PASSES": "2",
-    "RESULTS_DIR": "results",
-    "SCORE_DECIMAL_PLACES": "4",
-    "TA_SMOOTHING_ALPHA": "1e-3",
-    "TA_VAL_PERCENTILE": "99.5",
-    "TB_CONTAMINATION": "auto",
-    "TB_N_ESTIMATORS": "200",
-    "TB_N_JOBS": "1",
-    "TB_VAL_PERCENTILE": "99.5",
-    "TC_VAL_PERCENTILE": "99.5",
-    "TEST_LOG_FILE": "test_nginx.log",
-    "TRAIN_LOG_FILE": "train_nginx.log",
-    "VAL_LOG_FILE": "val_nginx.log",
-    "WARMUP_DURATION_DEV": "2m",
-    "WINDOW_SIZE_SEC": "60",
-}
-
-EPISODI: list[dict[str, str]] = [
-    {
-        "inizio_utc": "2026-01-01T00:01:40Z",  # 100 s
-        "fine_utc": "2026-01-01T00:03:20Z",  # 200 s
-        "ip_attaccante": "10.55.2.10",
-        "categoria_owasp": "A01:Injection",
-    },
-    {
-        "inizio_utc": "2026-01-01T00:05:00Z",  # 300 s
-        "fine_utc": "2026-01-01T00:06:40Z",  # 400 s
-        "ip_attaccante": "10.55.2.11",
-        "categoria_owasp": "A03:Access",
-    },
-    {
-        "inizio_utc": "2026-01-01T00:08:20Z",  # 500 s
-        "fine_utc": "2026-01-01T00:10:00Z",  # 600 s
-        "ip_attaccante": "10.55.2.12",
-        "categoria_owasp": "A01:Injection",
-    },
-]
-
-
-def scrivi_contesto(root: Path) -> None:
-    """Crea config, manifest, log vuoti e registro sintetici sotto una root temporanea."""
-    (root / "config.env").write_text(
-        "\n".join(f"{chiave}={valore}" for chiave, valore in CONFIG_TEST.items()) + "\n",
-        encoding="utf-8",
-    )
-    results = root / "results"
-    results.mkdir(exist_ok=True)
-    for run in ("train", "val", "test"):
-        (results / f"run_{run}.json").write_text(
-            json.dumps(
-                {
-                    "start_run_utc": "2026-01-01T00:00:00Z",
-                    "end_run_utc": "2026-01-01T01:00:00Z",
-                    "profile": "dev",
-                }
-            ),
-            encoding="utf-8",
-        )
-    dati = root / "data"
-    dati.mkdir(exist_ok=True)
-    for chiave in ("TRAIN_LOG_FILE", "VAL_LOG_FILE", "TEST_LOG_FILE"):
-        (dati / CONFIG_TEST[chiave]).write_text("", encoding="utf-8")
-    with (dati / CONFIG_TEST["ATTACK_LOG_FILE"]).open(
-        "w", encoding="utf-8", newline=""
-    ) as handle:
-        scrittore = csv.DictWriter(
-            handle,
-            fieldnames=["inizio_utc", "fine_utc", "ip_attaccante", "categoria_owasp"],
-        )
-        scrittore.writeheader()
-        scrittore.writerows(EPISODI)
 
 
 def allarme(
     secondi: int,
     ip: str,
     *,
+    request_id: str = "",
+    score: float = 1.0,
     finestra_start: datetime | None = None,
     finestra_end: datetime | None = None,
 ) -> Allarme:
-    """Allarme sintetico nello stesso formato dei rilevatori reali."""
+    timestamp = BASE + timedelta(seconds=secondi)
     return Allarme(
         tentativo="test",
         granularita="finestra" if finestra_start is not None else "richiesta",
-        timestamp_utc=BASE + timedelta(seconds=secondi),
+        timestamp_utc=timestamp,
         ip=ip,
-        request_id=f"r-{secondi}",
-        score=1.0,
+        request_id=request_id,
+        score=score,
         features={},
         valori_normali={},
         finestra_start=finestra_start,
@@ -124,208 +47,613 @@ def allarme(
     )
 
 
-class _ModuloFinto:
-    """Stub di un tentativo: restituisce allarmi fissi senza sklearn."""
+def episodio(
+    id_episodio: str,
+    ip: str,
+    inizio: int,
+    fine: int,
+    *,
+    famiglia: str = "injection",
+    difficolta: str = "facile",
+    categoria: str = "A03",
+    run: str = "test1",
+) -> dict[str, str]:
+    return {
+        "id_episodio": id_episodio,
+        "inizio_utc": (BASE + timedelta(seconds=inizio)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "fine_utc": (BASE + timedelta(seconds=fine)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ip_attaccante": ip,
+        "strumento": "requests",
+        "tipo_attacco": "test",
+        "categoria_owasp": categoria,
+        "bersaglio": "/login",
+        "famiglia": famiglia,
+        "difficolta": difficolta,
+        "user_agent": f"cyberai-attack/{run}/{id_episodio}",
+    }
 
-    def __init__(self, allarmi: list[Allarme]) -> None:
-        self._allarmi = allarmi
 
-    def rileva(
-        self,
-        train: list[dict[str, Any]],
-        val: list[dict[str, Any]],
-        test: list[dict[str, Any]],
-        config: dict[str, str],
-    ) -> list[Allarme]:
-        return list(self._allarmi)
+CONFIG_MIN: dict[str, str] = {
+    "DATA_DIR": "data",
+    "RESULTS_DIR": "results",
+    "SCORE_DECIMAL_PLACES": "4",
+    "INCIDENT_GAP_SEC": "300",
+    "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0",
+    "MAX_FA_PER_HOUR": "1.0",
+    "MARGINE_HARD_MIN": "0.15",
+    "MARGINE_MACRO_MIN": "0.10",
+    "DEGRADO_MAX": "0.05",
+    "SEED_BOOTSTRAP": "707",
+    "BOOTSTRAP_RESAMPLES": "100",
+    "BOOTSTRAP_ALPHA": "0.05",
+    "SWEEP_TB_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
+    "TA_SMOOTHING_ALPHA": "1e-3",
+    "TA_VAL_PERCENTILE": "99.5",
+    "T0_MAD_K": "5.0",
+    "WINDOW_SIZE_SEC": "60",
+    "C_ORDER_MIN_INTERIOR": "2",
+    "ATTACK_LOG_PATTERN": "registro_attacchi_<run>.csv",
+    "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
+    "LOG_FILE_PATTERN": "<run>_nginx.log",
+    "MANIFEST_FILE_PATTERN": "run_<run>.json",
+}
 
 
-def celle(riga: str) -> list[str]:
-    """Splitta una riga Markdown nelle sue celle, senza dipendere da parser esterni."""
-    return [cella.strip() for cella in riga.strip().strip("|").split("|")]
-
-
-class TestFase6Valutazione(unittest.TestCase):
-    def test_ritardo_caso_noto(self) -> None:
-        # Episodio 1: due allarmi, vale il primo (140 s → 40 s di ritardo).
-        # Episodio 2: finestra [300, 360) con timestamp = w_end = 360 (D22) → 60 s.
-        # Episodio 3: nessun allarme, quindi escluso dalla media.
+class TestIncidenti(unittest.TestCase):
+    def test_gruppo_massimale_e_gap(self) -> None:
         allarmi = [
-            allarme(180, "10.55.2.50"),
-            allarme(140, "10.55.2.10"),
-            allarme(
-                360,
-                "10.55.2.11",
-                finestra_start=BASE + timedelta(seconds=300),
-                finestra_end=BASE + timedelta(seconds=360),
+            allarme(600, "10.0.0.1"),
+            allarme(0, "10.0.0.1"),
+            allarme(299, "10.0.0.1"),
+            allarme(10, "10.0.0.2"),
+        ]
+        gruppi = valutazione.raggruppa_incidenti(allarmi, 300)
+        self.assertEqual([len(g) for g in gruppi], [2, 1, 1])
+        self.assertEqual(
+            [[int((a.timestamp_utc - BASE).total_seconds()) for a in g] for g in gruppi],
+            [[0, 299], [10], [600]],
+        )
+        # Stesso risultato con ordine di input invertito: determinismo.
+        self.assertEqual(
+            gruppi, valutazione.raggruppa_incidenti(list(reversed(allarmi)), 300)
+        )
+
+    def test_gap_negativo_errore(self) -> None:
+        with self.assertRaises(ValueError):
+            valutazione.raggruppa_incidenti([], -1)
+
+
+class TestMatching(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ep = episodio("ep1", "10.55.2.10", 100, 200)
+        self.richieste = [
+            valutazione.RichiestaAttacco(
+                id_episodio="ep1",
+                timestamp_utc=BASE + timedelta(seconds=110),
+                ip="10.55.2.10",
+                path="/login",
+                request_id="r-attacco",
+            ),
+            valutazione.RichiestaAttacco(
+                id_episodio="ep1",
+                timestamp_utc=BASE + timedelta(seconds=150),
+                ip="10.55.2.10",
+                path="/login",
+                request_id=None,
             ),
         ]
-        self.assertEqual(valutazione.ritardo_medio(allarmi, EPISODI, CONFIG_TEST), 50.0)
-        self.assertEqual(valutazione.ritardo_medio([], EPISODI, CONFIG_TEST), 0.0)
+        self.eventi = [
+            {
+                "timestamp_utc": BASE + timedelta(seconds=110),
+                "ip": "10.55.2.10",
+                "path": "/login",
+                "user_agent": "cyberai-attack/test1/ep1",
+                "request_id": "r-attacco",
+            },
+            {
+                "timestamp_utc": BASE + timedelta(seconds=130),
+                "ip": "10.55.2.10",
+                "path": "/login",
+                "user_agent": "Mozilla/5.0",
+                "request_id": "r-normale",
+            },
+        ]
+        self.contesto = valutazione.ContestoRun(
+            run="test1",
+            eventi=self.eventi,
+            manifest={},
+            ore=1.0,
+            episodi=[self.ep],
+            richieste=self.richieste,
+        )
 
-    def test_spiegabilita(self) -> None:
-        attesi = {
-            "tentativo0_soglia": (True, "soglia MAD sulla lunghezza URI"),
-            "tentativo_a_caratteri": (True, "contributo dei caratteri per parametro"),
-            "tentativo_b_iforest": (
-                False,
-                "score di Isolation Forest senza contributo per feature",
-            ),
-            "tentativo_c_sequenze": (
-                True,
-                "conteggio endpoint interni e path mai visti",
-            ),
-        }
-        for nome, atteso in attesi.items():
-            self.assertEqual(valutazione.spiegabilita(nome), atteso)
-            self.assertFalse(any(carattere.isdigit() for carattere in atteso[1]))
-        with self.assertRaisesRegex(ValueError, "tentativo sconosciuto"):
-            valutazione.spiegabilita("inesistente")
+    def test_puntuale_solo_se_copre_richiesta_attacco(self) -> None:
+        vera = [allarme(110, "10.55.2.10", request_id="r-attacco")]
+        metriche = valutazione.valuta_run(vera, self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
+        self.assertEqual(metriche["incidenti_veri"], 1)
+        self.assertEqual(metriche["incidenti_falsi"], 0)
 
-    def test_matrice_owasp(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scrivi_contesto(root)
-            allarmi = {
-                "tentativo0_soglia": [
-                    allarme(140, "10.55.2.10"),
-                    allarme(350, "10.55.2.11"),
-                ],
-                "tentativo_c_sequenze": [allarme(350, "10.55.2.11")],
-            }
-            percorso = valutazione.scrivi_tabella_confronto(
-                allarmi, EPISODI, CONFIG_TEST, root
-            )
-            righe = percorso.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(
-                celle(righe[0]),
-                ["categoria_owasp", "tentativo0_soglia", "tentativo_c_sequenze"],
-            )
-            self.assertEqual(celle(righe[2]), ["A01:Injection", "1/2", "0/2"])
-            self.assertEqual(celle(righe[3]), ["A03:Access", "1/1", "1/1"])
-            self.assertEqual(celle(righe[4]), ["totali", "2/3", "1/3"])
+        falsa = [allarme(130, "10.55.2.10", request_id="r-normale")]
+        metriche = valutazione.valuta_run(falsa, self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
+        self.assertEqual(metriche["incidenti_falsi"], 1)
 
-    def test_tabella_valutazione_e_d22(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scrivi_contesto(root)
-            casi = {
-                "tentativo0_soglia": [allarme(140, "10.55.2.10")],
-                "tentativo_a_caratteri": [
-                    allarme(140, "10.55.2.10"),
-                    allarme(350, "10.55.2.11"),
-                ],
-                "tentativo_b_iforest": [
-                    allarme(350, "10.55.2.11"),
-                    allarme(550, "10.55.2.12"),
-                ],
-                "tentativo_c_sequenze": [
-                    allarme(140, "10.55.2.10"),
-                    allarme(350, "10.55.2.11"),
-                    allarme(550, "10.55.2.12"),
-                ],
-            }
-            risultati: dict[str, dict[str, Any]] = {}
-            for nome, allarmi in casi.items():
-                spiegabile, motivo = valutazione.spiegabilita(nome)
-                metriche = valutazione.valuta(
-                    allarmi, CONFIG_TEST, root, spiegabile=spiegabile
-                )
-                self.assertIn("ritardo", metriche)
-                self.assertIn("spiegabilita", metriche)
-                self.assertTrue(metriche["entro_budget"])  # nessun falso allarme
-                risultati[nome] = {
-                    "falsi_allarmi_ora": round(
-                        float(metriche["falsi_allarmi_ora"]), 4
-                    ),
-                    "recall_episodio": round(float(metriche["recall_episodio"]), 4),
-                    "ritardo": round(float(metriche["ritardo"]), 4),
-                    "spiegabilita": bool(metriche["spiegabilita"]),
-                    "entro_budget": bool(metriche["entro_budget"]),
-                    "costo_calcolo_sec": 0.0,
-                    "motivo": motivo,
+    def test_registro_richieste_copre_anche_senza_request_id(self) -> None:
+        # Allarme puntuale all'istante della riga di registro_richieste (senza log).
+        allarmi = [allarme(150, "10.55.2.10", request_id="qualcosa")]
+        metriche = valutazione.valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
+
+    def test_stesso_secondo_con_request_id_diversi_non_copre(self) -> None:
+        # Entrambi i request_id noti e diversi: il timestamp uguale non basta.
+        allarmi = [allarme(110, "10.55.2.10", request_id="r-normale")]
+        metriche = valutazione.valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
+        self.assertEqual(metriche["incidenti_falsi"], 1)
+
+    def test_finestra_copre_richiesta_dentro_la_finestra(self) -> None:
+        finestra = allarme(
+            160,
+            "10.55.2.10",
+            finestra_start=BASE + timedelta(seconds=100),
+            finestra_end=BASE + timedelta(seconds=160),
+        )
+        metriche = valutazione.valuta_run([finestra], self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
+        fuori = allarme(
+            400,
+            "10.55.2.10",
+            finestra_start=BASE + timedelta(seconds=340),
+            finestra_end=BASE + timedelta(seconds=400),
+        )
+        metriche = valutazione.valuta_run([fuori], self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
+
+    def test_senza_prefisso_ip_diverso_non_copre(self) -> None:
+        allarmi = [allarme(110, "10.55.2.99", request_id="r-attacco")]
+        metriche = valutazione.valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
+        self.assertNotIn("ATTACKER_IP_PREFIX", CONFIG_MIN)
+
+    def test_richieste_normali_escludono_ua_attacco(self) -> None:
+        metriche = valutazione.valuta_run([], self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["richieste_normali"], 1)
+
+
+class TestPuntoOperativo(unittest.TestCase):
+    def test_soglia_piu_sensibile_entro_budget(self) -> None:
+        candidati = [
+            allarme(i * 1000, f"10.0.0.{i}", score=float(score))
+            for i, score in enumerate([0.0, 1.0, 2.0, 3.0, 4.0])
+        ]
+        contesto_val = valutazione.ContestoRun(
+            run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
+        )
+        punto = valutazione.scegli_punto_operativo(candidati, contesto_val, CONFIG_MIN)
+        self.assertEqual(punto["tipo"], "calibrato_su_val")
+        self.assertEqual(punto["soglia"], 3.0)
+        self.assertEqual(punto["falsi_incidenti_ora_val"], 1.0)
+        self.assertEqual(punto["allarmi_val"], 1)
+
+    def test_filtra_candidati_stretta_e_conserva_soglia(self) -> None:
+        candidati = [allarme(0, "1.1.1.1", score=1.0), allarme(1, "1.1.1.1", score=2.0)]
+        filtrati = valutazione.filtra_candidati(candidati, 1.0)
+        self.assertEqual([a.score for a in filtrati], [2.0])
+        self.assertEqual(filtrati[0].valori_normali["soglia"], 1.0)
+
+    def test_t0_regola_fissa_dichiarata(self) -> None:
+        contesto_val = valutazione.ContestoRun(
+            run="val", eventi=[], manifest={}, ore=2.0, episodi=[], richieste=[]
+        )
+        punto = valutazione.punto_operativo_regola_fissa(
+            [allarme(0, "1.1.1.1")], contesto_val, CONFIG_MIN, "regola fissa"
+        )
+        self.assertEqual(punto["tipo"], "regola_fissa")
+        self.assertEqual(punto["falsi_incidenti_ora_val"], 0.5)
+
+
+class TestBootstrapECriteri(unittest.TestCase):
+    def _episodi(self) -> list[dict[str, Any]]:
+        righe = []
+        for i, tier in enumerate(("facile", "media", "difficile") * 2):
+            righe.append(
+                {
+                    "run": "test1",
+                    "id_episodio": f"e{i}",
+                    "difficolta": tier,
+                    "famiglia": "injection",
+                    "categoria_owasp": "A03",
+                    "T0": False,
+                    "A": tier != "difficile" and i % 2 == 0,
+                    "ibrido": True,
                 }
-
-            self.assertEqual(
-                valutazione.scegli_vincitore(risultati, CONFIG_TEST),
-                "tentativo_c_sequenze",
             )
-            # Spareggio: a parità di recall vince il ritardo minore, poi la spiegabilità.
-            pareggio = {
-                nome: dict(risultati[nome], recall_episodio=1.0) for nome in NOMI
+        return righe
+
+    def test_bootstrap_appaiato_deterministico_e_p_formula(self) -> None:
+        episodi = self._episodi()
+        primo = valutazione.bootstrap_appaiato(episodi, CONFIG_MIN, "hard")
+        secondo = valutazione.bootstrap_appaiato(episodi, CONFIG_MIN, "hard")
+        self.assertEqual(primo, secondo)
+        self.assertEqual(primo["delta"], 1.0)
+        self.assertEqual(primo["p_value"], 0.0)
+        self.assertLessEqual(primo["ic_inf"], primo["delta"])
+        self.assertGreaterEqual(primo["ic_sup"], primo["delta"])
+        uguale = [dict(ep, A=ep["ibrido"], T0=ep["ibrido"]) for ep in episodi]
+        boot = valutazione.bootstrap_appaiato(uguale, CONFIG_MIN, "macro")
+        self.assertEqual(boot["delta"], 0.0)
+        self.assertEqual(boot["p_value"], 1.0)
+
+    def test_verifica_criteri(self) -> None:
+        articolo: dict[str, dict[str, Any]] = {
+            "T0": {
+                "falsi_incidenti_ora": 0.5,
+                "recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4},
+            },
+            "A": {
+                "falsi_incidenti_ora": 0.5,
+                "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7},
+            },
+            "ibrido": {
+                "falsi_incidenti_ora": 0.5,
+                "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9},
+            },
+        }
+        boot = {
+            "delta": 0.0,
+            "ic_inf": 0.0,
+            "ic_sup": 0.1,
+            "p_value": 0.5,
+            "n_episodi": 4,
+        }
+        criteri = valutazione.verifica_criteri(articolo, boot, boot, CONFIG_MIN)
+        self.assertTrue(criteri["hard"]["esito"])
+        self.assertTrue(criteri["macro"]["esito"])
+        self.assertTrue(criteri["easy"]["esito"])
+        self.assertTrue(criteri["medium"]["esito"])
+        self.assertTrue(criteri["budget"]["esito"])
+
+    def test_budget_vale_per_ibrido_e_t0_resta_diagnostica(self) -> None:
+        articolo: dict[str, dict[str, Any]] = {
+            "T0": {
+                "falsi_incidenti_ora": 2.0,
+                "recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4},
+            },
+            "A": {
+                "falsi_incidenti_ora": 0.5,
+                "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7},
+            },
+            "ibrido": {
+                "falsi_incidenti_ora": 0.5,
+                "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9},
+            },
+        }
+        boot = {"delta": 0.0, "ic_inf": 0.0, "ic_sup": 0.1, "p_value": 0.5, "n_episodi": 4}
+        criteri = valutazione.verifica_criteri(articolo, boot, boot, CONFIG_MIN)
+        self.assertTrue(criteri["budget"]["esito"])
+        self.assertFalse(criteri["budget"]["per_rilevatore"]["T0"])
+        self.assertTrue(criteri["budget"]["per_rilevatore"]["ibrido"])
+
+
+class TestHybrid(unittest.TestCase):
+    def test_fusione_min_p_e_determinismo(self) -> None:
+        sequenza = ["/login", "/a", "/b", "/c"]
+        train = [
+            {
+                "timestamp_utc": BASE + timedelta(seconds=i * 5),
+                "ip": "10.0.0.1",
+                "path": sequenza[i % len(sequenza)],
+                "query_pairs": [("q", "abc")],
+                "body_pairs": [],
+                "request_id": f"tr-{i}",
+                "method": "GET",
+                "raw_uri": sequenza[i % len(sequenza)],
+                "query": "q=abc",
+                "body": "",
+                "body_truncated": False,
+                "percent_encoded_bytes": 0,
+                "status": 200,
+                "bytes_sent": 100,
+                "request_time": 0.1,
+                "user_agent": "Mozilla/5.0",
             }
-            pareggio["tentativo0_soglia"]["ritardo"] = 10.0
-            pareggio["tentativo_a_caratteri"]["ritardo"] = 20.0
-            self.assertEqual(
-                valutazione.scegli_vincitore(pareggio, CONFIG_TEST),
-                "tentativo0_soglia",
-            )
-            pareggio["tentativo0_soglia"]["ritardo"] = 20.0
-            # A parità di ritardo, il tentativo spiegabile batte B (non spiegabile).
-            pareggio["tentativo_b_iforest"]["ritardo"] = 20.0
-            self.assertEqual(
-                valutazione.scegli_vincitore(pareggio, CONFIG_TEST),
-                "tentativo0_soglia",
-            )
-
-            percorso = valutazione.scrivi_tabella_valutazione(
-                risultati, CONFIG_TEST, root
-            )
-            righe = percorso.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(
-                celle(righe[0]),
-                [
-                    "tentativo",
-                    "falsi_allarmi_ora",
-                    "recall_episodio",
-                    "ritardo_medio_sec",
-                    "costo_calcolo_sec",
-                    "spiegabile",
-                    "motivo",
-                    "entro_budget",
-                    "vincitore",
-                ],
-            )
-            vincitori = [celle(riga)[-1] for riga in righe[2:]]
-            self.assertEqual(vincitori.count("sì"), 1)
-            riga_vincitore = celle(
-                next(riga for riga in righe[2:] if celle(riga)[0] == "tentativo_c_sequenze")
-            )
-            self.assertEqual(riga_vincitore[2], "1.0")  # recall calcolato
-            self.assertEqual(riga_vincitore[3], "46.6667")  # media di 40, 50, 50
-            self.assertEqual(riga_vincitore[5], "sì")
-            self.assertEqual(riga_vincitore[7], "sì")
-            self.assertEqual(riga_vincitore[8], "sì")
-
-    def test_determinismo(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            scrivi_contesto(root)
-            liste = {
-                "tentativo0_soglia": [allarme(140, "10.55.2.10")],
-                "tentativo_a_caratteri": [allarme(350, "10.55.2.11")],
-                "tentativo_b_iforest": [allarme(550, "10.55.2.12")],
-                "tentativo_c_sequenze": [
-                    allarme(140, "10.55.2.10"),
-                    allarme(550, "10.55.2.12"),
-                ],
+            for i in range(40)
+        ]
+        val = [
+            {
+                **ev,
+                "timestamp_utc": BASE + timedelta(hours=1, seconds=i * 5),
+                "request_id": f"va-{i}",
             }
-            moduli = tuple(
-                (nome, _ModuloFinto(liste[nome])) for nome, _ in valutazione._MODULI
+            for i, ev in enumerate(train)
+        ]
+        test = [
+            {
+                **train[0],
+                "timestamp_utc": BASE + timedelta(hours=2),
+                "request_id": "te-anomalo",
+                "path": "/b",
+                "raw_uri": "/b?q=" + "X" * 80,
+                "query": "q=" + "X" * 80,
+                "query_pairs": [("q", "X" * 80)],
+            }
+        ]
+        config = dict(CONFIG_MIN)
+        config["TA_SMOOTHING_ALPHA"] = "1e-3"
+        primo = tentativo_ibrido.punteggi(train, val, test, config)
+        secondo = tentativo_ibrido.punteggi(train, val, test, config)
+        self.assertEqual(primo, secondo)
+        allarmi = primo[1]
+        self.assertTrue(allarmi)
+        for allarme_ibrido in allarmi:
+            f = allarme_ibrido.features
+            self.assertEqual(
+                f["p_fuso"],
+                min(f["p_payload"], f["p_progressione"], f["p_rate"]),
             )
-            with patch.object(valutazione, "_MODULI", moduli):
-                primo = valutazione.esegui_valutazione(CONFIG_TEST, root)
-                secondo = valutazione.esegui_valutazione(CONFIG_TEST, root)
-            self.assertEqual(set(primo), set(NOMI))
-            for nome in NOMI:
-                a = {k: v for k, v in primo[nome].items() if k != "costo_calcolo_sec"}
-                b = {k: v for k, v in secondo[nome].items() if k != "costo_calcolo_sec"}
-                self.assertEqual(a, b, nome)
-            # Durata del traffico normale: 1 h meno 2 m di warmup.
-            self.assertAlmostEqual(
-                (3600 - parse_duration(CONFIG_TEST["WARMUP_DURATION_DEV"])) / 3600,
-                58 / 60,
-            )
+            self.assertEqual(allarme_ibrido.tentativo, "ibrido")
+            self.assertEqual(allarme_ibrido.granularita, "richiesta")
+
+    def test_alpha_sidak_sul_minimo_di_tre_p(self) -> None:
+        import math
+
+        config = dict(CONFIG_MIN)
+        config["TA_VAL_PERCENTILE"] = "99.5"
+        allarmi_test = [allarme(0, "10.0.0.1", request_id="r1", score=10.0)]
+        with patch.object(tentativo_ibrido, "punteggi", return_value=([], allarmi_test)):
+            allarmi = tentativo_ibrido.rileva([], [], [{}], config)
+        atteso = 1.0 - (99.5 / 100.0) ** (1.0 / 3.0)
+        self.assertEqual(len(allarmi), 1)
+        self.assertAlmostEqual(allarmi[0].valori_normali["alpha"], atteso)
+        self.assertAlmostEqual(
+            allarmi[0].valori_normali["soglia"], round(-math.log(atteso), 4)
+        )
+
+    def test_riusa_c_progressione_non_duplicata(self) -> None:
+        evento = {
+            "timestamp_utc": BASE,
+            "ip": "10.0.0.1",
+            "path": "/login",
+            "query_pairs": [],
+            "body_pairs": [],
+            "request_id": "r",
+            "method": "GET",
+            "raw_uri": "/login",
+            "query": "",
+            "body": "",
+            "body_truncated": False,
+            "percent_encoded_bytes": 0,
+            "status": 200,
+            "bytes_sent": 1,
+            "request_time": 0.1,
+            "user_agent": "Mozilla/5.0",
+        }
+        config = dict(CONFIG_MIN)
+        with patch.object(
+            ordine,
+            "punteggi_progressione",
+            wraps=ordine.punteggi_progressione,
+        ) as cattura:
+            tentativo_ibrido.punteggi([evento], [evento], [evento], config)
+        self.assertTrue(cattura.called)
+
+
+class TestIntegrazioneD28(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / "data").mkdir()
+        (self.root / "results").mkdir()
+        shutil.copy(REPO_ROOT / "config.env", self.root / "config.env")
+        self.config = valutazione.load_config(self.root / "config.env")
+        self.config.update(
+            {
+                "RUNS_TEST": "test1,test2",
+                "RUNS_CHALLENGE": "challenge",
+                "BOOTSTRAP_RESAMPLES": "100",
+            }
+        )
+
+    def _stamp(self, dt: datetime) -> str:
+        return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _linea(self, ts: datetime, rid: str, ip: str, ua: str, uri: str) -> str:
+        return json.dumps(
+            {
+                "timestamp": self._stamp(ts),
+                "ip": ip,
+                "method": "GET",
+                "uri": uri,
+                "status": 200,
+                "bytes_sent": 100,
+                "user_agent": ua,
+                "request_time": 0.1,
+                "request_id": rid,
+                "body": "",
+            }
+        )
+
+    def _scrivi_run(
+        self, run: str, righe: list[str], durata: timedelta
+    ) -> None:
+        righe = sorted(righe, key=lambda riga: json.loads(riga)["timestamp"])
+        (self.root / "data" / f"{run}_nginx.log").write_text(
+            "\n".join(righe) + "\n", encoding="utf-8"
+        )
+        fine = BASE + durata
+        (self.root / "results" / f"run_{run}.json").write_text(
+            json.dumps(
+                {
+                    "run": run,
+                    "profile": "dev",
+                    "start_run_utc": self._stamp(BASE),
+                    "end_run_utc": self._stamp(fine),
+                    "planned_end_utc": self._stamp(fine),
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def _scrivi_registri(
+        self,
+        run: str,
+        episodi: list[dict[str, str]],
+        richieste: list[dict[str, str]],
+    ) -> None:
+        for nome, colonne, righe in (
+            ("ATTACK_LOG_PATTERN", valutazione.COLONNE_ATTACCO, episodi),
+            ("REQUEST_LOG_PATTERN", valutazione.COLONNE_RICHIESTE, richieste),
+        ):
+            percorso = self.root / "data" / self.config[nome].replace("<run>", run)
+            with percorso.open("w", encoding="utf-8", newline="") as handle:
+                scrittore = csv.DictWriter(handle, fieldnames=list(colonne))
+                scrittore.writeheader()
+                scrittore.writerows(righe)
+
+    def _costruisci(self) -> None:
+        def normali(run: str, n: int = 30) -> list[str]:
+            return [
+                self._linea(
+                    BASE + timedelta(seconds=120 + i * 50),
+                    f"{run}-n-{i}",
+                    "10.55.1.1",
+                    "Mozilla/5.0",
+                    "/login",
+                )
+                for i in range(n)
+            ]
+
+        self._scrivi_run("train", normali("train"), timedelta(hours=1))
+        self._scrivi_run("val", normali("val"), timedelta(hours=1))
+        for run in ("test1", "test2"):
+            righe = normali(run)
+            episodi: list[dict[str, str]] = []
+            richieste: list[dict[str, str]] = []
+            for indice, (tier, famiglia) in enumerate(
+                (
+                    ("facile", "injection"),
+                    ("media", "accesso/IDOR"),
+                    ("difficile", "autenticazione"),
+                )
+            ):
+                id_ep = f"ep-{tier}"
+                ip = f"10.55.2.{10 + indice}"
+                ua = f"cyberai-attack/{run}/{id_ep}"
+                inizio = 1000 + indice * 1500
+                ep = episodio(
+                    id_ep,
+                    ip,
+                    inizio,
+                    inizio + 100,
+                    famiglia=famiglia,
+                    difficolta=tier,
+                    run=run,
+                )
+                episodi.append(ep)
+                ts = BASE + timedelta(seconds=inizio + 10)
+                righe.append(self._linea(ts, f"{run}-{id_ep}", ip, ua, "/login?q=" + "a" * 40))
+                richieste.append(
+                    {
+                        "timestamp_utc": self._stamp(ts),
+                        "ip": ip,
+                        "metodo": "GET",
+                        "path": "/login",
+                        "user_agent": ua,
+                    }
+                )
+            self._scrivi_run(run, righe, timedelta(hours=1))
+            self._scrivi_registri(run, episodi, richieste)
+
+        ep_ch = episodio("ch-1", "10.55.3.1", 500, 550, difficolta="challenge", run="challenge")
+        ts_ch = BASE + timedelta(seconds=510)
+        righe_ch = normali("challenge", 10) + [
+            self._linea(ts_ch, "ch-1", "10.55.3.1", ep_ch["user_agent"], "/login?q=" + "a" * 40)
+        ]
+        self._scrivi_run("challenge", righe_ch, timedelta(minutes=15))
+        self._scrivi_registri(
+            "challenge",
+            [ep_ch],
+            [
+                {
+                    "timestamp_utc": self._stamp(ts_ch),
+                    "ip": "10.55.3.1",
+                    "metodo": "GET",
+                    "path": "/login",
+                    "user_agent": ep_ch["user_agent"],
+                }
+            ],
+        )
+
+    def test_esegui_e_tabelle_in_tempdir(self) -> None:
+        self._costruisci()
+        self.assertNotIn("ATTACKER_IP_PREFIX", self.config)
+        risultati = valutazione.esegui_valutazione(self.config, self.root)
+        self.assertEqual(
+            set(risultati["metriche_test"]), {"T0", "A", "ibrido"}
+        )
+        warmup = int(self.config["WARMUP_DURATION_DEV"].rstrip("s"))
+        self.assertAlmostEqual(
+            risultati["metriche_test"]["T0"]["ore"],
+            2.0 * (3600 - warmup) / 3600.0,
+        )
+        self.assertEqual(
+            len(risultati["metriche_test"]["T0"]["episodi_valutati"]), 6
+        )
+        self.assertIsNotNone(risultati["metriche_challenge"]["T0"])
+        for nome in ("tabella_valutazione", "tabella_confronto"):
+            percorso = Path(risultati[nome])
+            self.assertTrue(percorso.is_file())
+            self.assertEqual(percorso.parent, self.root / "results")
+        testo_val = Path(risultati["tabella_valutazione"]).read_text(encoding="utf-8")
+        self.assertIn("## Criteri D28", testo_val)
+        self.assertIn("## Bootstrap appaiato", testo_val)
+        testo_conf = Path(risultati["tabella_confronto"]).read_text(encoding="utf-8")
+        for sezione in (
+            "## Matrice principale",
+            "## Per famiglia",
+            "## Challenge (appendice)",
+            "## Curva recall–falsi incidenti/ora per tier",
+            "D22",
+        ):
+            self.assertIn(sezione, testo_conf)
+        # Determinismo tra esecuzioni: stesse metriche e tabelle.
+        secondo = valutazione.esegui_valutazione(self.config, self.root)
+        self.assertEqual(
+            risultati["metriche_test"], secondo["metriche_test"]
+        )
+        self.assertEqual(
+            Path(risultati["tabella_confronto"]).read_text(encoding="utf-8"),
+            Path(secondo["tabella_confronto"]).read_text(encoding="utf-8"),
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            valutazione.stampa_criteri(risultati, self.config)
+        self.assertIn("| hard |", output.getvalue())
+        self.assertIn("| macro |", output.getvalue())
+
+    def test_carica_contesto_unisce_log_e_registro(self) -> None:
+        self._costruisci()
+        contesto = valutazione.carica_contesto("test1", self.root, self.config)
+        self.assertEqual(len(contesto.episodi), 3)
+        self.assertTrue(contesto.richieste)
+        con_request_id = [r for r in contesto.richieste if r.request_id is not None]
+        self.assertEqual(len(con_request_id), 3)
+        self.assertTrue(all(r.id_episodio for r in contesto.richieste))
+
+    def test_ua_sconosciuto_nel_registro_richieste_errore(self) -> None:
+        self._costruisci()
+        percorso = self.root / "data" / "registro_richieste_test1.csv"
+        with percorso.open(encoding="utf-8") as handle:
+            righe = list(csv.DictReader(handle))
+        righe[0]["user_agent"] = "ua-strano"
+        with percorso.open("w", encoding="utf-8", newline="") as handle:
+            scrittore = csv.DictWriter(handle, fieldnames=list(valutazione.COLONNE_RICHIESTE))
+            scrittore.writeheader()
+            scrittore.writerows(righe)
+        with self.assertRaisesRegex(ValueError, "UA"):
+            valutazione.carica_contesto("test1", self.root, self.config)
 
 
 if __name__ == "__main__":

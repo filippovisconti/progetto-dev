@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Genera una run di traffico normale con Locust: train, val o test.
+# Genera una run di traffico normale con Locust: train, val, test1..3 o challenge.
 # Apre lo stack, tronca il log di Nginx, scrive il manifest e chiude tutto anche su errore.
 set -euo pipefail
 
@@ -9,27 +9,24 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
 usage() {
-    printf 'Uso: bash scripts/01_genera_traffico.sh <train|val|test>\n' >&2
+    printf 'Uso: bash scripts/01_genera_traffico.sh <train|val|test1|test2|test3|challenge>\n' >&2
 }
 
 if [ "$#" -ne 1 ]; then
     usage
     exit 2
 fi
-RUN="$1"
-case "$RUN" in
-    train|val|test) ;;
-    *)
-        printf 'ERRORE: run non valida "%s".\n' "$RUN" >&2
-        usage
-        exit 2
-        ;;
-esac
 
 # RUN_PROFILE e RUN_DURATION possono arrivare da shell (prove brevi); altrimenti config.env.
 resolve_profile
+resolve_run "$1"
 
-RUN_DURATION="${RUN_DURATION:-$(read_config "RUN_DURATION_$PROFILE_SUFFIX")}"
+if [ "$RUN_PROFILE" = "dev" ]; then
+    DURATION_KEY="RUN_DURATION_DEV"
+else
+    DURATION_KEY="RUN_DURATION_$RUN_GROUP"
+fi
+RUN_DURATION="${RUN_DURATION:-$(read_config "$DURATION_KEY")}"
 # I secondi servono per planned_end_utc e per la finestra della campagna; date -d non è portabile.
 DURATION_SEC="$(python3 - "$RUN_DURATION" <<'PY'
 import re
@@ -44,11 +41,8 @@ print(int(match.group(1)) * multiplier)
 PY
 )"
 
-case "$RUN" in
-    train) SEED="$(read_config SEED_TRAIN)" ;;
-    val) SEED="$(read_config SEED_VAL)" ;;
-    test) SEED="$(read_config SEED_TEST)" ;;
-esac
+RUN_UPPER="$(printf '%s' "$RUN" | tr '[:lower:]' '[:upper:]')"
+SEED="$(read_config "SEED_$RUN_UPPER")"
 USERS="$(read_config "LOCUST_USERS_$PROFILE_SUFFIX")"
 SPAWN_RATE="$(read_config LOCUST_SPAWN_RATE)"
 READINESS_TIMEOUT_SEC="$(read_config READINESS_TIMEOUT_SEC)"
@@ -57,17 +51,13 @@ TARGET_URL="$(read_config TARGET_URL)"
 ACCESS_LOG="$(read_config NGINX_ACCESS_LOG)"
 DATA_DIR="$(read_config DATA_DIR)"
 RESULTS_DIR="$(read_config RESULTS_DIR)"
-case "$RUN" in
-    train) LOG_FILE="$(read_config TRAIN_LOG_FILE)" ;;
-    val) LOG_FILE="$(read_config VAL_LOG_FILE)" ;;
-    test) LOG_FILE="$(read_config TEST_LOG_FILE)" ;;
-esac
-MANIFEST="$ROOT_DIR/$RESULTS_DIR/run_$RUN.json"
+LOG_FILE="$(run_pattern_file LOG_FILE_PATTERN)"
+MANIFEST="$ROOT_DIR/$RESULTS_DIR/$(run_pattern_file MANIFEST_FILE_PATTERN)"
 ATTACK_SCRIPT="$SCRIPT_DIR/02_attacchi.sh"
 
 ATTACK_DELAY=""
 ATTACK_MARGIN=""
-if [ "$RUN" = "test" ]; then
+if [ -n "$ATTACK_MODE" ]; then
     ATTACK_DELAY="$(read_config "ATTACK_START_DELAY_$PROFILE_SUFFIX")"
     ATTACK_MARGIN="$(read_config "ATTACK_END_MARGIN_$PROFILE_SUFFIX")"
     if [ "$((ATTACK_DELAY + ATTACK_MARGIN))" -ge "$DURATION_SEC" ]; then
@@ -216,7 +206,7 @@ with open(manifest_path, "w", encoding="utf-8") as handle:
     handle.write("\n")
 PY
 RUN_STARTED=1
-printf 'OK    manifest %s/run_%s.json\n' "$RESULTS_DIR" "$RUN"
+printf 'OK    manifest %s/%s\n' "$RESULTS_DIR" "$(basename "$MANIFEST")"
 
 LOCUST_ARGS=(
     -f /mnt/locust/locustfile.py
@@ -235,12 +225,12 @@ run_locust() {
         locust "${LOCUST_ARGS[@]}"
 }
 
-if [ "$RUN" = "test" ] && [ -s "$ATTACK_SCRIPT" ]; then
-    printf '[01_genera_traffico] Campagna in parallelo: attesa di %ss da start_run_utc...\n' "$ATTACK_DELAY"
+if [ -n "$ATTACK_MODE" ]; then
+    printf '[01_genera_traffico] Campagna in parallelo (%s): attesa di %ss da start_run_utc...\n' "$ATTACK_MODE" "$ATTACK_DELAY"
     run_locust &
     LOCUST_PID=$!
     sleep_until_attack
-    bash "$ATTACK_SCRIPT" &
+    RUN_PROFILE="$RUN_PROFILE" bash "$ATTACK_SCRIPT" "$RUN" &
     ATTACK_PID=$!
     LOCUST_STATUS=0
     wait "$LOCUST_PID" || LOCUST_STATUS=$?
@@ -251,9 +241,6 @@ if [ "$RUN" = "test" ] && [ -s "$ATTACK_SCRIPT" ]; then
         exit 1
     fi
 else
-    if [ "$RUN" = "test" ]; then
-        printf '[01_genera_traffico] SALTO campagna: scripts/02_attacchi.sh è vuoto (stub di Fase 3/T3.1). Eseguo la sola run Locust.\n'
-    fi
     run_locust
 fi
 

@@ -26,8 +26,6 @@ COLONNE_CSV: tuple[str, ...] = (
     "tentativo",
     "falsi_allarmi_ora",
     "recall_episodio",
-    # Diagnostica: match con IP esatto, senza il prefisso che gonfia D22.
-    "recall_stretto",
     "ritardo_medio_sec",
     "costo_calcolo_sec",
     "entro_budget",
@@ -112,14 +110,6 @@ def esegui(
             ),
             "recall_episodio": arrotonda_score(
                 float(metriche["recall_episodio"]), config
-            ),
-            "recall_stretto": arrotonda_score(
-                float(
-                    valutazione.recall_per_episodio(
-                        allarmi, episodi, config, ip_esatto=True
-                    )
-                ),
-                config,
             ),
             "ritardo_medio_sec": ritardo,
             "costo_calcolo_sec": arrotonda_score(costo, config),

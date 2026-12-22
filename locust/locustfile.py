@@ -7,17 +7,22 @@ Tre profili con pesi da config.env:
 
 Tutti i parametri (seed, pesi, pool IP, durate warmup, pause, TARGET_URL) arrivano dalle
 variabili d'ambiente caricate da config.env nel container Locust. Ogni utente
-virtuale riceve un IP fisso del pool LOCUST_IP_* e lo invia in X-Forwarded-For,
-cosi Nginx registra l'IP simulato al posto di quello della rete Docker.
+virtuale riceve un IP fisso dal pool unico IP_POOL_CIDR e lo invia in
+X-Forwarded-For, cosi Nginx registra l'IP simulato al posto di quello della rete
+Docker. Il file `/results/ip_pool_<run>.json` elenca gli IP attivi della run per
+la campagna di attacco (formato stabile: run, seed, pool_cidr, ips ordinati).
 """
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import logging
 import os
 import random
 import threading
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -59,11 +64,20 @@ def _env_weight(name: str) -> int:
     return weight
 
 
-# RUN_NAME (train|val|test) sceglie il seed della run: tre seed separati da config.env.
+# RUN_NAME sceglie il seed della run (D29): seed separati per train, val, test1..3, challenge.
 _RUN_NAME = _env("RUN_NAME")
-_RUN_SEED_VARS = {"train": "SEED_TRAIN", "val": "SEED_VAL", "test": "SEED_TEST"}
+_RUN_SEED_VARS = {
+    "train": "SEED_TRAIN",
+    "val": "SEED_VAL",
+    "test1": "SEED_TEST1",
+    "test2": "SEED_TEST2",
+    "test3": "SEED_TEST3",
+    "challenge": "SEED_CHALLENGE",
+}
 if _RUN_NAME not in _RUN_SEED_VARS:
-    raise RuntimeError(f"RUN_NAME non valido {_RUN_NAME!r} (ammessi: train, val, test)")
+    raise RuntimeError(
+        f"RUN_NAME non valido {_RUN_NAME!r} (ammessi: {', '.join(_RUN_SEED_VARS)})"
+    )
 _SEED = _env_int(_RUN_SEED_VARS[_RUN_NAME])
 # Seed globale per le scelte interne di Locust (es. task random degli utenti).
 random.seed(_SEED)
@@ -82,18 +96,46 @@ _TARGET_URL = _env("TARGET_URL")
 
 # --- Pool di IP simulati -----------------------------------------------------
 
-_IP_PREFIX = _env("LOCUST_IP_PREFIX")
-_IP_START = _env_int("LOCUST_IP_START")
-_IP_END = _env_int("LOCUST_IP_END")
-if _IP_START > _IP_END:
-    raise RuntimeError(f"pool IP non valido: LOCUST_IP_START={_IP_START} > LOCUST_IP_END={_IP_END}")
+# Pool unico (D26): normali e attaccanti scelgono dallo stesso CIDR.
+_IP_POOL_CIDR = _env("IP_POOL_CIDR")
+try:
+    _IP_NETWORK = ipaddress.ip_network(_IP_POOL_CIDR, strict=False)
+except ValueError as exc:
+    raise RuntimeError(f"IP_POOL_CIDR non valido: {_IP_POOL_CIDR!r} ({exc})") from exc
+if not isinstance(_IP_NETWORK, ipaddress.IPv4Network):
+    raise RuntimeError(f"IP_POOL_CIDR deve essere IPv4: {_IP_POOL_CIDR!r}")
 
 # Mescolamento deterministico del pool con il seed della run: utenti concorrenti
 # ricevono IP diversi finche il numero di utenti non supera la capienza del pool.
-_IP_POOL = [f"{_IP_PREFIX}.{octet}" for octet in range(_IP_START, _IP_END + 1)]
+_IP_POOL = [str(address) for address in _IP_NETWORK.hosts()]
 random.Random(_SEED).shuffle(_IP_POOL)
 _IP_LOCK = threading.Lock()
 _NEXT_USER_SLOT = 0
+_ACTIVE_IPS: set[str] = set()
+
+# Volume locust_results montato su /results da docker-compose: ci scrive il pool attivo.
+_RESULTS_DIR = Path("/results")
+_IP_POOL_FILE_PATTERN = _env("IP_POOL_FILE_PATTERN")
+
+
+def _ip_pool_file() -> Path:
+    """Percorso del pool attivo della run nel volume /results."""
+    return _RESULTS_DIR / _IP_POOL_FILE_PATTERN.replace("<run>", _RUN_NAME)
+
+
+def _write_ip_pool_file() -> None:
+    """Scrive atomicamente il pool attivo (formato JSON stabile e ordinato)."""
+    target = _ip_pool_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "run": _RUN_NAME,
+        "seed": _SEED,
+        "pool_cidr": str(_IP_NETWORK),
+        "ips": sorted(_ACTIVE_IPS),
+    }
+    temporary = target.with_name(f"{target.name}.tmp")
+    temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, target)
 
 
 def _allocate_user_slot() -> tuple[int, str]:
@@ -104,7 +146,12 @@ def _allocate_user_slot() -> tuple[int, str]:
     with _IP_LOCK:
         slot = _NEXT_USER_SLOT
         _NEXT_USER_SLOT += 1
-    return slot, _IP_POOL[slot % len(_IP_POOL)]
+        ip = _IP_POOL[slot % len(_IP_POOL)]
+        _ACTIVE_IPS.add(ip)
+        # Il file va aggiornato prima che l'utente invii la prima richiesta: la campagna
+        # legge il pool attivo per gli episodi difficili su IP Locust condiviso.
+        _write_ip_pool_file()
+    return slot, ip
 
 
 # --- Contenuti realistici di navigazione -------------------------------------

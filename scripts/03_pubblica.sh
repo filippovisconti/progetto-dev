@@ -11,10 +11,10 @@ cd "$ROOT_DIR"
 DATA_DIR="$(read_config DATA_DIR)"
 RESULTS_DIR="$(read_config RESULTS_DIR)"
 CHECKSUM_FILE="$(read_config CHECKSUM_FILE)"
-TRAIN_LOG_FILE="$(read_config TRAIN_LOG_FILE)"
-VAL_LOG_FILE="$(read_config VAL_LOG_FILE)"
-TEST_LOG_FILE="$(read_config TEST_LOG_FILE)"
-ATTACK_LOG_FILE="$(read_config ATTACK_LOG_FILE)"
+LOG_FILE_PATTERN="$(read_config LOG_FILE_PATTERN)"
+MANIFEST_FILE_PATTERN="$(read_config MANIFEST_FILE_PATTERN)"
+ATTACK_LOG_PATTERN="$(read_config ATTACK_LOG_PATTERN)"
+REQUEST_LOG_PATTERN="$(read_config REQUEST_LOG_PATTERN)"
 GITHUB_REPO="$(read_config GITHUB_REPO)"
 RELEASE_TAG="$(read_config RELEASE_TAG)"
 
@@ -36,16 +36,25 @@ if ! gh auth status >/dev/null 2>&1; then
     exit 1
 fi
 
-# Quattro log da config.env più i manifest delle tre run presenti.
-FILES=(
-    "$DATA_DIR/$TRAIN_LOG_FILE"
-    "$DATA_DIR/$VAL_LOG_FILE"
-    "$DATA_DIR/$TEST_LOG_FILE"
-    "$DATA_DIR/$ATTACK_LOG_FILE"
-)
-for manifest in "$RESULTS_DIR"/run_*.json; do
-    [ -f "$manifest" ] || continue
-    FILES+=("$manifest")
+# Log, manifest e registri di tutte le run definite in RUNS_*.
+FILES=()
+for group in TRAIN VAL TEST CHALLENGE; do
+    runs="$(read_config "RUNS_$group")"
+    IFS=',' read -r -a run_list <<< "$runs"
+    for run in "${run_list[@]}"; do
+        FILES+=(
+            "$DATA_DIR/$(expand_run_pattern "$LOG_FILE_PATTERN" "$run")"
+            "$RESULTS_DIR/$(expand_run_pattern "$MANIFEST_FILE_PATTERN" "$run")"
+        )
+        case "$group" in
+            TEST|CHALLENGE)
+                FILES+=(
+                    "$DATA_DIR/$(expand_run_pattern "$ATTACK_LOG_PATTERN" "$run")"
+                    "$DATA_DIR/$(expand_run_pattern "$REQUEST_LOG_PATTERN" "$run")"
+                )
+                ;;
+        esac
+    done
 done
 
 MISSING=0

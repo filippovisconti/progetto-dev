@@ -47,3 +47,44 @@ resolve_profile() {
             ;;
     esac
 }
+
+# expand_run_pattern <pattern> <run>: sostituisce <run> nel pattern letto da config.env.
+expand_run_pattern() {
+    printf '%s\n' "${1//<run>/$2}"
+}
+
+# run_pattern_file <chiave>: risolve un pattern di config.env per la run in RUN.
+run_pattern_file() {
+    local pattern
+    pattern="$(read_config "$1")"
+    expand_run_pattern "$pattern" "$RUN"
+}
+
+# resolve_run <run>: valida la run contro RUNS_* e imposta RUN, RUN_GROUP e ATTACK_MODE
+# (matrice per RUNS_TEST, challenge per RUNS_CHALLENGE, vuoto per le run senza campagna).
+resolve_run() {
+    local run="$1" key list
+    case "$run" in
+        ''|*[!a-z0-9]*)
+            printf 'ERRORE: run non valida "%s" (ammesse: RUNS_* in config.env).\n' "$run" >&2
+            exit 2
+            ;;
+    esac
+    for key in TRAIN VAL TEST CHALLENGE; do
+        list="$(read_config "RUNS_$key")"
+        case ",$list," in
+            *",$run,"*)
+                RUN="$run"
+                RUN_GROUP="$key"
+                case "$key" in
+                    TEST) ATTACK_MODE=matrice ;;
+                    CHALLENGE) ATTACK_MODE=challenge ;;
+                    *) ATTACK_MODE="" ;;
+                esac
+                return 0
+                ;;
+        esac
+    done
+    printf 'ERRORE: run non valida "%s" (ammesse: RUNS_* in config.env).\n' "$run" >&2
+    exit 2
+}

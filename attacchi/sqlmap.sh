@@ -31,6 +31,10 @@ case "$target" in
 esac
 
 args=(-u "$target" --batch --flush-session --ignore-redirects)
+if [ -n "${ATTACK_USER_AGENT:-}" ]; then
+    # UA univoco per episodio (D27), propagato dalla campagna via ambiente.
+    args+=(-A "$ATTACK_USER_AGENT")
+fi
 if [ -n "$data" ]; then
     args+=(--data="$data")
 fi

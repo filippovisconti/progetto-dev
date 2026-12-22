@@ -16,6 +16,7 @@ from src import tentativo0_soglia as t0
 from src import tentativo_a_caratteri as ta
 from src import tentativo_b_iforest as tb
 from src import tentativo_c_sequenze as tc
+from src import tentativo_ibrido as ti
 from src.rilevatori_comuni import (
     Allarme,
     calibra_soglia,
@@ -39,6 +40,7 @@ CONFIG: dict[str, str] = {
     "TB_N_JOBS": "1",
     "TB_VAL_PERCENTILE": "99.5",
     "TC_VAL_PERCENTILE": "99.5",
+    "C_ORDER_MIN_INTERIOR": "2",
 }
 
 
@@ -114,7 +116,7 @@ def eventi_finestre(
 
 
 TRAIN = eventi_normali("tr", 12)
-VAL = eventi_normali("va", 8, inizio=100)
+VAL = eventi_normali("va", 1000, inizio=100)
 TEST = eventi_normali("te", 4, inizio=200) + [
     evento(220, "1.1.1.1", "/a", "te-lungo", query_pairs=[("q", "X" * 100)]),
     evento(225, "1.1.1.1", "/nuovo", "te-nuovo"),
@@ -124,6 +126,7 @@ RILEVATORI = [
     (t0, "0", "richiesta"),
     (ta, "A", "richiesta"),
     (tc, "C", "finestra"),
+    (ti, "ibrido", "richiesta"),
 ]
 
 SKLEARN_OK = importlib.util.find_spec("sklearn") is not None

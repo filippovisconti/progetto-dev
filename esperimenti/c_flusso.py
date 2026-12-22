@@ -8,7 +8,6 @@ scarto robusto del numero di richieste per finestra/IP rispetto a train.
 """
 from __future__ import annotations
 
-import statistics
 from datetime import timedelta
 from typing import Any
 
@@ -17,6 +16,9 @@ from src.rilevatori_comuni import (
     arrotonda_score,
     calibra_soglia,
     finestre_per_ip,
+    mad_effettiva,
+    mediana_mad_conteggi,
+    tasso_deviante,
 )
 from src.tentativo_c_sequenze import apprendi_flusso
 
@@ -32,40 +34,6 @@ def conta_senza_ingresso(
     return sum(
         1 for evento in events if str(evento["path"]) not in ingressi_set
     )
-
-
-def mediana_mad_conteggi(
-    train: list[dict[str, Any]], finestra_sec: int
-) -> tuple[float, float]:
-    """Mediana e MAD dei conteggi per (finestra, IP) su train, in ordine esplicito."""
-    # La baseline deve avere la stessa unità del valore di test (richieste per
-    # finestra/IP): confrontare una finestra con il totale per IP sarebbe fuori scala.
-    conteggi = [
-        len(events) for _, _, events in finestre_per_ip(train, finestra_sec)
-    ]
-    if not conteggi:
-        raise ValueError(
-            "c_flusso: train senza finestre, impossibile stimare mediana e MAD"
-        )
-    # Mediana/MAD invece di media/deviazione standard: pochi picchi di traffico
-    # non devono spostare la baseline del traffico normale.
-    mediana = statistics.median(conteggi)
-    mad = statistics.median([abs(conto - mediana) for conto in conteggi])
-    return float(mediana), float(mad)
-
-
-def mad_effettiva(mad: float, config: dict[str, str]) -> float:
-    """Floor anti-MAD-zero: come in T0, uno scarto di 1 vale K MAD."""
-    k = float(config["T0_MAD_K"])
-    return mad if mad > 0 else 1.0 / k
-
-
-def tasso_deviante(
-    conteggio: int, mediana: float, mad: float, config: dict[str, str]
-) -> float:
-    """Scarto del conteggio in finestra in unità di MAD, arrotondato e non negativo."""
-    scarto = abs(conteggio - mediana)
-    return arrotonda_score(max(0.0, scarto / mad_effettiva(mad, config)), config)
 
 
 def score_finestra(

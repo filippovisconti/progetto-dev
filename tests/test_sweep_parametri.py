@@ -22,10 +22,12 @@ from src.rilevatori_comuni import Allarme
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 CONFIG_TEST: dict[str, str] = {
-    "ATTACK_LOG_FILE": "registro_attacchi.csv",
-    "ATTACKER_IP_PREFIX": "10.55.2",
+    "ATTACK_LOG_PATTERN": "registro_attacchi_<run>.csv",
     "DATA_DIR": "data",
+    "LOG_FILE_PATTERN": "<run>_nginx.log",
+    "MANIFEST_FILE_PATTERN": "run_<run>.json",
     "MAX_FA_PER_HOUR": "1.0",
+    "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
     "RESULTS_DIR": "results",
     "SCORE_DECIMAL_PLACES": "4",
     "SEED_MODEL": "505",
@@ -60,28 +62,37 @@ def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
         encoding="utf-8",
     )
     (root / "data").mkdir(exist_ok=True)
-    with (root / "data" / "registro_attacchi.csv").open(
+    base_riga = {colonna: "" for colonna in valutazione.COLONNE_ATTACCO}
+    righe = [
+        {
+            **base_riga,
+            "id_episodio": "ep-1",
+            "inizio_utc": "2026-01-01T00:01:40Z",
+            "fine_utc": "2026-01-01T00:03:20Z",
+            "ip_attaccante": "10.55.2.10",
+            "famiglia": "injection",
+            "difficolta": "facile",
+            "user_agent": "cyberai-attack/test/ep-1",
+        },
+        {
+            **base_riga,
+            "id_episodio": "ep-2",
+            "inizio_utc": "2026-01-01T00:05:00Z",
+            "fine_utc": "2026-01-01T00:06:40Z",
+            "ip_attaccante": "8.8.8.8",
+            "famiglia": "scanning/rate",
+            "difficolta": "media",
+            "user_agent": "cyberai-attack/test/ep-2",
+        },
+    ]
+    with (root / "data" / "registro_attacchi_test.csv").open(
         "w", encoding="utf-8", newline=""
     ) as handle:
         scrittore = csv.DictWriter(
-            handle, fieldnames=["inizio_utc", "fine_utc", "ip_attaccante"]
+            handle, fieldnames=list(valutazione.COLONNE_ATTACCO)
         )
         scrittore.writeheader()
-        scrittore.writerows(
-            [
-                {
-                    "inizio_utc": "2026-01-01T00:01:40Z",
-                    "fine_utc": "2026-01-01T00:03:20Z",
-                    "ip_attaccante": "10.55.2.10",
-                },
-                {
-                    "inizio_utc": "2026-01-01T00:05:00Z",
-                    "fine_utc": "2026-01-01T00:06:40Z",
-                    "ip_attaccante": "8.8.8.8",
-                },
-            ]
-        )
-
+        scrittore.writerows(righe)
 
 def allarme(
     secondi: int,
@@ -153,7 +164,7 @@ class TestSweepParametri(unittest.TestCase):
                 allarme(350, "9.9.9.9"),  # dentro episodio 2 ma IP estraneo
             ]
             self.assertAlmostEqual(
-                valutazione.falsi_allarmi_per_ora(allarmi, CONFIG_TEST, root), 2.0 / ORE_NORMALI
+                valutazione.falsi_allarmi_per_ora(allarmi, CONFIG_TEST, root), 3.0 / ORE_NORMALI
             )
             self.assertAlmostEqual(
                 valutazione.recall_per_episodio(
@@ -164,7 +175,7 @@ class TestSweepParametri(unittest.TestCase):
             self.assertEqual(
                 valutazione.valuta(allarmi, CONFIG_TEST, root),
                 {
-                    "falsi_allarmi_ora": 2.0 / ORE_NORMALI,
+                    "falsi_allarmi_ora": 3.0 / ORE_NORMALI,
                     "recall_episodio": 0.5,
                     "entro_budget": False,
                 },
@@ -301,7 +312,7 @@ class TestSweepParametri(unittest.TestCase):
         )
 
     def test_recall_ip_esatto(self) -> None:
-        """Il prefisso attaccante vale per D22 ma non per il recall stretto."""
+        """Senza prefissi IP: conta solo l'IP esatto dell'episodio."""
         episodi = [
             {
                 "inizio_utc": "2026-01-01T10:00:50Z",
@@ -317,13 +328,7 @@ class TestSweepParametri(unittest.TestCase):
             finestra_end=BASE + timedelta(seconds=ora + 60),
         )
         self.assertEqual(
-            valutazione.recall_per_episodio([vicino], episodi, CONFIG_TEST), 1.0
-        )
-        self.assertEqual(
-            valutazione.recall_per_episodio(
-                [vicino], episodi, CONFIG_TEST, ip_esatto=True
-            ),
-            0.0,
+            valutazione.recall_per_episodio([vicino], episodi, CONFIG_TEST), 0.0
         )
         esatto = allarme(
             ora + 52,
@@ -332,10 +337,7 @@ class TestSweepParametri(unittest.TestCase):
             finestra_end=BASE + timedelta(seconds=ora + 60),
         )
         self.assertEqual(
-            valutazione.recall_per_episodio(
-                [esatto], episodi, CONFIG_TEST, ip_esatto=True
-            ),
-            1.0,
+            valutazione.recall_per_episodio([esatto], episodi, CONFIG_TEST), 1.0
         )
 
     def test_durata_zero_errore_esplicito(self) -> None:

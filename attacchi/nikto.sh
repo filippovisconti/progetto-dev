@@ -32,6 +32,10 @@ case "$target" in
 esac
 
 args=(-h "$target")
+if [ -n "${ATTACK_USER_AGENT:-}" ]; then
+    # UA univoco per episodio (D27), propagato dalla campagna via ambiente.
+    args+=(-useragent "$ATTACK_USER_AGENT")
+fi
 if [ -n "$xff" ]; then
     args+=(-Add-header "X-Forwarded-For: $xff")
 fi

@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Spiegazione leggibile degli allarmi (Fase 7).
+
+Il modulo non legge mai i registri attacchi/richieste: riceve `Allarme`, il
+testo della richiesta (se disponibile) e i valori normali già calcolati dai
+rilevatori. Si limita a presentarli in modo deterministico.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from src.rilevatori_comuni import Allarme
+
+NOME_FILE_ESEMPI = "allarmi_esempi.md"
+N_FALSI_ESEMPI = 2
+
+# Accoppiamento feature osservata -> (chiave in valori_normali, verso).
+# È solo metadato di presentazione: i valori arrivano già calcolati dai
+# rilevatori, così la spiegazione non duplica la loro logica.
+_RIFERIMENTI: dict[str, dict[str, tuple[str, str]]] = {
+    "0": {
+        "lunghezza_uri": ("mediana_lunghezza_uri", "!="),
+        "scarto_dalla_mediana": ("mad_effettiva", ">"),
+    },
+    "A": {
+        "n_parametri": ("n_parametri_train", ">"),
+    },
+    "C": {
+        "interni_senza_ingresso": ("percentile_interni_senza_ingresso", ">"),
+        "path_mai_visti": ("percentile_path_mai_visti", ">"),
+    },
+    "ibrido": {
+        "p_payload": ("alpha", "<"),
+        "p_progressione": ("alpha", "<"),
+        "p_rate": ("alpha", "<"),
+        "p_fuso": ("alpha", "<"),
+    },
+}
+
+_ETICHETTE: dict[str, str] = {
+    "lunghezza_uri": "lunghezza della URI",
+    "scarto_dalla_mediana": "scarto dalla mediana",
+    "mediana_lunghezza_uri": "mediana normale della lunghezza URI",
+    "mad_effettiva": "MAD effettiva del train",
+    "interni_senza_ingresso": "endpoint interni senza ingresso",
+    "path_mai_visti": "path mai visti nel train",
+    "percentile_interni_senza_ingresso": "percentile normale degli endpoint interni senza ingresso",
+    "percentile_path_mai_visti": "percentile normale dei path mai visti",
+    "p_payload": "p-value del payload",
+    "p_progressione": "p-value della progressione",
+    "p_rate": "p-value del rate",
+    "p_fuso": "p-value fuso",
+    "alpha": "soglia alpha",
+}
+
+
+def _etichetta(chiave: str) -> str:
+    return _ETICHETTE.get(chiave, chiave.replace("_", " "))
+
+
+def _fmt(valore: Any, config: dict[str, str]) -> str:
+    if isinstance(valore, bool):
+        return "sì" if valore else "no"
+    if valore is None:
+        return "—"
+    if isinstance(valore, float):
+        decimali = int(config.get("SCORE_DECIMAL_PLACES", "4"))
+        return f"{valore:.{decimali}f}"
+    if isinstance(valore, (list, tuple)):
+        return ", ".join(_fmt(voce, config) for voce in valore) or "nessuno"
+    if isinstance(valore, dict):
+        return "; ".join(
+            f"{chiave}={_fmt(voce, config)}" for chiave, voce in sorted(valore.items())
+        )
+    return str(valore)
+
+
+def _confronta(osservato: Any, riferimento: Any, verso: str) -> bool:
+    if verso == "!=":
+        try:
+            return float(osservato) != float(riferimento)
+        except (TypeError, ValueError):
+            return str(osservato) != str(riferimento)
+    try:
+        osservato_num = float(osservato)
+        riferimento_num = float(riferimento)
+    except (TypeError, ValueError):
+        return False
+    return osservato_num > riferimento_num if verso == ">" else osservato_num < riferimento_num
+
+
+def _verbo(osservato: Any, riferimento: Any, verso: str) -> str:
+    # Il verso descrive il criterio, non lo stato osservato: nel fallback
+    # (nessuna feature anomala) il confronto può non soddisfarlo, quindi nego.
+    soddisfatto = _confronta(osservato, riferimento, verso)
+    if verso == ">":
+        return "supera" if soddisfatto else "non supera"
+    if verso == "<":
+        return "è inferiore a" if soddisfatto else "non è inferiore a"
+    return "differisce da" if soddisfatto else "coincide con"
+
+
+def _contributi(
+    allarme: Allarme,
+) -> list[tuple[str, Any, tuple[str, Any, str] | None]]:
+    """Feature ordinate con il riferimento normale accoppiato, se esiste."""
+    riferimenti = _RIFERIMENTI.get(allarme.tentativo, {})
+    voci: list[tuple[str, Any, tuple[str, Any, str] | None]] = []
+    for chiave in sorted(allarme.features):
+        valore = allarme.features[chiave]
+        coppia = riferimenti.get(chiave)
+        riferimento = None
+        if coppia is not None:
+            nome_riferimento, verso = coppia
+            if nome_riferimento in allarme.valori_normali:
+                riferimento = (
+                    nome_riferimento,
+                    allarme.valori_normali[nome_riferimento],
+                    verso,
+                )
+        voci.append((chiave, valore, riferimento))
+    anomale = [
+        voce
+        for voce in voci
+        if voce[2] is not None and _confronta(voce[1], voce[2][1], voce[2][2])
+    ]
+    if anomale:
+        return anomale
+    con_riferimento = [voce for voce in voci if voce[2] is not None]
+    return con_riferimento or voci
+
+
+def _richiesta_predefinita(allarme: Allarme) -> str:
+    if allarme.granularita == "finestra":
+        if allarme.finestra_start is not None and allarme.finestra_end is not None:
+            return (
+                f"finestra {allarme.finestra_start.isoformat()} – "
+                f"{allarme.finestra_end.isoformat()}"
+            )
+        return f"finestra dell'IP {allarme.ip}"
+    if allarme.request_id:
+        return f"request_id {allarme.request_id}"
+    return "richiesta senza request_id"
+
+
+def _frase(
+    allarme: Allarme,
+    richiesta: str,
+    contributi: list[tuple[str, Any, tuple[str, Any, str] | None]],
+    config: dict[str, str],
+) -> str:
+    if allarme.granularita == "richiesta":
+        oggetto = f"la richiesta «{richiesta}»"
+    else:
+        oggetto = f"la finestra «{richiesta}» dell'IP {allarme.ip}"
+    pezzi: list[str] = []
+    for chiave, valore, riferimento in contributi:
+        etichetta = _etichetta(chiave)
+        if riferimento is None:
+            pezzi.append(f"{etichetta} vale {_fmt(valore, config)}")
+            continue
+        nome_riferimento, valore_riferimento, verso = riferimento
+        verbo = _verbo(valore, valore_riferimento, verso)
+        pezzi.append(
+            f"{etichetta} vale {_fmt(valore, config)} e {verbo} "
+            f"{_etichetta(nome_riferimento)} ({_fmt(valore_riferimento, config)})"
+        )
+    if not pezzi:
+        pezzi.append("non sono registrate feature da confrontare")
+    punteggio = f"punteggio {_fmt(allarme.score, config)}"
+    soglia = allarme.valori_normali.get("soglia")
+    if soglia is not None:
+        punteggio += f" rispetto alla soglia {_fmt(soglia, config)}"
+    return (
+        f"Il rilevatore {allarme.tentativo} ha segnalato {oggetto} perché "
+        + "; ".join(pezzi)
+        + f"; {punteggio}."
+    )
+
+
+def spiega_allarme(
+    allarme: Allarme,
+    config: dict[str, str],
+    richiesta: str | None = None,
+) -> dict[str, str]:
+    """Campi leggibili di un singolo allarme, pronti per il file di esempi."""
+    contributi = _contributi(allarme)
+    testo_richiesta = richiesta or _richiesta_predefinita(allarme)
+    feature_testo = (
+        "; ".join(
+            f"{chiave}={_fmt(valore, config)}" for chiave, valore, _ in contributi
+        )
+        or "nessuna"
+    )
+    riferimenti_testo = (
+        "; ".join(
+            f"{chiave}={_fmt(valore, config)}"
+            for chiave, valore in sorted(allarme.valori_normali.items())
+        )
+        or "nessuno"
+    )
+    soglia = allarme.valori_normali.get("soglia")
+    punteggio = _fmt(allarme.score, config)
+    if soglia is not None:
+        punteggio += f" (soglia {_fmt(soglia, config)})"
+    return {
+        "timestamp_utc": allarme.timestamp_utc.isoformat(),
+        "ip": allarme.ip,
+        "richiesta": testo_richiesta,
+        "feature": feature_testo,
+        "riferimento_normale": riferimenti_testo,
+        "punteggio": punteggio,
+        "frase": _frase(allarme, testo_richiesta, contributi, config),
+    }
+
+
+def _chiave_allarme(allarme: Allarme) -> tuple[Any, ...]:
+    return (
+        allarme.timestamp_utc,
+        allarme.ip,
+        allarme.tentativo,
+        allarme.request_id,
+        allarme.score,
+        allarme.granularita,
+    )
+
+
+def ordina_allarmi(allarmi: list[Allarme]) -> list[Allarme]:
+    """Ordine deterministico e stabile indipendente dall'ordine di input."""
+    return sorted(allarmi, key=_chiave_allarme)
+
+
+def _chiave_esempio(esempio: dict[str, Any]) -> tuple[Any, ...]:
+    allarme: Allarme = esempio["allarme"]
+    return (
+        *_chiave_allarme(allarme),
+        str(esempio.get("rilevatore", "")),
+        str(esempio.get("run", "")),
+    )
+
+
+def seleziona_esempi(
+    esempi: list[dict[str, Any]],
+    tipi_attacco: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Un allarme per tipo attacco, i primi due falsi allarmi, tipi senza allarmi."""
+    ordinati = sorted(esempi, key=_chiave_esempio)
+    per_tipo: dict[str, dict[str, Any]] = {}
+    falsi: list[dict[str, Any]] = []
+    for esempio in ordinati:
+        if esempio.get("attacco"):
+            tipo = str(esempio.get("tipo") or "non classificato")
+            per_tipo.setdefault(tipo, esempio)
+        elif len(falsi) < N_FALSI_ESEMPI:
+            falsi.append(esempio)
+    attacchi = [per_tipo[tipo] for tipo in sorted(per_tipo)]
+    mancanti = sorted(set(tipi_attacco) - set(per_tipo))
+    return attacchi, falsi, mancanti
+
+
+def _blocco(titolo: str, esempio: dict[str, Any], config: dict[str, str]) -> list[str]:
+    allarme: Allarme = esempio["allarme"]
+    campi = spiega_allarme(allarme, config, str(esempio.get("richiesta", "")) or None)
+    return [
+        f"### {titolo}",
+        "",
+        f"- **Rilevatore:** `{esempio.get('rilevatore', allarme.tentativo)}`",
+        f"- **Run:** `{esempio.get('run', '')}`",
+        f"- **Timestamp UTC:** {campi['timestamp_utc']}",
+        f"- **IP:** {campi['ip']}",
+        f"- **Richiesta:** {campi['richiesta']}",
+        f"- **Punteggio:** {campi['punteggio']}",
+        f"- **Feature che hanno contribuito:** {campi['feature']}",
+        f"- **Valori normali di riferimento (percentile/soglia):** {campi['riferimento_normale']}",
+        f"- **Spiegazione:** {campi['frase']}",
+        "",
+    ]
+
+
+def scrivi_esempi_allarmi(
+    percorso: Path,
+    esempi: list[dict[str, Any]],
+    tipi_attacco: list[str],
+    config: dict[str, str],
+) -> Path:
+    """Scrive il file Markdown degli esempi di allarmi spiegati."""
+    attacchi, falsi, mancanti = seleziona_esempi(esempi, tipi_attacco)
+    righe = [
+        "# Esempi di allarmi spiegati (Fase 7)",
+        "",
+        "Generato da `src/spiegazione.py` a partire dagli esiti reali della valutazione.",
+        "Ogni voce riporta timestamp, IP, richiesta, feature che hanno contribuito, "
+        "confronto con i valori normali e una frase di spiegazione.",
+        "",
+        "## Allarmi per tipo di attacco",
+        "",
+    ]
+    if attacchi:
+        for esempio in attacchi:
+            tipo = str(esempio.get("tipo") or "non classificato")
+            righe.extend(
+                _blocco(f"Tipo `{tipo}`", esempio, config)
+            )
+    else:
+        righe.extend(["Nessun allarme classificato come attacco nei test.", ""])
+
+    righe.extend(["## Falsi allarmi", ""])
+    if falsi:
+        for esempio in falsi:
+            righe.extend(_blocco("Falso allarme", esempio, config))
+        if len(falsi) < N_FALSI_ESEMPI:
+            righe.append(
+                f"Trovati {len(falsi)} falsi allarmi su {N_FALSI_ESEMPI} richiesti."
+            )
+            righe.append("")
+    else:
+        righe.extend(["Nessun falso allarme nei test.", ""])
+
+    righe.extend(["## Tipi di attacco senza allarmi", ""])
+    if not tipi_attacco:
+        righe.extend(["Nessun tipo di attacco dichiarato nei test.", ""])
+    elif mancanti:
+        for tipo in mancanti:
+            righe.append(f"- `{tipo}`: nessun allarme nei test.")
+        righe.append("")
+    else:
+        righe.append("Tutti i tipi di attacco presenti nei test hanno almeno un allarme.")
+        righe.append("")
+
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    percorso.write_text("\n".join(righe), encoding="utf-8")
+    return percorso

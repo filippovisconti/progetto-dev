@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Pipeline deterministica condivisa per costruire gli eventi e le finestre dei log.
 
-`load_events` legge solo `data/<run>_nginx.log` (train/val normali,
-test già contaminato dagli attacchi) e il manifest `results/run_<run>.json`.
-`registro_attacchi.csv` non viene mai letto: serve solo alla valutazione.
-`ip` e `user_agent` restano metadati di raggruppamento, non feature.
+`load_events` legge solo il log della run e il suo manifest; il nome dei file
+viene dai pattern di `config.env` (`LOG_FILE_PATTERN`, `MANIFEST_FILE_PATTERN`).
+`registro_attacchi` e `registro_richieste` non vengono mai letti: servono solo
+alla valutazione. `ip` e `user_agent` restano metadati di raggruppamento, non feature.
 """
 
 from __future__ import annotations
@@ -230,17 +230,70 @@ def _filter_and_sort(
     return deduplicated
 
 
-def load_events(run: str, root: Path | None = None) -> DatasetResult:
-    """Carica la run (train/val normali, test con attacchi già nel log) senza leggere il registro.
+def load_manifest(
+    run: str,
+    root: Path | None = None,
+    config: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Legge il manifest della run risolvendo MANIFEST_FILE_PATTERN (fallback legacy)."""
+    base = root if root is not None else Path(__file__).resolve().parent.parent
+    config = config if config is not None else load_config(base / "config.env")
+    pattern = config.get("MANIFEST_FILE_PATTERN", "run_<run>.json")
+    filename = pattern.replace("<run>", run)
+    return json.loads(
+        (base / config["RESULTS_DIR"] / filename).read_text(encoding="utf-8")
+    )
 
-    Il warmup dip dal profilo nel manifest (`WARMUP_DURATION_<PROFILO>` da config.env).
+
+def lista_run(config: dict[str, str], chiave: str) -> list[str]:
+    """Estrae in ordine le run dichiarate in una chiave RUNS_* di config.env."""
+    if chiave not in config:
+        raise KeyError(f"dataset: chiave di configurazione mancante: {chiave}")
+    runs = [voce.strip() for voce in config[chiave].split(",") if voce.strip()]
+    if not runs:
+        raise ValueError(f"dataset: {chiave} non elenca alcuna run")
+    return runs
+
+
+def ore_normali(manifest: dict[str, Any], config: dict[str, str]) -> float:
+    """Ore di traffico normale della run: durata meno il warmup, mai negativa."""
+    inizio = parse_utc(manifest["start_run_utc"]) + timedelta(
+        seconds=parse_duration(config[f"WARMUP_DURATION_{str(manifest['profile']).upper()}"])
+    )
+    fine = parse_utc(manifest["end_run_utc"])
+    ore = (fine - inizio) / timedelta(hours=1)
+    if ore <= 0:
+        raise ValueError("dataset: manifest con durata normale non positiva")
+    return ore
+
+
+def _percorso_log(run: str, config: dict[str, str]) -> Path:
+    """Risolve il file del log con LOG_FILE_PATTERN o, per compatibilità, la vecchia chiave."""
+    if "LOG_FILE_PATTERN" in config:
+        filename = config["LOG_FILE_PATTERN"].replace("<run>", run)
+    else:
+        legacy_key = f"{run.upper()}_LOG_FILE"
+        if legacy_key not in config:
+            raise KeyError(
+                f"dataset: serve LOG_FILE_PATTERN o la chiave legacy {legacy_key}"
+            )
+        filename = config[legacy_key]
+    return Path(config["DATA_DIR"]) / filename
+
+
+def load_events(
+    run: str,
+    root: Path | None = None,
+    config: dict[str, str] | None = None,
+) -> DatasetResult:
+    """Carica una run (train/val normali, test/challenge con attacchi già nel log).
+
+    Il warmup dipende dal profilo nel manifest (`WARMUP_DURATION_<PROFILO>`).
     """
     base = root if root is not None else Path(__file__).resolve().parent.parent
-    config = load_config(base / "config.env")
-    manifest = json.loads(
-        (base / config["RESULTS_DIR"] / f"run_{run}.json").read_text(encoding="utf-8")
-    )
-    log_path = base / config["DATA_DIR"] / config[f"{run.upper()}_LOG_FILE"]
+    config = config if config is not None else load_config(base / "config.env")
+    manifest = load_manifest(run, base, config)
+    log_path = base / _percorso_log(run, config)
     events, malformed = _parse_log(
         log_path,
         max_body_bytes=int(config["MAX_BODY_LOG_BYTES"]),

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from datetime import timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Any
 
 from src.rilevatori_comuni import (
@@ -69,13 +70,46 @@ def vettore_finestra(events: list[dict[str, Any]]) -> list[float]:
     return [features[nome] for nome in FEATURE_B]
 
 
-def rileva(
+def _candidati_finestra(
+    punteggi: list[float],
+    gruppi: list[tuple[datetime, str, list[dict[str, Any]]]],
+    config: dict[str, str],
+    contesto: dict[str, Any],
+) -> list[Allarme]:
+    """Costruisce gli allarmi candidati (senza soglia) per le finestre date."""
+    finestra_sec = int(config["WINDOW_SIZE_SEC"])
+    candidati: list[Allarme] = []
+    for (fine, ip, events), punteggio in zip(gruppi, punteggi):
+        candidati.append(
+            Allarme(
+                tentativo="B",
+                granularita="finestra",
+                timestamp_utc=fine,
+                ip=ip,
+                request_id="",
+                # score_samples è negativo per le anomalie: lo invertiamo per
+                # avere "più è grande, più è anomalo", come negli altri tentativi.
+                score=arrotonda_score(-float(punteggio), config),
+                features=feature_finestra(events),
+                finestra_start=fine - timedelta(seconds=finestra_sec),
+                finestra_end=fine,
+                valori_normali=dict(contesto),
+            )
+        )
+    return candidati
+
+
+def punteggi(
     train: list[dict[str, Any]],
     val: list[dict[str, Any]],
     test: list[dict[str, Any]],
     config: dict[str, str],
-) -> list[Allarme]:
-    """Addestra Isolation Forest solo su train e allarma per finestra/IP."""
+) -> tuple[list[Allarme], list[Allarme]]:
+    """Addestra su train e restituisce gli score grezzi di val e test.
+
+    La soglia non viene applicata: serve al punto operativo e alle curve, così
+    la calibrazione su val non dipende dal test.
+    """
     # Import lazy: sklearn non è garantito negli ambienti di test locali.
     from sklearn.ensemble import IsolationForest
 
@@ -99,46 +133,54 @@ def rileva(
         n_jobs=n_jobs,
     )
     modello.fit([vettore_finestra(events) for _, _, events in gruppi_train])
+    contesto = {
+        "percentile_val": float(config["TB_VAL_PERCENTILE"]),
+        "n_estimators": int(config["TB_N_ESTIMATORS"]),
+        "contamination": contamination,
+        "random_state": int(config["SEED_MODEL"]),
+        "n_jobs": n_jobs,
+    }
 
-    # score_samples è negativo per le anomalie: lo invertiamo per avere "più è grande, più è anomalo".
-    val_score = [
-        arrotonda_score(-float(punteggio), config)
-        for punteggio in modello.score_samples(
-            [vettore_finestra(events) for _, _, events in finestre_per_ip(val, finestra_sec)]
+    def _score(gruppi: list[tuple[datetime, str, list[dict[str, Any]]]]) -> list[float]:
+        if not gruppi:
+            return []
+        return list(
+            modello.score_samples(
+                [vettore_finestra(events) for _, _, events in gruppi]
+            )
         )
-    ]
-    soglia = arrotonda_score(
-        calibra_soglia(val_score, float(config["TB_VAL_PERCENTILE"])), config
+
+    gruppi_val = finestre_per_ip(val, finestra_sec)
+    gruppi_test = finestre_per_ip(test, finestra_sec)
+    return (
+        _candidati_finestra(_score(gruppi_val), gruppi_val, config, contesto),
+        _candidati_finestra(_score(gruppi_test), gruppi_test, config, contesto),
     )
 
-    allarmi: list[Allarme] = []
-    gruppi_test = finestre_per_ip(test, finestra_sec)
-    punteggi_test = modello.score_samples(
-        [vettore_finestra(events) for _, _, events in gruppi_test]
+
+def rileva(
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    test: list[dict[str, Any]],
+    config: dict[str, str],
+) -> list[Allarme]:
+    """Addestra Isolation Forest solo su train e allarma per finestra/IP."""
+    candidati_val, candidati_test = punteggi(train, val, test, config)
+    if not candidati_val:
+        raise ValueError(
+            "tentativo_b_iforest: val senza finestre, impossibile calibrare la soglia"
+        )
+    percentile = float(config["TB_VAL_PERCENTILE"])
+    soglia = arrotonda_score(
+        calibra_soglia([a.score for a in candidati_val], percentile), config
     )
-    for (fine, ip, events), punteggio in zip(gruppi_test, punteggi_test):
-        valore = arrotonda_score(-float(punteggio), config)
-        if valore > soglia:
-            # build_windows produce finestre di lunghezza fissa: start = end - step.
+    allarmi: list[Allarme] = []
+    for allarme in candidati_test:
+        if allarme.score > soglia:
             allarmi.append(
-                Allarme(
-                    tentativo="B",
-                    granularita="finestra",
-                    timestamp_utc=fine,
-                    ip=ip,
-                    request_id="",
-                    score=valore,
-                    features=feature_finestra(events),
-                    finestra_start=fine - timedelta(seconds=finestra_sec),
-                    finestra_end=fine,
-                    valori_normali={
-                        "soglia": soglia,
-                        "percentile_val": float(config["TB_VAL_PERCENTILE"]),
-                        "n_estimators": int(config["TB_N_ESTIMATORS"]),
-                        "contamination": contamination,
-                        "random_state": int(config["SEED_MODEL"]),
-                        "n_jobs": n_jobs,
-                    },
+                replace(
+                    allarme,
+                    valori_normali={**allarme.valori_normali, "soglia": soglia},
                 )
             )
     return allarmi

@@ -21,6 +21,7 @@ from typing import Any
 from src.dataset import (
     FEATURE_FIELDS,
     build_windows,
+    lista_run,
     load_config,
     load_events,
 )
@@ -204,6 +205,35 @@ class DatasetTest(unittest.TestCase):
         self.assertEqual(event["percent_encoded_bytes"], 2)
         self.assertTrue(event["body_truncated"])
         self.assertEqual(len(event["body"].encode("utf-8")), 16)
+
+    def test_multirun_pattern_test_e_challenge(self) -> None:
+        config = load_config(self.root / "config.env")
+        self.assertEqual(lista_run(config, "RUNS_TEST"), ["test1", "test2", "test3"])
+        self.assertEqual(lista_run(config, "RUNS_CHALLENGE"), ["challenge"])
+        warmup = config["WARMUP_DURATION_DEV"]
+        cutoff = datetime(2026, 12, 19, 10, 0, int(warmup.rstrip("smh")), tzinfo=timezone.utc)
+        for run in ("test1", "test2", "challenge"):
+            (self.root / "results" / f"run_{run}.json").write_text(
+                json.dumps(
+                    {"run": run, "profile": "dev", "start_run_utc": START_UTC}
+                ),
+                encoding="utf-8",
+            )
+            righe = [
+                make_line("2026-12-19T10:00:05Z", f"{run}-warm"),
+                make_line("2026-12-19T10:00:15Z", f"{run}-b"),
+                make_line("2026-12-19T10:00:15Z", f"{run}-a"),
+                make_line("2026-12-19T10:00:15Z", f"{run}-a"),
+            ]
+            (self.root / "data" / f"{run}_nginx.log").write_text(
+                "\n".join(righe) + "\n", encoding="utf-8"
+            )
+            result = load_events(run, self.root, config)
+            ids = [event["request_id"] for event in result.events]
+            self.assertEqual(ids, [f"{run}-a", f"{run}-b"])
+            self.assertTrue(
+                all(event["timestamp_utc"] >= cutoff for event in result.events)
+            )
 
     def test_artefatti_reali_se_presenti(self) -> None:
         artifacts = (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from dataclasses import replace
 from typing import Any
 
 from src.rilevatori_comuni import (
@@ -15,16 +16,9 @@ from src.rilevatori_comuni import (
 )
 
 
-def rileva(
-    train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
-    test: list[dict[str, Any]],
-    config: dict[str, str],
-) -> list[Allarme]:
-    """Allarma per richiesta quando i caratteri dei parametri sono improbabili."""
+def addestra(train: list[dict[str, Any]], config: dict[str, str]) -> dict[str, Any]:
+    """Stima da train (e solo da train) la distribuzione dei caratteri per parametro."""
     alpha = float(config["TA_SMOOTHING_ALPHA"])
-    percentile = float(config["TA_VAL_PERCENTILE"])
-
     # Impariamo solo da train: per parametro conta i caratteri dei suoi valori.
     conteggi: dict[str, Counter[str]] = defaultdict(Counter)
     globali: Counter[str] = Counter()
@@ -41,47 +35,100 @@ def rileva(
         chiave: (counter, sum(counter.values()) + alpha * (len(counter) + 1))
         for chiave, counter in conteggi.items()
     }
+    return {
+        "alpha": alpha,
+        "conteggi": conteggi,
+        "globali": globali,
+        "denom_globali": denom_globali,
+        "modelli": modelli,
+    }
 
-    def score_evento(evento: dict[str, Any]) -> tuple[float, list[tuple[str, str]]]:
-        coppie = parametri_evento(evento)
-        totale = 0.0
-        for chiave, valore in coppie:
-            counter, denom = modelli.get(chiave, (globali, denom_globali))
-            for carattere in valore:
-                # Log-verosimiglianza negativa: più un carattere è raro, più cresce.
-                totale -= math.log((counter.get(carattere, 0) + alpha) / denom)
-        return arrotonda_score(totale, config), coppie
 
+def score_evento(
+    modello: dict[str, Any], evento: dict[str, Any], config: dict[str, str]
+) -> tuple[float, list[tuple[str, str]]]:
+    """Score di un evento e coppie parametro-valore usate per spiegarlo."""
+    coppie = parametri_evento(evento)
+    alpha = float(modello["alpha"])
+    totale = 0.0
+    for chiave, valore in coppie:
+        counter, denom = modello["modelli"].get(
+            chiave,
+            (modello["globali"], modello["denom_globali"]),
+        )
+        for carattere in valore:
+            # Log-verosimiglianza negativa: più un carattere è raro, più cresce.
+            totale -= math.log((counter.get(carattere, 0) + alpha) / denom)
+    return arrotonda_score(totale, config), coppie
+
+
+def _allarme_evento(
+    modello: dict[str, Any],
+    evento: dict[str, Any],
+    config: dict[str, str],
+) -> Allarme:
+    """Costruisce l'allarme (non ancora filtrato da soglia) per un evento."""
+    valore, coppie = score_evento(modello, evento, config)
+    chiavi = sorted({chiave for chiave, _ in coppie})
+    return Allarme(
+        tentativo="A",
+        granularita="richiesta",
+        timestamp_utc=evento["timestamp_utc"],
+        ip=str(evento["ip"]),
+        request_id=str(evento["request_id"]),
+        score=valore,
+        features={
+            "n_parametri": len(coppie),
+            "n_caratteri": sum(len(valore) for _, valore in coppie),
+            "parametri": chiavi,
+        },
+        valori_normali={
+            "alfa_smoothing": float(modello["alpha"]),
+            "percentile_val": float(config["TA_VAL_PERCENTILE"]),
+            "n_parametri_train": len(modello["conteggi"]),
+        },
+    )
+
+
+def punteggi(
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    test: list[dict[str, Any]],
+    config: dict[str, str],
+) -> tuple[list[Allarme], list[Allarme]]:
+    """Score grezzi di val e test, senza applicare la soglia: base per punto operativo e curva."""
+    modello = addestra(train, config)
+    punteggi_val = [
+        _allarme_evento(modello, evento, config) for evento in ordina_eventi(val)
+    ]
+    punteggi_test = [
+        _allarme_evento(modello, evento, config) for evento in ordina_eventi(test)
+    ]
+    return punteggi_val, punteggi_test
+
+
+def rileva(
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    test: list[dict[str, Any]],
+    config: dict[str, str],
+) -> list[Allarme]:
+    """Allarma per richiesta quando i caratteri dei parametri sono improbabili."""
+    percentile = float(config["TA_VAL_PERCENTILE"])
+    punteggi_val, punteggi_test = punteggi(train, val, test, config)
     # Soglia calibrata su val soltanto; test produce solo punteggi.
     soglia = arrotonda_score(
-        calibra_soglia([score_evento(e)[0] for e in ordina_eventi(val)], percentile),
+        calibra_soglia([allarme.score for allarme in punteggi_val], percentile),
         config,
     )
 
     allarmi: list[Allarme] = []
-    for evento in ordina_eventi(test):
-        valore, coppie = score_evento(evento)
-        if valore > soglia:
-            chiavi = sorted({chiave for chiave, _ in coppie})
+    for allarme in punteggi_test:
+        if allarme.score > soglia:
             allarmi.append(
-                Allarme(
-                    tentativo="A",
-                    granularita="richiesta",
-                    timestamp_utc=evento["timestamp_utc"],
-                    ip=str(evento["ip"]),
-                    request_id=str(evento["request_id"]),
-                    score=valore,
-                    features={
-                        "n_parametri": len(coppie),
-                        "n_caratteri": sum(len(valore) for _, valore in coppie),
-                        "parametri": chiavi,
-                    },
-                    valori_normali={
-                        "alfa_smoothing": alpha,
-                        "percentile_val": percentile,
-                        "soglia": soglia,
-                        "n_parametri_train": len(modelli),
-                    },
+                replace(
+                    allarme,
+                    valori_normali={**allarme.valori_normali, "soglia": soglia},
                 )
             )
     return allarmi
