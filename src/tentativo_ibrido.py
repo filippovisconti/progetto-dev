@@ -14,8 +14,8 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from esperimenti import ordine
 from src import tentativo_a_caratteri
+from src.progressione import punteggi_progressione
 from src.rilevatori_comuni import (
     Allarme,
     arrotonda_score,
@@ -53,7 +53,7 @@ def _valori_rate(
     finestra_sec: int,
     config: dict[str, str],
 ) -> dict[str, float]:
-    """Tasso deviante per richiesta, riusando l'helper robusto di c_flusso."""
+    """Tasso deviante per richiesta, riusando l'helper robusto condiviso."""
     valori: dict[str, float] = {}
     for _, _, eventi_finestra in finestre_per_ip(events, finestra_sec):
         valore = tasso_deviante(len(eventi_finestra), mediana, mad, config)
@@ -69,7 +69,7 @@ def _valori_progressione(
     config: dict[str, str],
 ) -> dict[str, float]:
     """Secondi in ingresso per richiesta dalla finestra di C-progressione."""
-    per_finestra = ordine.punteggi_progressione(events, interni, config)
+    per_finestra = punteggi_progressione(events, interni, config)
     valori: dict[str, float] = {}
     for request_id, chiave in chiavi.items():
         if chiave not in per_finestra:

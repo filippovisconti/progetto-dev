@@ -9,18 +9,34 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from esperimenti import ordine
-from src import tentativo_ibrido, valutazione
+from src import tentativo_ibrido
+from src.dataset import load_config
 from src.rilevatori_comuni import Allarme
+from src.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
+from src.valutazione.caricamento import carica_contesto
+from src.valutazione.dati import (
+    COLONNE_ATTACCO,
+    COLONNE_RICHIESTE,
+    ContestoRun,
+    RichiestaAttacco,
+)
+from src.valutazione.esecuzione import esegui_valutazione
+from src.valutazione.incidenti import raggruppa_incidenti
+from src.valutazione.metriche import valuta_run
+from src.valutazione.soglie import (
+    filtra_candidati,
+    punto_operativo_regola_fissa,
+    scegli_punto_operativo,
+)
+from src.valutazione.tabelle import stampa_criteri
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+BASE = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def allarme(
@@ -107,7 +123,7 @@ class TestIncidenti(unittest.TestCase):
             allarme(299, "10.0.0.1"),
             allarme(10, "10.0.0.2"),
         ]
-        gruppi = valutazione.raggruppa_incidenti(allarmi, 300)
+        gruppi = raggruppa_incidenti(allarmi, 300)
         self.assertEqual([len(g) for g in gruppi], [2, 1, 1])
         self.assertEqual(
             [[int((a.timestamp_utc - BASE).total_seconds()) for a in g] for g in gruppi],
@@ -115,26 +131,26 @@ class TestIncidenti(unittest.TestCase):
         )
         # Stesso risultato con ordine di input invertito: determinismo.
         self.assertEqual(
-            gruppi, valutazione.raggruppa_incidenti(list(reversed(allarmi)), 300)
+            gruppi, raggruppa_incidenti(list(reversed(allarmi)), 300)
         )
 
     def test_gap_negativo_errore(self) -> None:
         with self.assertRaises(ValueError):
-            valutazione.raggruppa_incidenti([], -1)
+            raggruppa_incidenti([], -1)
 
 
 class TestMatching(unittest.TestCase):
     def setUp(self) -> None:
         self.ep = episodio("ep1", "10.55.2.10", 100, 200)
         self.richieste = [
-            valutazione.RichiestaAttacco(
+            RichiestaAttacco(
                 id_episodio="ep1",
                 timestamp_utc=BASE + timedelta(seconds=110),
                 ip="10.55.2.10",
                 path="/login",
                 request_id="r-attacco",
             ),
-            valutazione.RichiestaAttacco(
+            RichiestaAttacco(
                 id_episodio="ep1",
                 timestamp_utc=BASE + timedelta(seconds=150),
                 ip="10.55.2.10",
@@ -158,7 +174,7 @@ class TestMatching(unittest.TestCase):
                 "request_id": "r-normale",
             },
         ]
-        self.contesto = valutazione.ContestoRun(
+        self.contesto = ContestoRun(
             run="test1",
             eventi=self.eventi,
             manifest={},
@@ -169,26 +185,26 @@ class TestMatching(unittest.TestCase):
 
     def test_puntuale_solo_se_copre_richiesta_attacco(self) -> None:
         vera = [allarme(110, "10.55.2.10", request_id="r-attacco")]
-        metriche = valutazione.valuta_run(vera, self.contesto, CONFIG_MIN)
+        metriche = valuta_run(vera, self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
         self.assertEqual(metriche["incidenti_veri"], 1)
         self.assertEqual(metriche["incidenti_falsi"], 0)
 
         falsa = [allarme(130, "10.55.2.10", request_id="r-normale")]
-        metriche = valutazione.valuta_run(falsa, self.contesto, CONFIG_MIN)
+        metriche = valuta_run(falsa, self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
         self.assertEqual(metriche["incidenti_falsi"], 1)
 
     def test_registro_richieste_copre_anche_senza_request_id(self) -> None:
         # Allarme puntuale all'istante della riga di registro_richieste (senza log).
         allarmi = [allarme(150, "10.55.2.10", request_id="qualcosa")]
-        metriche = valutazione.valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        metriche = valuta_run(allarmi, self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
 
     def test_stesso_secondo_con_request_id_diversi_non_copre(self) -> None:
         # Entrambi i request_id noti e diversi: il timestamp uguale non basta.
         allarmi = [allarme(110, "10.55.2.10", request_id="r-normale")]
-        metriche = valutazione.valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        metriche = valuta_run(allarmi, self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
         self.assertEqual(metriche["incidenti_falsi"], 1)
 
@@ -199,7 +215,7 @@ class TestMatching(unittest.TestCase):
             finestra_start=BASE + timedelta(seconds=100),
             finestra_end=BASE + timedelta(seconds=160),
         )
-        metriche = valutazione.valuta_run([finestra], self.contesto, CONFIG_MIN)
+        metriche = valuta_run([finestra], self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
         fuori = allarme(
             400,
@@ -207,17 +223,17 @@ class TestMatching(unittest.TestCase):
             finestra_start=BASE + timedelta(seconds=340),
             finestra_end=BASE + timedelta(seconds=400),
         )
-        metriche = valutazione.valuta_run([fuori], self.contesto, CONFIG_MIN)
+        metriche = valuta_run([fuori], self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
 
     def test_senza_prefisso_ip_diverso_non_copre(self) -> None:
         allarmi = [allarme(110, "10.55.2.99", request_id="r-attacco")]
-        metriche = valutazione.valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        metriche = valuta_run(allarmi, self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
         self.assertNotIn("ATTACKER_IP_PREFIX", CONFIG_MIN)
 
     def test_richieste_normali_escludono_ua_attacco(self) -> None:
-        metriche = valutazione.valuta_run([], self.contesto, CONFIG_MIN)
+        metriche = valuta_run([], self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["richieste_normali"], 1)
 
 
@@ -227,10 +243,10 @@ class TestPuntoOperativo(unittest.TestCase):
             allarme(i * 1000, f"10.0.0.{i}", score=float(score))
             for i, score in enumerate([0.0, 1.0, 2.0, 3.0, 4.0])
         ]
-        contesto_val = valutazione.ContestoRun(
+        contesto_val = ContestoRun(
             run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
         )
-        punto = valutazione.scegli_punto_operativo(candidati, contesto_val, CONFIG_MIN)
+        punto = scegli_punto_operativo(candidati, contesto_val, CONFIG_MIN)
         self.assertEqual(punto["tipo"], "calibrato_su_val")
         self.assertEqual(punto["soglia"], 3.0)
         self.assertEqual(punto["falsi_incidenti_ora_val"], 1.0)
@@ -238,15 +254,15 @@ class TestPuntoOperativo(unittest.TestCase):
 
     def test_filtra_candidati_stretta_e_conserva_soglia(self) -> None:
         candidati = [allarme(0, "1.1.1.1", score=1.0), allarme(1, "1.1.1.1", score=2.0)]
-        filtrati = valutazione.filtra_candidati(candidati, 1.0)
+        filtrati = filtra_candidati(candidati, 1.0)
         self.assertEqual([a.score for a in filtrati], [2.0])
         self.assertEqual(filtrati[0].valori_normali["soglia"], 1.0)
 
     def test_t0_regola_fissa_dichiarata(self) -> None:
-        contesto_val = valutazione.ContestoRun(
+        contesto_val = ContestoRun(
             run="val", eventi=[], manifest={}, ore=2.0, episodi=[], richieste=[]
         )
-        punto = valutazione.punto_operativo_regola_fissa(
+        punto = punto_operativo_regola_fissa(
             [allarme(0, "1.1.1.1")], contesto_val, CONFIG_MIN, "regola fissa"
         )
         self.assertEqual(punto["tipo"], "regola_fissa")
@@ -273,15 +289,15 @@ class TestBootstrapECriteri(unittest.TestCase):
 
     def test_bootstrap_appaiato_deterministico_e_p_formula(self) -> None:
         episodi = self._episodi()
-        primo = valutazione.bootstrap_appaiato(episodi, CONFIG_MIN, "hard")
-        secondo = valutazione.bootstrap_appaiato(episodi, CONFIG_MIN, "hard")
+        primo = bootstrap_appaiato(episodi, CONFIG_MIN, "hard")
+        secondo = bootstrap_appaiato(episodi, CONFIG_MIN, "hard")
         self.assertEqual(primo, secondo)
         self.assertEqual(primo["delta"], 1.0)
         self.assertEqual(primo["p_value"], 0.0)
         self.assertLessEqual(primo["ic_inf"], primo["delta"])
         self.assertGreaterEqual(primo["ic_sup"], primo["delta"])
         uguale = [dict(ep, A=ep["ibrido"], T0=ep["ibrido"]) for ep in episodi]
-        boot = valutazione.bootstrap_appaiato(uguale, CONFIG_MIN, "macro")
+        boot = bootstrap_appaiato(uguale, CONFIG_MIN, "macro")
         self.assertEqual(boot["delta"], 0.0)
         self.assertEqual(boot["p_value"], 1.0)
 
@@ -307,7 +323,7 @@ class TestBootstrapECriteri(unittest.TestCase):
             "p_value": 0.5,
             "n_episodi": 4,
         }
-        criteri = valutazione.verifica_criteri(articolo, boot, boot, CONFIG_MIN)
+        criteri = verifica_criteri(articolo, boot, boot, CONFIG_MIN)
         self.assertTrue(criteri["hard"]["esito"])
         self.assertTrue(criteri["macro"]["esito"])
         self.assertTrue(criteri["easy"]["esito"])
@@ -330,7 +346,7 @@ class TestBootstrapECriteri(unittest.TestCase):
             },
         }
         boot = {"delta": 0.0, "ic_inf": 0.0, "ic_sup": 0.1, "p_value": 0.5, "n_episodi": 4}
-        criteri = valutazione.verifica_criteri(articolo, boot, boot, CONFIG_MIN)
+        criteri = verifica_criteri(articolo, boot, boot, CONFIG_MIN)
         self.assertTrue(criteri["budget"]["esito"])
         self.assertFalse(criteri["budget"]["per_rilevatore"]["T0"])
         self.assertTrue(criteri["budget"]["per_rilevatore"]["ibrido"])
@@ -431,9 +447,9 @@ class TestHybrid(unittest.TestCase):
         }
         config = dict(CONFIG_MIN)
         with patch.object(
-            ordine,
+            tentativo_ibrido,
             "punteggi_progressione",
-            wraps=ordine.punteggi_progressione,
+            wraps=tentativo_ibrido.punteggi_progressione,
         ) as cattura:
             tentativo_ibrido.punteggi([evento], [evento], [evento], config)
         self.assertTrue(cattura.called)
@@ -447,7 +463,10 @@ class TestIntegrazioneD28(unittest.TestCase):
         (self.root / "data").mkdir()
         (self.root / "results").mkdir()
         shutil.copy(REPO_ROOT / "config.env", self.root / "config.env")
-        self.config = valutazione.load_config(self.root / "config.env")
+        shutil.copy(
+            REPO_ROOT / "config.esperimento.env", self.root / "config.esperimento.env"
+        )
+        self.config = load_config(self.root / "config.env")
         self.config.update(
             {
                 "RUNS_TEST": "test1,test2",
@@ -503,8 +522,8 @@ class TestIntegrazioneD28(unittest.TestCase):
         richieste: list[dict[str, str]],
     ) -> None:
         for nome, colonne, righe in (
-            ("ATTACK_LOG_PATTERN", valutazione.COLONNE_ATTACCO, episodi),
-            ("REQUEST_LOG_PATTERN", valutazione.COLONNE_RICHIESTE, richieste),
+            ("ATTACK_LOG_PATTERN", COLONNE_ATTACCO, episodi),
+            ("REQUEST_LOG_PATTERN", COLONNE_RICHIESTE, richieste),
         ):
             percorso = self.root / "data" / self.config[nome].replace("<run>", run)
             with percorso.open("w", encoding="utf-8", newline="") as handle:
@@ -589,7 +608,7 @@ class TestIntegrazioneD28(unittest.TestCase):
     def test_esegui_e_tabelle_in_tempdir(self) -> None:
         self._costruisci()
         self.assertNotIn("ATTACKER_IP_PREFIX", self.config)
-        risultati = valutazione.esegui_valutazione(self.config, self.root)
+        risultati = esegui_valutazione(self.config, self.root)
         self.assertEqual(
             set(risultati["metriche_test"]), {"T0", "A", "ibrido"}
         )
@@ -619,7 +638,7 @@ class TestIntegrazioneD28(unittest.TestCase):
         ):
             self.assertIn(sezione, testo_conf)
         # Determinismo tra esecuzioni: stesse metriche e tabelle.
-        secondo = valutazione.esegui_valutazione(self.config, self.root)
+        secondo = esegui_valutazione(self.config, self.root)
         self.assertEqual(
             risultati["metriche_test"], secondo["metriche_test"]
         )
@@ -629,13 +648,13 @@ class TestIntegrazioneD28(unittest.TestCase):
         )
         output = io.StringIO()
         with redirect_stdout(output):
-            valutazione.stampa_criteri(risultati, self.config)
+            stampa_criteri(risultati, self.config)
         self.assertIn("| hard |", output.getvalue())
         self.assertIn("| macro |", output.getvalue())
 
     def test_carica_contesto_unisce_log_e_registro(self) -> None:
         self._costruisci()
-        contesto = valutazione.carica_contesto("test1", self.root, self.config)
+        contesto = carica_contesto("test1", self.root, self.config)
         self.assertEqual(len(contesto.episodi), 3)
         self.assertTrue(contesto.richieste)
         con_request_id = [r for r in contesto.richieste if r.request_id is not None]
@@ -649,11 +668,11 @@ class TestIntegrazioneD28(unittest.TestCase):
             righe = list(csv.DictReader(handle))
         righe[0]["user_agent"] = "ua-strano"
         with percorso.open("w", encoding="utf-8", newline="") as handle:
-            scrittore = csv.DictWriter(handle, fieldnames=list(valutazione.COLONNE_RICHIESTE))
+            scrittore = csv.DictWriter(handle, fieldnames=list(COLONNE_RICHIESTE))
             scrittore.writeheader()
             scrittore.writerows(righe)
         with self.assertRaisesRegex(ValueError, "UA"):
-            valutazione.carica_contesto("test1", self.root, self.config)
+            carica_contesto("test1", self.root, self.config)
 
 
 if __name__ == "__main__":

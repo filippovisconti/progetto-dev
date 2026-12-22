@@ -290,8 +290,8 @@ def scrivi_esempi_allarmi(
         "# Esempi di allarmi spiegati (Fase 7)",
         "",
         "Generato da `src/spiegazione.py` a partire dagli esiti reali della valutazione.",
-        "Ogni voce riporta timestamp, IP, richiesta, feature che hanno contribuito, "
-        "confronto con i valori normali e una frase di spiegazione.",
+        ("Ogni voce riporta timestamp, IP, richiesta, feature che hanno contribuito, "
+        "confronto con i valori normali e una frase di spiegazione."),
         "",
         "## Allarmi per tipo di attacco",
         "",

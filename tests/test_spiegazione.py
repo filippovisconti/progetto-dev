@@ -6,15 +6,17 @@ import builtins
 import tempfile
 import unittest
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src import spiegazione, valutazione
+from src import spiegazione
 from src.rilevatori_comuni import Allarme
+from src.valutazione.dati import ContestoRun
+from src.valutazione.esempi import scrivi_esempi_allarmi
 
-BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {
     "SCORE_DECIMAL_PLACES": "4",
     "RESULTS_DIR": "results",
@@ -173,7 +175,7 @@ class SpiegazioneTest(unittest.TestCase):
                     any(chiave in campi["feature"] for chiave in allarme_caso.features)
                 )
                 # Ogni valore normale compare nel confronto con il normale.
-                for chiave, valore in allarme_caso.valori_normali.items():
+                for chiave in allarme_caso.valori_normali:
                     self.assertIn(chiave, campi["riferimento_normale"])
                 self.assertIn("Il rilevatore", campi["frase"])
                 self.assertIn(str(allarme_caso.score), campi["frase"])
@@ -390,7 +392,7 @@ class SpiegazioneTest(unittest.TestCase):
                 "path": "/home",
             },
         ]
-        contesto = valutazione.ContestoRun(
+        contesto = ContestoRun(
             run="test1",
             eventi=eventi,
             manifest={},
@@ -434,7 +436,7 @@ class SpiegazioneTest(unittest.TestCase):
             }
         }
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = valutazione.scrivi_esempi_allarmi(
+            percorso = scrivi_esempi_allarmi(
                 risultati, [contesto], CONFIG, Path(tmp)
             )
             self.assertEqual(

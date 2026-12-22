@@ -1,0 +1,197 @@
+"""Orchestrazione della valutazione D28 e entrypoint CLI."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from src.dataset import lista_run, load_config, load_events, load_manifest, ore_normali
+from src.rilevatori_comuni import Allarme
+
+from .bootstrap import (
+    _episodi_appaiati,
+    bootstrap_appaiato,
+    verifica_criteri,
+)
+from .caricamento import (
+    ContestoRun,
+    _base,
+    _config,
+    carica_contesto,
+)
+from .compatibilita import spiegabilita
+from .dati import RILEVATORI_MATRICE, ROOT
+from .esempi import scrivi_esempi_allarmi
+from .metriche import aggrega_run, valuta_run
+from .soglie import (
+    calcola_curva,
+    filtra_candidati,
+    punto_operativo_regola_fissa,
+    scegli_punto_operativo,
+)
+from .tabelle import (
+    scrivi_tabella_confronto,
+    scrivi_tabella_valutazione,
+    stampa_criteri,
+)
+
+
+def esegui_valutazione(
+    config: dict[str, str] | None = None, root: Path | None = None
+) -> dict[str, Any]:
+    """Esegue la valutazione D28 su test1..3 (polati) e challenge; genera tabelle."""
+    base = _base(root)
+    cfg = _config(config, base)
+
+    train_events: list[dict[str, Any]] = []
+    for run in lista_run(cfg, "RUNS_TRAIN"):
+        train_events.extend(load_events(run, base, cfg).events)
+    val_events: list[dict[str, Any]] = []
+    val_ore = 0.0
+    for run in lista_run(cfg, "RUNS_VAL"):
+        risultato_val = load_events(run, base, cfg)
+        val_events.extend(risultato_val.events)
+        val_ore += ore_normali(load_manifest(run, base, cfg), cfg)
+    val_context = ContestoRun(
+        run=",".join(lista_run(cfg, "RUNS_VAL")),
+        eventi=val_events,
+        manifest={},
+        ore=val_ore,
+        episodi=[],
+        richieste=[],
+    )
+    test_contexts = [
+        carica_contesto(run, base, cfg) for run in lista_run(cfg, "RUNS_TEST")
+    ]
+    challenge_runs = (
+        lista_run(cfg, "RUNS_CHALLENGE") if "RUNS_CHALLENGE" in cfg else []
+    )
+    challenge_contexts = [
+        carica_contesto(run, base, cfg) for run in challenge_runs
+    ]
+
+    risultati: dict[str, Any] = {
+        "rilevatori": {},
+        "metriche_test": {},
+        "metriche_challenge": {},
+        "curve": {},
+        "bootstrap": {},
+        "criteri": {},
+    }
+
+    for nome, nome_modulo, modulo in RILEVATORI_MATRICE:
+        if hasattr(modulo, "punteggi"):
+            candidati_val, _ = modulo.punteggi(train_events, val_events, [], cfg)
+            punto = scegli_punto_operativo(candidati_val, val_context, cfg)
+            candidati_test: list[list[Allarme]] = []
+            for contesto in test_contexts:
+                _, candidati = modulo.punteggi(
+                    train_events, val_events, contesto.eventi, cfg
+                )
+                candidati_test.append(candidati)
+            allarmi_test = [
+                filtra_candidati(candidati, punto["soglia"])
+                for candidati in candidati_test
+            ]
+            candidati_challenge: list[list[Allarme]] = []
+            for contesto in challenge_contexts:
+                _, candidati = modulo.punteggi(
+                    train_events, val_events, contesto.eventi, cfg
+                )
+                candidati_challenge.append(candidati)
+            allarmi_challenge = [
+                filtra_candidati(candidati, punto["soglia"])
+                for candidati in candidati_challenge
+            ]
+        else:
+            allarmi_val = modulo.rileva(train_events, val_events, val_events, cfg)
+            punto = punto_operativo_regola_fissa(
+                allarmi_val,
+                val_context,
+                cfg,
+                "regola fissa >K MAD: non regolabile su val",
+            )
+            candidati_test = []
+            allarmi_test = [
+                modulo.rileva(train_events, val_events, contesto.eventi, cfg)
+                for contesto in test_contexts
+            ]
+            candidati_challenge = []
+            allarmi_challenge = [
+                modulo.rileva(train_events, val_events, contesto.eventi, cfg)
+                for contesto in challenge_contexts
+            ]
+
+        metriche_test = aggrega_run(
+            [
+                valuta_run(allarmi, contesto, cfg)
+                for allarmi, contesto in zip(allarmi_test, test_contexts)
+            ],
+            cfg,
+        )
+        metriche_challenge = (
+            aggrega_run(
+                [
+                    valuta_run(allarmi, contesto, cfg)
+                    for allarmi, contesto in zip(
+                        allarmi_challenge, challenge_contexts
+                    )
+                ],
+                cfg,
+            )
+            if challenge_contexts
+            else None
+        )
+        risultati["rilevatori"][nome] = {
+            "modulo": nome_modulo,
+            "punto_operativo": punto,
+            "spiegabilita": spiegabilita(nome_modulo),
+            "allarmi_test": allarmi_test,
+            "candidati_test": candidati_test,
+        }
+        risultati["metriche_test"][nome] = metriche_test
+        risultati["metriche_challenge"][nome] = metriche_challenge
+
+        if candidati_test:
+            risultati["curve"][nome] = calcola_curva(
+                candidati_val, candidati_test, test_contexts, cfg
+            )
+        else:
+            risultati["curve"][nome] = [
+                {
+                    "percentile": None,
+                    "soglia": punto["soglia"],
+                    "falsi_incidenti_ora": metriche_test["falsi_incidenti_ora"],
+                    "recall_tier": metriche_test["recall_tier"],
+                    "regola_fissa": True,
+                }
+            ]
+
+    episodi_appaiati = _episodi_appaiati(risultati["metriche_test"])
+    risultati["episodi_appaiati"] = episodi_appaiati
+    bootstrap_hard = bootstrap_appaiato(episodi_appaiati, cfg, "hard")
+    bootstrap_macro = bootstrap_appaiato(episodi_appaiati, cfg, "macro")
+    risultati["bootstrap"] = {"hard": bootstrap_hard, "macro": bootstrap_macro}
+    risultati["criteri"] = verifica_criteri(
+        risultati["metriche_test"], bootstrap_hard, bootstrap_macro, cfg
+    )
+    risultati["tabella_valutazione"] = str(
+        scrivi_tabella_valutazione(risultati, cfg, base)
+    )
+    risultati["tabella_confronto"] = str(
+        scrivi_tabella_confronto(risultati, cfg, base)
+    )
+    risultati["allarmi_esempi"] = str(
+        scrivi_esempi_allarmi(risultati, test_contexts, cfg, base)
+    )
+    return risultati
+
+
+def main() -> int:
+    """Entrypoint: esegue la valutazione D28 e stampa tabelle e criteri."""
+    base = ROOT
+    config = load_config(base / "config.env")
+    risultati = esegui_valutazione(config, base)
+    stampa_criteri(risultati, config)
+    print(risultati["tabella_valutazione"])
+    print(risultati["tabella_confronto"])
+    return 0

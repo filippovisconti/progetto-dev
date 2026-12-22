@@ -7,7 +7,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -15,11 +15,18 @@ from urllib.parse import urlencode
 
 from src import sweep_parametri as sweep
 from src import tentativo0_soglia as t0
-from src import valutazione
 from src.dataset import parse_duration
 from src.rilevatori_comuni import Allarme
+from src.valutazione.compatibilita import (
+    carica_registro,
+    falsi_allarmi_per_ora,
+    recall_per_episodio,
+    scegli_vincitore,
+    valuta,
+)
+from src.valutazione.dati import COLONNE_ATTACCO
 
-BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+BASE = datetime(2026, 1, 1, tzinfo=UTC)
 
 CONFIG_TEST: dict[str, str] = {
     "ATTACK_LOG_PATTERN": "registro_attacchi_<run>.csv",
@@ -62,7 +69,7 @@ def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
         encoding="utf-8",
     )
     (root / "data").mkdir(exist_ok=True)
-    base_riga = {colonna: "" for colonna in valutazione.COLONNE_ATTACCO}
+    base_riga = {colonna: "" for colonna in COLONNE_ATTACCO}
     righe = [
         {
             **base_riga,
@@ -89,7 +96,7 @@ def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
         "w", encoding="utf-8", newline=""
     ) as handle:
         scrittore = csv.DictWriter(
-            handle, fieldnames=list(valutazione.COLONNE_ATTACCO)
+            handle, fieldnames=list(COLONNE_ATTACCO)
         )
         scrittore.writeheader()
         scrittore.writerows(righe)
@@ -148,7 +155,7 @@ class TestSweepParametri(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             scrivi_contesto(root)
-            episodi = valutazione.carica_registro(root)
+            episodi = carica_registro(root)
             self.assertEqual(len(episodi), 2)
             self.assertEqual(episodi[0]["ip_attaccante"], "10.55.2.10")
             self.assertEqual(episodi[1]["inizio_utc"], "2026-01-01T00:05:00Z")
@@ -164,16 +171,16 @@ class TestSweepParametri(unittest.TestCase):
                 allarme(350, "9.9.9.9"),  # dentro episodio 2 ma IP estraneo
             ]
             self.assertAlmostEqual(
-                valutazione.falsi_allarmi_per_ora(allarmi, CONFIG_TEST, root), 3.0 / ORE_NORMALI
+                falsi_allarmi_per_ora(allarmi, CONFIG_TEST, root), 3.0 / ORE_NORMALI
             )
             self.assertAlmostEqual(
-                valutazione.recall_per_episodio(
-                    allarmi, valutazione.carica_registro(root), CONFIG_TEST
+                recall_per_episodio(
+                    allarmi, carica_registro(root), CONFIG_TEST
                 ),
                 0.5,
             )
             self.assertEqual(
-                valutazione.valuta(allarmi, CONFIG_TEST, root),
+                valuta(allarmi, CONFIG_TEST, root),
                 {
                     "falsi_allarmi_ora": 3.0 / ORE_NORMALI,
                     "recall_episodio": 0.5,
@@ -183,7 +190,7 @@ class TestSweepParametri(unittest.TestCase):
             # L'uguaglianza esatta con l'IP dell'episodio rileva anche il secondo.
             allarmi.append(allarme(355, "8.8.8.8"))
             self.assertAlmostEqual(
-                valutazione.valuta(allarmi, CONFIG_TEST, root)["recall_episodio"], 1.0
+                valuta(allarmi, CONFIG_TEST, root)["recall_episodio"], 1.0
             )
 
     def test_denominatore_esclude_warmup(self) -> None:
@@ -192,7 +199,7 @@ class TestSweepParametri(unittest.TestCase):
             scrivi_contesto(root)  # run di 1h, profilo dev, warmup di 2m
             self.assertAlmostEqual(ORE_NORMALI * 60, 58.0)
             self.assertAlmostEqual(
-                valutazione.falsi_allarmi_per_ora(
+                falsi_allarmi_per_ora(
                     [allarme(150, "1.1.1.1")], CONFIG_TEST, root
                 ),
                 1.0 / ORE_NORMALI,
@@ -204,16 +211,16 @@ class TestSweepParametri(unittest.TestCase):
             scrivi_contesto(root)
             allarmi = [allarme(150, "1.1.1.1")]
             self.assertFalse(
-                valutazione.valuta(allarmi, CONFIG_TEST, root)["entro_budget"]
+                valuta(allarmi, CONFIG_TEST, root)["entro_budget"]
             )
             largo = dict(CONFIG_TEST, MAX_FA_PER_HOUR="2.0")
             self.assertTrue(
-                valutazione.valuta(allarmi, largo, root)["entro_budget"]
+                valuta(allarmi, largo, root)["entro_budget"]
             )
 
     def test_scegli_vincitore(self) -> None:
         config = dict(CONFIG_TEST)
-        self.assertIsNone(valutazione.scegli_vincitore({}, config))
+        self.assertIsNone(scegli_vincitore({}, config))
         # Entro budget: vince il recall più alto, non il FA/ora più basso.
         risultati = {
             "B": {
@@ -227,7 +234,7 @@ class TestSweepParametri(unittest.TestCase):
                 "entro_budget": True,
             },
         }
-        self.assertEqual(valutazione.scegli_vincitore(risultati, config), "A")
+        self.assertEqual(scegli_vincitore(risultati, config), "A")
         # Spareggio su ritardo minore, poi spiegabilità presente.
         pareggio = {
             "C": {
@@ -252,7 +259,7 @@ class TestSweepParametri(unittest.TestCase):
                 "spiegabilita": False,
             },
         }
-        self.assertEqual(valutazione.scegli_vincitore(pareggio, config), "D")
+        self.assertEqual(scegli_vincitore(pareggio, config), "D")
         # Fuori budget: vince il FA/ora più basso anche con recall minore.
         fuori = {
             "X": {
@@ -266,7 +273,7 @@ class TestSweepParametri(unittest.TestCase):
                 "entro_budget": False,
             },
         }
-        self.assertEqual(valutazione.scegli_vincitore(fuori, config), "Y")
+        self.assertEqual(scegli_vincitore(fuori, config), "Y")
 
     def test_recall_sovrapposizione_finestre(self) -> None:
         ora = 10 * 3600  # 10:00:00 UTC in secondi da BASE
@@ -285,7 +292,7 @@ class TestSweepParametri(unittest.TestCase):
             finestra_end=BASE + timedelta(seconds=ora + 60),
         )
         self.assertEqual(
-            valutazione.recall_per_episodio([sovrapposta], episodi, CONFIG_TEST), 1.0
+            recall_per_episodio([sovrapposta], episodi, CONFIG_TEST), 1.0
         )
         # Finestra [10:02:00, 10:03:00): nessuna sovrapposizione.
         successiva = allarme(
@@ -295,17 +302,17 @@ class TestSweepParametri(unittest.TestCase):
             finestra_end=BASE + timedelta(seconds=ora + 180),
         )
         self.assertEqual(
-            valutazione.recall_per_episodio([successiva], episodi, CONFIG_TEST), 0.0
+            recall_per_episodio([successiva], episodi, CONFIG_TEST), 0.0
         )
         # T0/A restano puntuali: w_end 10:01:00 non rileva, 10:00:52 sì.
         self.assertEqual(
-            valutazione.recall_per_episodio(
+            recall_per_episodio(
                 [allarme(ora + 60, "10.55.2.10")], episodi, CONFIG_TEST
             ),
             0.0,
         )
         self.assertEqual(
-            valutazione.recall_per_episodio(
+            recall_per_episodio(
                 [allarme(ora + 52, "10.55.2.10")], episodi, CONFIG_TEST
             ),
             1.0,
@@ -328,7 +335,7 @@ class TestSweepParametri(unittest.TestCase):
             finestra_end=BASE + timedelta(seconds=ora + 60),
         )
         self.assertEqual(
-            valutazione.recall_per_episodio([vicino], episodi, CONFIG_TEST), 0.0
+            recall_per_episodio([vicino], episodi, CONFIG_TEST), 0.0
         )
         esatto = allarme(
             ora + 52,
@@ -337,15 +344,17 @@ class TestSweepParametri(unittest.TestCase):
             finestra_end=BASE + timedelta(seconds=ora + 60),
         )
         self.assertEqual(
-            valutazione.recall_per_episodio([esatto], episodi, CONFIG_TEST), 1.0
+            recall_per_episodio([esatto], episodi, CONFIG_TEST), 1.0
         )
+        with self.assertRaises(ValueError):
+            recall_per_episodio([esatto], [], CONFIG_TEST)
 
     def test_durata_zero_errore_esplicito(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             scrivi_contesto(root, secondi=0)
             with self.assertRaisesRegex(ValueError, "durata non positiva"):
-                valutazione.falsi_allarmi_per_ora([], CONFIG_TEST, root)
+                falsi_allarmi_per_ora([], CONFIG_TEST, root)
 
     def test_sweep_scrive_csv(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -359,7 +368,7 @@ class TestSweepParametri(unittest.TestCase):
                 configurazione = dict(CONFIG_TEST)
                 configurazione["T0_MAD_K"] = valore
                 allarmi = t0.rileva(train, val, test, configurazione)
-                metriche = valutazione.valuta(allarmi, configurazione, root)
+                metriche = valuta(allarmi, configurazione, root)
                 atteso.append(
                     [
                         "T0_MAD_K",

@@ -6,7 +6,7 @@ import builtins
 import importlib
 import unittest
 from dataclasses import fields
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -23,7 +23,7 @@ from src.rilevatori_comuni import (
     finestre_per_ip,
 )
 
-BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+BASE = datetime(2026, 1, 1, tzinfo=UTC)
 
 # Config sintetico: i test non leggono config.env per restare isolati dalle run.
 CONFIG: dict[str, str] = {

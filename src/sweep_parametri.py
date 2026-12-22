@@ -13,8 +13,8 @@ from src import (
     tentativo_a_caratteri,
     tentativo_b_iforest,
     tentativo_c_sequenze,
-    valutazione,
 )
+from src.valutazione.compatibilita import valuta
 
 RigaSweep = tuple[str, str, float, float]
 
@@ -95,7 +95,7 @@ def esegui_sweep(
             configurazione = dict(config)
             configurazione[chiave] = valore
             allarmi = modulo.rileva(train, val, test, configurazione)
-            metriche = valutazione.valuta(allarmi, configurazione, root)
+            metriche = valuta(allarmi, configurazione, root)
             righe.append(
                 (
                     chiave,
