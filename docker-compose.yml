@@ -2,6 +2,7 @@ name: cyberai-lab
 # Nota d'uso: lancia sempre Compose passando config.env, ad esempio
 # docker compose --env-file config.env up -d juice-shop nginx
 # (oppure docker compose --env-file config.env --profile traffic up locust).
+# locust e attacker caricano anche config.esperimento.env via env_file.
 # I profiles tengono fermi locust e attacker finché non servono negli script 01_genera_traffico.sh e 02_attacchi.sh.
 
 services:
@@ -39,8 +40,9 @@ services:
       - nginx
     env_file:
       - config.env
+      - config.esperimento.env
     volumes:
-      - ./locust:/mnt/locust:ro
+      - ./src/traffico:/mnt/locust:ro
       - locust_results:/results
     # Nessun command: --users, --spawn-rate e --run-time li passa 01_genera_traffico.sh.
     profiles:
@@ -68,6 +70,7 @@ services:
       - nginx
     env_file:
       - config.env
+      - config.esperimento.env
     volumes:
       - attacker_out:/work/out
       # Pool IP della run (ip_pool_<run>.json) scritto da Locust, in sola lettura
