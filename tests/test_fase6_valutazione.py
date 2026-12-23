@@ -282,6 +282,43 @@ class TestMetricheAllarmi(unittest.TestCase):
         self.assertEqual(metriche["falsi_allarmi_per_1000_richieste_normali"], 0.0)
         self.assertEqual(metriche["precision_allarmi"], 1.0)
         self.assertIsNone(metriche["minuti_per_falso_incidente"])
+        self.assertEqual(metriche["episodi_totali"], 0)
+        self.assertEqual(metriche["episodi_non_rilevati"], 0)
+
+    def test_episodi_totali_e_non_rilevati(self) -> None:
+        episodi = [
+            {
+                "run": "test1",
+                "id_episodio": "ep-1",
+                "difficolta": "facile",
+                "famiglia": "injection",
+                "categoria_owasp": "A03",
+                "rilevato": True,
+                "ritardo": 2.0,
+            },
+            {
+                "run": "test1",
+                "id_episodio": "ep-2",
+                "difficolta": "media",
+                "famiglia": "accesso/IDOR",
+                "categoria_owasp": "A01",
+                "rilevato": False,
+                "ritardo": None,
+            },
+            {
+                "run": "test1",
+                "id_episodio": "ep-3",
+                "difficolta": "difficile",
+                "famiglia": "autenticazione",
+                "categoria_owasp": "A07",
+                "rilevato": False,
+                "ritardo": None,
+            },
+        ]
+        metriche = aggrega_run([self._run(episodi_valutati=episodi)], CONFIG_MIN)
+        self.assertEqual(metriche["episodi_totali"], 3)
+        self.assertEqual(metriche["episodi_non_rilevati"], 2)
+        self.assertAlmostEqual(metriche["recall_episodio"], 1 / 3)
 
     def test_lettura_umana_falsi_incidenti(self) -> None:
         config = dict(CONFIG_MIN)
@@ -695,10 +732,14 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("| allarmi/1000 richieste normali", testo_val)
         self.assertIn("(nessuno)", testo_val)
         self.assertIn("Nota: falsi allarmi/1000", testo_val)
+        self.assertIn("recall episodi (mancati/totale)", testo_val)
+        self.assertRegex(testo_val, r"\(\d+/\d+ mancati\)")
         for metriche in risultati["metriche_test"].values():
             self.assertIn("falsi_allarmi_per_1000_richieste_normali", metriche)
             self.assertIn("precision_allarmi", metriche)
             self.assertIn("minuti_per_falso_incidente", metriche)
+            self.assertIn("episodi_totali", metriche)
+            self.assertIn("episodi_non_rilevati", metriche)
             self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
         self.assertIn("## Criteri D28", testo_val)
         self.assertIn("## Bootstrap appaiato", testo_val)

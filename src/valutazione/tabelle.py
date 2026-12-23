@@ -82,8 +82,9 @@ def scrivi_tabella_valutazione(
         ("| rilevatore | punto operativo | falsi incidenti/ora | falsi incidenti/ora val | "
         "entro budget | precision incidenti | precision allarmi | "
         "falsi allarmi/1000 richieste normali | "
-        "recall episodi | ritardo medio (s) | falsi allarmi/ora (D22) | spiegabilità |"),
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "recall episodi (mancati/totale) | ritardo medio (s) | falsi allarmi/ora (D22) | "
+        "spiegabilità |"),
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
     for nome, _modulo, _ in RILEVATORI_MATRICE:
@@ -106,7 +107,8 @@ def scrivi_tabella_valutazione(
             f"{_fmt(float(metriche['precision_incidenti']), config)} | "
             f"{_fmt(float(metriche['precision_allarmi']), config)} | "
             f"{_fmt(float(metriche['falsi_allarmi_per_1000_richieste_normali']), config)} | "
-            f"{_fmt(float(metriche['recall_episodio']), config)} | "
+            f"{_fmt(float(metriche['recall_episodio']), config)} "
+            f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati) | "
             f"{_fmt(float(metriche['ritardo_medio']), config)} | "
             f"{_fmt(float(metriche['falsi_allarmi_ora']), config)} | "
             f"{'sì' if spiegabile else 'no'} ({motivo}) |"
@@ -117,6 +119,8 @@ def scrivi_tabella_valutazione(
             (
                 "Nota: falsi allarmi/1000 richieste normali conta solo gli allarmi su richieste "
                 "normali; precision allarmi = allarmi non falsi / allarmi totali; "
+                "tra parentesi nella colonna del recall sono gli episodi senza alcun allarme "
+                "sugli attacchi (mancati/totale); "
                 "l'intervallo tra parentesi è il tempo medio di traffico normale tra falsi "
                 "incidenti. I falsi incidenti/ora restano il criterio primario, i falsi "
                 "allarmi/ora (D22) quello secondario."

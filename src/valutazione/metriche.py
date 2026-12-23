@@ -88,9 +88,12 @@ def _riepilogo_episodi(episodi: list[dict[str, Any]]) -> dict[str, Any]:
             "recall_famiglia": {},
             "recall_categoria": {},
             "ritardo_medio": 0.0,
+            "episodi_totali": 0,
+            "episodi_non_rilevati": 0,
         }
     rilevati = [episodio for episodio in episodi if episodio["rilevato"]]
     ritardi = [float(episodio["ritardo"]) for episodio in rilevati]
+    non_rilevati = len(episodi) - len(rilevati)
     tier: dict[str, list[bool]] = {}
     famiglia: dict[str, list[bool]] = {}
     categoria: dict[str, list[bool]] = {}
@@ -118,6 +121,8 @@ def _riepilogo_episodi(episodi: list[dict[str, Any]]) -> dict[str, Any]:
             for nome in sorted(categoria)
         },
         "ritardo_medio": sum(ritardi) / len(ritardi) if ritardi else 0.0,
+        "episodi_totali": len(episodi),
+        "episodi_non_rilevati": non_rilevati,
     }
 
 
