@@ -111,9 +111,13 @@ Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
 - `results/tabella_confronto.md` — 3×3, famiglie, challenge e curva operativa;
 - `results/allarmi_esempi.md` — esempi spiegati degli allarmi.
 
-Le metriche primarie sono a incidenti (D28); D22 è secondaria. I rilevatori in `src/`
-non leggono i registri d'attacco: il matching per episodio vive solo nella valutazione;
-la spiegazione degli allarmi è in `src/spiegazione.py`.
+Le metriche primarie sono a incidenti (D28); D22 è secondaria. Nella tabella,
+`falsi allarmi/1000 richieste normali` conta solo gli allarmi su richieste normali,
+`precision allarmi` è il rapporto tra allarmi non falsi e allarmi totali, e l'intervallo
+tra falsi incidenti è espresso come «un falso incidente ogni N minuti» (`nessuno` se
+non ce ne sono). I rilevatori in `src/` non leggono i registri d'attacco: il matching
+per episodio vive solo nella valutazione; la spiegazione degli allarmi è in
+`src/spiegazione.py`.
 
 ### 6. Sweep e figure opzionali
 
