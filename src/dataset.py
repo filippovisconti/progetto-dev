@@ -18,7 +18,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from src.impostazioni import DEFAULTS
+try:
+    from src.impostazioni import DEFAULTS
+except ModuleNotFoundError:  # eseguito come script da src/: la radice non è in sys.path
+    from impostazioni import DEFAULTS
 
 # Nginx può emettere escape \xNN non validi in JSON dentro URI/body: vanno
 # convertiti in \u00NN PRIMA di json.loads, non dopo.
