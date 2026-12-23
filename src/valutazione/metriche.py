@@ -154,8 +154,15 @@ def aggrega_run(risultati_run: list[dict[str, Any]], config: dict[str, str]) -> 
         "precision_incidenti": (
             incidenti_veri / incidenti if incidenti else 1.0
         ),
-        "allarmi_per_1000_richieste_normali": (
-            allarmi / normali * 1000.0 if normali else 0.0
+        "falsi_allarmi_per_1000_richieste_normali": (
+            allarmi_falsi / normali * 1000.0 if normali else 0.0
+        ),
+        "precision_allarmi": (
+            (allarmi - allarmi_falsi) / allarmi if allarmi else 1.0
+        ),
+        # Intervallo medio di traffico normale tra falsi incidenti (None se assenti).
+        "minuti_per_falso_incidente": (
+            ore * 60.0 / incidenti_falsi if incidenti_falsi else None
         ),
         "episodi_valutati": episodi,
         **riepilogo,

@@ -27,13 +27,13 @@ from src.valutazione.dati import (
 )
 from src.valutazione.esecuzione import esegui_valutazione
 from src.valutazione.incidenti import raggruppa_incidenti
-from src.valutazione.metriche import valuta_run
+from src.valutazione.metriche import aggrega_run, valuta_run
 from src.valutazione.soglie import (
     filtra_candidati,
     punto_operativo_regola_fissa,
     scegli_punto_operativo,
 )
-from src.valutazione.tabelle import stampa_criteri
+from src.valutazione.tabelle import _leggi_falsi_incidenti, stampa_criteri
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -235,6 +235,70 @@ class TestMatching(unittest.TestCase):
     def test_richieste_normali_escludono_ua_attacco(self) -> None:
         metriche = valuta_run([], self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["richieste_normali"], 1)
+
+
+class TestMetricheAllarmi(unittest.TestCase):
+    def _run(self, **valori: Any) -> dict[str, Any]:
+        riga: dict[str, Any] = {
+            "run": "test1",
+            "ore": 2.0,
+            "allarmi": 5,
+            "incidenti": 2,
+            "incidenti_veri": 1,
+            "incidenti_falsi": 1,
+            "allarmi_falsi": 2,
+            "richieste_normali": 500,
+            "episodi_valutati": [],
+        }
+        riga.update(valori)
+        return riga
+
+    def test_nuovi_campi_e_vecchia_chiave_rimossa(self) -> None:
+        metriche = aggrega_run([self._run()], CONFIG_MIN)
+        self.assertAlmostEqual(
+            metriche["falsi_allarmi_per_1000_richieste_normali"], 4.0
+        )
+        self.assertAlmostEqual(metriche["precision_allarmi"], 0.6)
+        self.assertAlmostEqual(metriche["minuti_per_falso_incidente"], 120.0)
+        self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
+        # Le metriche usate dai criteri restano invariate.
+        self.assertAlmostEqual(metriche["falsi_incidenti_ora"], 0.5)
+        self.assertAlmostEqual(metriche["precision_incidenti"], 0.5)
+
+    def test_zero_incidenti_falsi_e_zero_allarmi(self) -> None:
+        metriche = aggrega_run(
+            [
+                self._run(
+                    allarmi=0,
+                    incidenti=0,
+                    incidenti_veri=0,
+                    incidenti_falsi=0,
+                    allarmi_falsi=0,
+                    richieste_normali=0,
+                )
+            ],
+            CONFIG_MIN,
+        )
+        self.assertEqual(metriche["falsi_allarmi_per_1000_richieste_normali"], 0.0)
+        self.assertEqual(metriche["precision_allarmi"], 1.0)
+        self.assertIsNone(metriche["minuti_per_falso_incidente"])
+
+    def test_lettura_umana_falsi_incidenti(self) -> None:
+        config = dict(CONFIG_MIN)
+        self.assertEqual(
+            _leggi_falsi_incidenti(
+                {"falsi_incidenti_ora": 4.0533, "minuti_per_falso_incidente": 14.8},
+                config,
+            ),
+            "4.0533 (1 ogni 14.8 min)",
+        )
+        self.assertEqual(
+            _leggi_falsi_incidenti(
+                {"falsi_incidenti_ora": 0.0, "minuti_per_falso_incidente": None},
+                config,
+            ),
+            "0.0000 (nessuno)",
+        )
 
 
 class TestPuntoOperativo(unittest.TestCase):
@@ -626,6 +690,16 @@ class TestIntegrazioneD28(unittest.TestCase):
             self.assertTrue(percorso.is_file())
             self.assertEqual(percorso.parent, self.root / "results")
         testo_val = Path(risultati["tabella_valutazione"]).read_text(encoding="utf-8")
+        self.assertIn("precision allarmi", testo_val)
+        self.assertIn("falsi allarmi/1000 richieste normali", testo_val)
+        self.assertNotIn("| allarmi/1000 richieste normali", testo_val)
+        self.assertIn("(nessuno)", testo_val)
+        self.assertIn("Nota: falsi allarmi/1000", testo_val)
+        for metriche in risultati["metriche_test"].values():
+            self.assertIn("falsi_allarmi_per_1000_richieste_normali", metriche)
+            self.assertIn("precision_allarmi", metriche)
+            self.assertIn("minuti_per_falso_incidente", metriche)
+            self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
         self.assertIn("## Criteri D28", testo_val)
         self.assertIn("## Bootstrap appaiato", testo_val)
         testo_conf = Path(risultati["tabella_confronto"]).read_text(encoding="utf-8")
