@@ -1,352 +1,216 @@
 # Attacco e difesa di un'applicazione web
 
-Stack didattico isolato: OWASP Juice Shop dietro Nginx, traffico normale generato con
-Locust, una campagna di attacco dal container `attacker` e un rilevatore di anomalie
-addestrato solo sul traffico normale.
+Laboratorio didattico isolato con OWASP Juice Shop dietro Nginx, traffico Locust e una
+campagna di attacco dal container `attacker`. Il dataset deterministico alimenta i
+rilevatori (`T0`, `A`, `B`, `C-progressione`, `ibrido`) valutati con la metrica a incidenti
+D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
+scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
+[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale: run v4 concluse il 2026-12-23 06:21 UTC.
 
-> **Contenuto:** ambiente isolato, generazione del traffico, campagna di attacco,
-> dataset verificato, quattro rilevatori addestrati solo sul traffico normale e sweep
-> dei parametri. La sezione «Esperimento completo» raccoglie tutti i passi manuali per
-> condurre l'esperimento.
+## Requisiti e ambiente
 
-## Requisiti
+- Docker Engine/Desktop con Compose v2; piattaforma unica `linux/amd64` (`PLATFORM` in
+  `config.env`), su macOS Apple Silicon in emulazione (supportato ma più lento, tempi non
+  confrontabili con Linux x86_64).
+- `python3` sull'host per script, test e `python3 -m src...`; `ruff` è opzionale.
 
-- Docker Engine o Docker Desktop con Compose v2.
-- Piattaforma unica `linux/amd64` (`PLATFORM` in `config.env`). Su macOS Apple Silicon
-  il progetto gira in emulazione: è accettato, solo più lento.
-- Ambiente verificato: Docker Desktop con ~7.75 GiB di RAM su macOS arm64.
-  Il minimo per macOS va determinato con la prima prova completa dello stack.
-- `python3` sull'host per gli script di verifica in `scripts/` (es. `verifica_log.py`).
+## Struttura del repository
+
+- `src/` — unico package Python: `dataset.py`, `impostazioni.py`, `progressione.py`,
+  `spiegazione.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`,
+  `scarica_dati.py`; sottopacchetti `valutazione/` (metriche D28/D22, incidenti,
+  bootstrap, tabelle), `attacchi/` (campagna, varianti, challenge, strumenti),
+  `traffico/` (profili Locust), `strumenti/` (verifica log, readiness, manifest,
+  confronto Nginx, configurazione).
+- `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`,
+  `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
+- `tests/` — suite `unittest` (100 test definiti, skip condizionali se mancano
+  `scikit-learn`, `matplotlib` o il dataset locale).
+- `config.env`/`config.esperimento.env`/`src/impostazioni.py`: vedi «Configurazione».
+- `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`,
+  `docker-compose.yml`, `nginx/`, `rigenera.sh`, `dati.sha256`, `requirements.txt`.
+- `relazione.md` — relazione scientifica; `relazione_compilata.md` e
+  `results/relazione.pdf` sono generati e non versionati.
 
 ## Configurazione
 
-Tutti i parametri stanno in `config.env`: immagini e digest, subnet, durate, seed,
-soglie, percorsi. Nessuno script accetta valori cablati. Compose va sempre lanciato con
-`--env-file config.env`:
+| Fonte | Contenuto |
+| --- | --- |
+| `config.env` | Piattaforma/immagini e digest, rete e subnet, Nginx e limiti body, percorsi e pattern dei file, elenchi `RUNS_*`, release GitHub, immagini locali. |
+| `config.esperimento.env` | `RUN_PROFILE`, durate e warmup, seed, utenti/pause Locust, parametri della campagna di attacco e delle challenge, wordlist. |
+| `src/impostazioni.py` | Default dei moduli Python (rilevatori, sweep, elusione, valutazione/bootstrap), sovrascrivibili da configurazione se serve. |
 
-```bash
-docker compose --env-file config.env up -d juice-shop nginx
-```
+I file di configurazione sono commentati in italiano e sono l'unica sorgente dei valori;
+Compose va sempre lanciato con `--env-file config.env`.
 
-## Avvio dell'ambiente e log di Nginx
+## Comandi operativi
 
-1. Prepara immagini, verifica digest e piattaforma, controlla il modulo `njs` (piano B)
-   e la coerenza di `nginx/nginx.conf` con `config.env`:
-
-   ```bash
-   bash scripts/00_prepara.sh
-   ```
-
-2. Avvia lo stack minimo (solo Nginx e Juice Shop, nessuna porta esposta sull'host):
-
-   ```bash
-   docker compose --env-file config.env up -d juice-shop nginx
-   ```
-
-3. Attendi che Juice Shop risponda, poi esegui il controllo di uscita della fase:
-   dieci richieste di prova (incluse POST JSON) e verifica che ognuna compaia nel log
-   con tutti i campi e l'IP `X-Forwarded-For`:
-
-   ```bash
-   python3 scripts/verifica_log.py
-   ```
-
-4. Leggi il log di accesso dal volume (file regolare, non symlink a stdout):
-
-   ```bash
-   docker exec nginx cat /var/log/nginx/access.jsonl
-   ```
-
-5. Spegni lo stack:
-
-   ```bash
-   docker compose --env-file config.env down
-   ```
-
-## Esperimento completo
-
-Ordine dei passi:
-
-1. **Traffico normale** (`scripts/01_genera_traffico.sh <run>`): tre run
-   `train`, `val`, `test`, con manifest in `results/run_<run>.json` e log copiato in
-   `data/<run>_nginx.log`.
-2. **Attacchi** (`scripts/02_attacchi.sh`): campagna dal container `attacker`
-   durante la run di test, registro in `registro_attacchi.csv`.
-3. **Dataset e release** (`scripts/03_pubblica.sh`): impronte in `dati.sha256`.
-4. **Rigenerazione dei risultati** (`rigenera.sh` nel container di valutazione):
-   tabelle, figure e `relazione.pdf` in `results/`.
-
-### Generazione del traffico
-
-```bash
-RUN_PROFILE=dev bash scripts/01_genera_traffico.sh train
-RUN_PROFILE=dev bash scripts/01_genera_traffico.sh val
-RUN_PROFILE=dev bash scripts/01_genera_traffico.sh test
-python3 -m unittest tests/test_traffico.py -v
-```
-
-`RUN_PROFILE=dev` riduce la durata a 2 minuti per le prove; senza override si usano
-durata, utenti e seed di `config.env` (profilo `prod`). Ogni run scrive
-`results/run_<run>.json` e copia il log in `data/<run>_nginx.log`. La run `test`
-avvia anche la campagna di `scripts/02_attacchi.sh` in parallelo a Locust.
-
-### Campagna di attacco
+### 1. Preparazione dell'ambiente
 
 ```bash
 bash scripts/00_prepara.sh
-RUN_PROFILE=dev bash scripts/01_genera_traffico.sh test
-python3 -m unittest tests/test_attacchi.py -v
 ```
 
-La campagna gira dal container `attacker` su `linux/amd64` con nikto, ffuf e sqlmap.
-Ogni riga di `data/registro_attacchi.csv` riporta inizio/fine UTC, IP del pool,
-strumento e categoria OWASP 2025. Ricostruire l'immagine con `00_prepara.sh` dopo
-una modifica ad `attacchi/`, altrimenti il container usa il codice precedente.
-Senza `RUN_PROFILE=dev` la run usa il profilo `prod` (30 minuti): la campagna
-copre 22 episodi distinti: 18 storici (16 più due episodi "slow" con parametri
-puliti e pause lunghe, `ATTACK_SLOW_*`) più quattro gruppi di challenge Juice Shop
-(`config`, `access`, `auth`, `injection`) eseguiti all'inizio di ogni ciclo.
+Verifica immagini `linux/amd64`, piano B `njs`, coerenza `nginx/nginx.conf` con
+`config.env` (subnet, `listen`, `X-Forwarded-For`, buffer/body/access log) e costruisce
+`cyberai-valutazione:local` e `cyberai-attacker:local`.
 
-Le challenge sono in `attacchi/challenges.py`: implementano 24 soluzioni lato server
-prese dalla guida ufficiale (FTP/intranet, security policy, metrics, errori, backup,
-traduzioni, log, IDOR/cestino/feedback/redirect, credenziali note, reset password,
-JWT non firmato, SQLi, XSS persistente, NoSQL). Sono escluse le challenge che
-richiedono browser/DOM, blockchain, servizi esterni, interazioni UI o upload non
-riproducibili via HTTP. Lo script accetta `<url> <ip> <gruppo>`, usa solo l'origine
-interna, non segue redirect, invia `X-Forwarded-For` e legge il timeout da
-`CHALLENGE_TIMEOUT_SEC`. Tutte le richieste restano verso `nginx` nella rete interna.
-
-### Dataset e release
+### 2. Run di traffico normale
 
 ```bash
-python3 -m unittest tests/test_dataset.py -v
-# dopo aver compilato GITHUB_REPO in config.env e autenticato `gh`:
-bash scripts/03_pubblica.sh
-python3 scarica_dati.py
+# profilo prod (default): durate, utenti e seed da config.esperimento.env
+bash scripts/01_genera_traffico.sh train
+bash scripts/01_genera_traffico.sh val
+bash scripts/01_genera_traffico.sh test1
+bash scripts/01_genera_traffico.sh test2
+bash scripts/01_genera_traffico.sh test3
+bash scripts/01_genera_traffico.sh challenge
+
+# prove brevi: override di profilo e durata
+RUN_PROFILE=dev RUN_DURATION=1m bash scripts/01_genera_traffico.sh test1
 ```
 
-`src/dataset.py` legge log e manifest, applica la pipeline deterministica e
-costruisce finestre da 60 secondi; `ip` e `user_agent` restano metadati non-feature.
-`dati.sha256` riporta le impronte dei tre log, del registro e dei manifest:
-`scarica_dati.py` si ferma se un file manca o un byte è cambiato. Finché
-`GITHUB_REPO` è il segnaposto, `03_pubblica.sh` si ferma senza pubblicare.
+La sequenza ufficiale v4 è `train -> val -> test1..3 -> challenge`. Ogni run apre lo stack,
+tronca il log, lancia Locust headless, copia `data/<run>_nginx.log` e scrive
+`results/run_<run>.json`; un trap riporta lo stack allo stato iniziale anche su errore.
+I profili in `src/traffico/` includono rumore e variazioni per-richiesta.
 
-### Rilevatori
+### 3. Campagna di attacco
+
+Nelle run `test1..3` e `challenge` la campagna parte automaticamente da
+`scripts/01_genera_traffico.sh`; per un avvio manuale (manifest già presente):
 
 ```bash
-python3 -m unittest tests/test_rilevatori.py -v
-# con sklearn reale, in un container isolato che non tocca le run in corso:
+bash scripts/02_attacchi.sh test1
+```
+
+- `test1..3`: matrice 4 famiglie × 3 difficoltà × 3 episodi/cella = 36 varianti uniche
+  per run, con mutazioni deterministiche e variazioni per-richiesta (v4).
+- `challenge`: le 24 challenge server-side di Juice Shop.
+- Ogni richiesta usa solo `TARGET_URL` sulla rete interna, l'UA `cyberai-attack/<run>/<id>`
+  e un IP del pool unico `10.55.0.0/16` via `X-Forwarded-For`.
+- Output: `data/registro_attacchi_<run>.csv`, `data/registro_richieste_<run>.csv`.
+- Finestra campagna: `[start_run_utc + ATTACK_START_DELAY, planned_end_utc - ATTACK_END_MARGIN]`.
+
+### 4. Dataset e feature
+
+`src/dataset.py` legge log e manifest, sanifica `\xNN`, normalizza in UTC, applica
+warmup e deduplicazione e costruisce finestre da `WINDOW_SIZE_SEC`; l'ordinamento è
+deterministico per `(timestamp_utc, request_id)` e i seed sono in configurazione. `ip` e
+`user_agent` restano metadati di raggruppamento e mai feature (`FEATURE_FIELDS`).
+
+### 5. Valutazione e spiegazione
+
+```bash
+python3 -m src.valutazione
+```
+
+Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
+
+- `results/tabella_valutazione.md` — metriche per run, criteri D28, bootstrap appaiato;
+- `results/tabella_confronto.md` — 3×3, famiglie, challenge e curva operativa;
+- `results/allarmi_esempi.md` — esempi spiegati degli allarmi.
+
+Le metriche primarie sono a incidenti (D28); D22 è secondaria. I rilevatori in `src/`
+non leggono i registri d'attacco: il matching per episodio vive solo nella valutazione;
+la spiegazione degli allarmi è in `src/spiegazione.py`.
+
+### 6. Sweep e figure opzionali
+
+Lo sweep richiede `matplotlib` (incluso in `requirements.txt`, quindi presente in
+`cyberai-valutazione:local`):
+
+```bash
+# dentro l'immagine di valutazione (include matplotlib)
 docker run --rm --network none --platform linux/amd64 \
-  -v "$PWD:/progetto:ro" cyberai-valutazione:local \
-  python3 -m unittest discover -s /progetto/tests -p 'test_rilevatori.py' -v
+  -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
+  python3 -m src.sweep_parametri
 
-# sweep dei parametri e grafici: prima costruisce il tag temporaneo, poi lo usa.
-# VALUTAZIONE_IMAGE, GRAFICI_IMAGE e MATPLOTLIB_VERSION vengono da config.env.
+# oppure immagine grafici dedicata (valori da config.env)
 source config.env
 docker build --platform linux/amd64 -f Dockerfile.grafici \
   --build-arg BASE_IMAGE="$VALUTAZIONE_IMAGE" \
-  --build-arg MATPLOTLIB_VERSION="$MATPLOTLIB_VERSION" \
-  -t "$GRAFICI_IMAGE" .
+  --build-arg MATPLOTLIB_VERSION="$MATPLOTLIB_VERSION" -t "$GRAFICI_IMAGE" .
 docker run --rm --network none --platform linux/amd64 \
-  -v "$PWD:/progetto" -w /progetto "$GRAFICI_IMAGE" \
-  python3 -m src.sweep_parametri
-# dopo la run in corso e lo sweep: rimuove il tag temporaneo
+  -v "$PWD:/progetto" -w /progetto "$GRAFICI_IMAGE" python3 -m src.sweep_parametri
 docker rmi "$GRAFICI_IMAGE"
 ```
 
-Usa `python3 -m src.sweep_parametri`: con `python3 src/sweep_parametri.py` la radice
-del repository non finisce nello `sys.path` e gli import `from src import ...` falliscono.
+Genera `sweep_<tentativo>_<parametro>.csv` e `.png` in `results/` per ogni `SWEEP_*`.
 
-I quattro rilevatori sono in `src/tentativo*.py`; score, soglie e parametri regolabili
-sono spiegati nella sezione «Soglie e parametri dei rilevatori» più avanti.
-
-### Valutazione e tabelle (Fase 6)
+### 7. Test e stile
 
 ```bash
-docker run --rm --network none --platform linux/amd64 \
-  -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
-  python3 -m src.valutazione
-python3 -m unittest tests/test_fase6_valutazione.py -v
+python3 -m unittest discover -s tests -p 'test_*.py'
+ruff check .
 ```
 
-Genera `results/tabella_valutazione.md` (falsi allarmi/ora, recall per episodio,
-ritardo medio, costo di calcolo, spiegabilità, `entro_budget`, `vincitore`) e
-`results/tabella_confronto.md` (matrice per categoria OWASP). `valutazione.py` è
-l'unico modulo che legge `registro_attacchi.csv`; nessun numero è scritto a mano.
-Il costo in secondi dipende dalla CPU: è riportato ma escluso dal confronto
-deterministico tra macchine.
+Sono definiti 100 test; gli skip condizionali coprono librerie locali assenti o dataset
+per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
-### Contenuto di `data/`
-
-- `train_nginx.log`, `val_nginx.log`, `test_nginx.log`: log JSONL grezzi copiati da
-  Nginx a fine run. `train` e `val` contengono solo traffico normale (IP simulati
-  `10.55.1.x`) e servono rispettivamente al fit dei modelli/scaler e alla scelta
-  delle soglie; `test` contiene traffico normale e attacchi simultanei (IP del pool
-  `10.55.2.x`) ed è usato solo per la valutazione.
-- Ogni riga riporta `timestamp` UTC, `ip` (da `X-Forwarded-For`), `method`, `uri`,
-  `status`, `bytes_sent`, `user_agent`, `request_time`, `request_id` e `body`.
-- `registro_attacchi.csv` contiene gli episodi d'attacco (inizio/fine, IP, strumento,
-  tipo, categoria OWASP): entra solo nella valutazione per il matching, mai come feature.
-- `results/run_<run>.json` riporta start/end pianificati e reali, profilo, seed e utenti;
-  `src/dataset.py` usa `start_run_utc` per scartare il prefisso di warmup.
-- Tutte e tre le run ufficiali usano il profilo `prod` (30 minuti, 15 utenti): ogni log
-  contiene circa 10.000 richieste normali e 30 finestre da 60 secondi; `test` include
-  anche circa 1.000 richieste d'attacco. Il profilo `dev` (2 minuti) resta solo per
-  controlli rapidi.
-  quindi molto più piccole di `test` (profilo `prod`, 30 minuti): per le run ufficiali
-  usare `prod` per tutte e tre.
-
-## Soglie e parametri dei rilevatori
-
-### Il protocollo in tre tempi
-
-1. **Fit su `train`** (solo traffico normale): si impara com'è il normale.
-2. **Calibrazione su `val`** (ancora solo normale): per A, B e C si calcola lo score di
-   ogni osservazione di val e si prende il percentile `T*_VAL_PERCENTILE` (= 99,5) di
-   quei score. È la soglia θ: il 99,5% del normale sta sotto, quindi ci aspettiamo circa
-   lo 0,5% di falsi allarmi. `calibra_soglia()` fa interpolazione lineare come
-   `numpy.percentile`, senza dipendenze esterne.
-3. **Scoring su `test`**: si calcola lo score e si allarma se `score > θ`. Il test non
-   influenza mai la soglia: contiene gli attacchi e il confronto sarebbe truccato.
-
-Ogni allarme porta `score`, `features` e `valori_normali`, usati dopo dalla spiegazione.
-
-| Tentativo | Score | Soglia di allarme | Granularità |
-| --- | --- | --- | --- |
-| T0 | scarto dalla mediana, in unità MAD | `T0_MAD_K` = 5 (regola fissa del laboratorio) | per richiesta |
-| A | −log-verosimiglianza dei caratteri dei parametri | percentile 99,5 degli score di val | per richiesta |
-| B | −`score_samples` di Isolation Forest | percentile 99,5 degli score di val | per finestra/IP |
-| C | endpoint interni senza ingresso + path mai visti | percentile 99,5 degli score di val | per finestra/IP |
-
-T0 è l'eccezione: la regola è «oltre 5 MAD», quindi `val` non entra nella decisione.
-`T0_VAL_PERCENTILE` resta in config solo per la baseline di confronto con il percentile
-del normale nella tabella di valutazione. Il Tentativo C segue la sequenza di endpoint
-delle slide del corso (`POST /login → GET /a → /b → /c`), senza n-grammi.
-
-### Su quali parametri si gioca l'esperimento
-
-Tutto si cambia in `config.env` (mai nel codice). Si varia **una manopola alla volta**, senza mai guardare il test.
-
-| Parametro | Tentativo | Effetto se lo si aumenta |
-| --- | --- | --- |
-| `T0_MAD_K` (5.0) | 0 | Soglia più alta: meno falsi allarmi, ma si perdono le anomalie deboli. È la manopola principale di T0. |
-| `TA_SMOOTHING_ALPHA` (1e-3) | A | Caratteri rari diventano meno sorprendenti: meno allarmi e minore sensibilità a `'` e metacaratteri SQL/XSS. |
-| `TA_VAL_PERCENTILE` (99,5) | A | Soglia più alta su val: meno falsi allarmi, recall più basso. |
-| `TB_N_ESTIMATORS` (200) | B | Punteggi più stabili e calcolo più lento; cambia poco la rilevazione. |
-| `TB_MAX_SAMPLES` (256) | B | Più campioni per albero: isolamento più fine, ma più lento. Con `WINDOW_SIZE_SEC=60` le finestre di train sono 437 e il valore è usato interamente; con 180 secondi sono 150 e sklearn lo limita a 150 (warning non bloccante). |
-| `TB_CONTAMINATION` (auto) | B | Parametro interno di Isolation Forest: con `score_samples` non sposta la soglia operativa. Il budget reale è `TB_VAL_PERCENTILE`. |
-| `TB_VAL_PERCENTILE` (99,5) | B | Soglia più alta su val: meno falsi allarmi per finestra/IP, recall più basso. |
-| `TC_VAL_PERCENTILE` (99,5) | C | Stesso effetto sulle finestre di sequenza. |
-| `WINDOW_SIZE_SEC` (60) | B, C | Finestre più lunghe: feature più regolari, ma ritardo minimo di rilevamento maggiore (almeno la durata della finestra). |
-| `SCORE_DECIMAL_PLACES` (4) | tutti | Arrotondamento: non cambia la performance, ma se troppo grossolano può far collassare score vicini alla soglia. |
-| `MAX_FA_PER_HOUR` (1.0) | regola di confronto | Non è un parametro del rilevatore: è il budget con cui si sceglie il vincitore. |
-
-`SEED_MODEL` e `TB_N_JOBS=1` servono alla riproducibilità, non alla performance:
-`n_jobs=-1` è vietato perché il risultato dipenderebbe dal numero di core dell'host.
-`MAX_BODY_LOG_BYTES` e `MAX_URL_DECODE_PASSES` agiscono a monte, su tutti i tentativi:
-troncando o decodificando più o meno si cambiano le feature stesse.
-
-**Il cuore dell'esperimento:** fissato il dataset verificato da `dati.sha256`, si
-ricalcolano le soglie su train/val, si scored `test` e si confrontano falsi
-allarmi/ora e recall per episodio. Vince chi è entro `MAX_FA_PER_HOUR` con il recall più
-alto (spareggi: ritardo, poi spiegabilità); se nessuno rientra, vince chi ha meno falsi
-allarmi. Le soglie non si ritoccano dopo aver visto i numeri del test.
-
-### Grafici al variare dei parametri
-
-Per vedere l'effetto delle manopole, `src/sweep_parametri.py` carica `train`/`val`/`test`
-**una sola volta** e poi, per ogni coppia modulo/parametro, cambia solo quel valore
-secondo la griglia `SWEEP_*` di `config.env`. Per ogni punto ricalcola score, soglie e
-allarmi con gli stessi dati e produce due metriche: falsi allarmi/ora (con il warmup
-escluso dal denominatore) e recall per episodio (matching per episodio: puntuale per T0/A, per
-sovrapposizione di finestra per B/C).
-
-In `results/` scrive, per ogni coppia, un `sweep_<tentativo>_<parametro>.csv` e un
-`.png` con due pannelli (FA/ora e recall contro il valore del parametro). Il grafico
-serve a scegliere il punto di funzionamento prima della valutazione finale: non modifica le soglie
-usate sul test e non introduce numeri scritti a mano nella relazione.
-
-### Sequenza e progressione del flusso (esperimento)
-
-`esperimenti/ordine.py` contiene le varianti provate per modellare la sequenza degli endpoint senza
-n-grammi:
-
-- **ordine parziale** (`C-ordine`, `C-ordine+tasso`, `C-ordine-rate`, `C-ordine-rate+tasso`):
-  prerequisiti con supporto `C_ORDER_SUPPORT` e rango tipico di prima visita con
-  `C_ORDER_TOLERANCE`, conteggi assoluti o normalizzati per richieste. Il risultato
-  apparente di `C-ordine-rate+tasso` è un artefatto: `tasso_deviante` è bilaterale
-  (`|n - mediana| / MAD`), quindi una finestra con una sola richiesta vale quanto una
-  con molte e la soglia si regge su finestre sparse; in più il recall D22 accetta
-  qualsiasi IP del pool attaccante, non lo stesso IP dell'episodio.
-- **progressione di flusso** (`C-progressione`): dal training si apprendono gli
-  endpoint d'ingresso (primi path delle sessioni) e gli endpoint interni; una sessione
-  esce dalla fase d'ingresso quando visita `C_ORDER_MIN_INTERIOR` path interni distinti.
-  Lo score di una finestra è il tempo trascorso in fase d'ingresso (zero se la sessione
-  è uscita); la soglia viene da `val`. Non usa n-grammi né novità dei path.
+### 8. Relazione e PDF
 
 ```bash
-python3 -m esperimenti.valuta_strategie --nome <nome>
+python3 src/compila_relazione.py
+python3 src/conteggio.py
+pandoc relazione_compilata.md -o results/relazione.pdf \
+  --pdf-engine=xelatex -V lang=it --toc --number-sections
 ```
 
-Scrive `results/esperimenti/<nome>.csv` e `.md` con tutti i rilevatori, il recall D22
-e il `recall_stretto` (stesso IP dell'episodio), più il vincitore D22. La variante
-`C-progressione` è quella che regge meglio sulla campagna realistica con path noti;
-confronti e razionali in `results/esperimenti/confronto_progressione.md`.
+`compila_relazione.py` inserisce nelle tabelle generate i marcatori di `relazione.md`;
+`conteggio.py` verifica `MAX_REPORT_WORDS`. Nessun numero di risultato è scritto a mano.
 
-### Fusione B+C (quinto tentativo, esperimento)
+## Riproducibilità e consegna (Fase 8/D30)
 
-`esperimenti/fusione.py` combina gli allarmi a finestra di B e C sulla stessa coppia
-`(IP, finestra)`: **AND** tiene solo le finestre segnalate da entrambi, **OR** tiene
-l'unione senza duplicati. Ogni allarme fuso conserva feature e soglie dei
-componenti (gli score di B e C restano nelle feature, lo score fuso è binario); B resta
-un modello opaco, quindi la fusione non è dichiarata spiegabile.
-L'harness confronta le due politiche sia con il C ufficiale sia con `C-progressione`
-(`BC-AND`, `BC-OR`, `BC-prog-AND`, `BC-prog-OR`).
+Il download dei dati usa solo HTTPS diretto verso GitHub Release, senza `gh` né
+autenticazione:
 
-L'OR eredita i falsi allarmi di B; l'AND con il C ufficiale non regge sulla campagna
-realistica; l'AND con `C-progressione` azzera i falsi allarmi di B ma non batte
-recall e costo di `C-progressione` da sola. Tabelle in
-`results/esperimenti/confronto_fusione.md` (campagne realistica e con path nuovi) e
-`results/esperimenti/fusione_*.csv`.
+```bash
+python3 -m src.scarica_dati
+```
 
-## Rete e isolamento
+`src/scarica_dati.py` scarica i 20 asset delle 6 run e verifica `dati.sha256` (errore se manca un file o cambia un byte). Per rigenerare tutto:
+
+```bash
+bash rigenera.sh            # download -> valutazione/tabelle/spiegazione -> relazione -> PDF -> conteggio
+bash rigenera.sh --figures # include anche sweep e figure
+```
+
+- `Dockerfile.consegna` (`linux/amd64`, digest, utente `lab`, tini, pandoc/xelatex)
+  clona `REPO_URL` al tag `DELIVERY_TAG`, installa `requirements.txt` e lancia
+  `rigenera.sh` con volume `/progetto/results`. **Nota rete:** servono accessi HTTPS
+  in uscita verso GitHub in build e all'avvio del container per scaricare la release; il
+  valutatore non installa `gh` e non si autentica.
+
+La pubblicazione release usa `scripts/03_pubblica.sh` (con `gh` autenticato) dopo aver
+compilato `GITHUB_REPO` e `RELEASE_TAG` in `config.env`; vanno compilati anche i segnaposto
+`REPO_URL` e `DELIVERY_TAG` in `Dockerfile.consegna`. Stato attuale: release non pubblicata,
+build/clone pulito con repository reale non verificati; `requirements.txt` fissa le
+versioni dirette ma non congela le transitive.
+
+## Dati e risultati
+
+`data/` e `results/` non sono versionati. La release contiene i 20 asset delle 6 run
+(`train`, `val`, `test1`, `test2`, `test3`, `challenge`) più `dati.sha256`:
+
+- per ogni run: `<run>_nginx.log` e `run_<run>.json` (manifest, distribuito in `results/`);
+- per `test1..3` e `challenge`: `registro_attacchi_<run>.csv` e
+  `registro_richieste_<run>.csv` (in `data/`).
+
+Le tabelle generate sono in `relazione.md`, con l'esito reale e gli eventuali criteri non soddisfatti.
+
+## Architettura, rete e parametri principali
 
 - Due reti Docker con `internal: true`: `lab_net` collega Nginx, Locust e attacker;
-  `shop_net` collega solo Nginx e Juice Shop. Nessun container raggiunge Internet e
-  Locust/attacker non possono raggiungere Juice Shop direttamente.
-- Juice Shop non espone porte sull'host; solo Nginx è raggiungibile dagli altri servizi
-  sulla rete interna (`TARGET_URL` in `config.env`).
-- Gli IP simulati viaggiano in `X-Forwarded-For`; Nginx li ripristina con
-  `set_real_ip_from` sulla subnet interna, quindi il log contiene l'IP di ogni utente
-  virtuale e dell'attaccante.
-
-## Limiti noti
-
-- Emulazione `linux/amd64` su macOS arm64: tempi più lenti e non confrontabili con
-  Linux x86_64.
-- I dataset generati non stanno in Git: passano da GitHub Release con impronte in
-  `dati.sha256`.
-- Il Tentativo C non modella davvero una sequenza: è una whitelist dei path visti in
-  train più un controllo d'ingresso. Nella campagna realistica con path noti
-  (`ATTACK_REALISTIC_MODE=1`) il suo recall crolla da 1,000 a 0,269 e compaiono falsi
-  allarmi: il confronto originario era un artefatto della novità dei path. Anche la
-  variante senza whitelist (`esperimenti/c_flusso.py`) dà gli stessi numeri: il segnale
-  reale è la presenza dell'endpoint d'ingresso.
-- Il modello di progressione (`esperimenti/ordine.py`, `C-progressione`) assume che una
-  sessione normale esca dalla fase d'ingresso in breve tempo: un visitatore legittimo
-  da una sola pagina potrebbe essere segnalato, e un attaccante che visiti due endpoint
-  interni normali prima di attaccare supera il controllo. Va inteso come complementare
-  agli altri rilevatori. Non esiste un session id: lo stato per IP è cumulativo per
-  tutta la run.
-- Il recall D22 per episodio accetta qualsiasi IP del pool attaccante; il `recall_stretto`
-  (stesso IP dell'episodio) è riportato come diagnostica nel harness: alcuni risultati
-  sembrano migliori di quanto siano (per `C-ordine-rate+tasso` 0,942 contro 0,654).
-- Lo script delle challenge copre 24 soluzioni server-side su 120 della guida ufficiale:
-  le altre richiedono browser, blockchain, servizi esterni o interazioni UI. La verifica
-  di riconoscimento è stata fatta con una run `dev` di 2 minuti e 4 episodi challenge
-  (profilo diverso da `train`/`val`): C e `C-progressione` riconoscono gli episodi, B
-  non allarma in questa run breve. Una run `prod` completa con le challenge non è stata
-  rieseguita.
-- La fusione OR non migliora il budget perché eredita i falsi allarmi di B; l'AND con
-  `C-progressione` riduce i falsi allarmi di B ma costa più di `C-progressione` e ha
-  recall inferiore. `C-progressione` resta il riferimento sperimentale.
+  `shop_net` collega solo Nginx e Juice Shop. Juice Shop non è esposto sull'host e non è
+  raggiungibile da Locust/attacker.
+- Nginx ascolta su `http://nginx:8080`, ripristina l'IP simulato con `set_real_ip_from`
+  sulla subnet interna e `real_ip_header X-Forwarded-For`, e scrive il log JSON in
+  `/var/log/nginx/access.jsonl` (`NGINX_ACCESS_LOG`).
+- `CLIENT_BODY_BUFFER_SIZE=128k` è allineato a `MAX_BODY_LOG_BYTES=131072` (verificato da
+  `00_prepara.sh`); `CLIENT_MAX_BODY_SIZE=1m` limita il body accettato. Il piano B `njs`
+  per il body logging resta disponibile in `nginx/`.
+- Chiavi principali: `PLATFORM`, `TARGET_URL`, subnet, `IP_POOL_CIDR`,
+  `NGINX_ACCESS_LOG`, `CLIENT_*`, `MAX_BODY_LOG_BYTES`, pattern, `RUNS_*`,
+  `GITHUB_REPO`, `RELEASE_TAG`. Durate, seed e knob di traffico/campagna sono in
+  `config.esperimento.env`; i default Python in `src/impostazioni.py`; elenco nei file commentati.
