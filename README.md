@@ -159,7 +159,7 @@ per la verifica di integrità. `ruff` non è una dipendenza runtime.
 python3 src/compila_relazione.py
 python3 src/conteggio.py
 pandoc relazione_compilata.md -o results/relazione.pdf \
-  --pdf-engine=xelatex -V lang=it --toc --number-sections
+  --pdf-engine=xelatex -V lang=it -V geometry:margin=2cm --toc --number-sections
 ```
 
 `compila_relazione.py` inserisce nelle tabelle generate i marcatori di `relazione.md`;

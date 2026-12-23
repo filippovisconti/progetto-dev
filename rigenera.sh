@@ -45,7 +45,7 @@ python3 src/compila_relazione.py
 printf '==> Generazione del PDF della relazione\n'
 mkdir -p "$RESULTS_DIR"
 pandoc relazione_compilata.md -o "$RESULTS_DIR/relazione.pdf" \
-    --pdf-engine=xelatex -V lang=it --toc --number-sections
+    --pdf-engine=xelatex -V lang=it -V geometry:margin=2cm --toc --number-sections
 
 printf '==> Verifica del limite di parole della relazione\n'
 python3 src/conteggio.py
