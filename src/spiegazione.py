@@ -54,8 +54,13 @@ _ETICHETTE: dict[str, str] = {
     "p_payload": "p-value del payload",
     "p_progressione": "p-value della progressione",
     "p_rate": "p-value del rate",
-    "p_fuso": "p-value fuso",
+    "p_min": "p-value minimo grezzo",
+    "p_fuso": "p-value fuso (Bonferroni)",
+    "componente": "componente vincente",
     "alpha": "soglia alpha",
+    "carattere_piu_raro": "carattere più raro",
+    "parametro_piu_raro": "parametro a maggior contributo",
+    "contributo": "contributo del carattere",
 }
 
 
@@ -166,6 +171,14 @@ def _frase(
             f"{etichetta} vale {formatta_campo(chiave, valore)} e {verbo} "
             f"{_etichetta(nome_riferimento)} "
             f"({formatta_campo(nome_riferimento, valore_riferimento)})"
+        )
+    carattere = allarme.features.get("carattere_piu_raro")
+    parametro = allarme.features.get("parametro_piu_raro")
+    contributo = allarme.features.get("contributo")
+    if allarme.tentativo == "A" and isinstance(carattere, str) and carattere:
+        pezzi.append(
+            f"il carattere «{carattere}» del parametro {parametro} è il più raro "
+            f"(contributo {formatta_campo('contributo', contributo)})"
         )
     if not pezzi:
         pezzi.append("non sono registrate feature da confrontare")

@@ -96,35 +96,21 @@ def finestre_per_ip(
     ]
 
 
-def mediana_mad_conteggi(
-    train: list[dict[str, Any]], finestra_sec: int
-) -> tuple[float, float]:
-    """Mediana e MAD delle richieste per (finestra, IP) su train, in ordine esplicito.
-
-    Mediana/MAD invece di media/deviazione standard: pochi picchi di traffico
-    non devono spostare la baseline del traffico normale.
-    """
-    conteggi = [
-        len(events) for _, _, events in finestre_per_ip(train, finestra_sec)
-    ]
-    if not conteggi:
-        raise ValueError(
-            "rilevatori_comuni: train senza finestre, impossibile stimare mediana e MAD"
-        )
-    mediana = statistics.median(conteggi)
-    mad = statistics.median([abs(conto - mediana) for conto in conteggi])
-    return float(mediana), float(mad)
-
-
-def mad_effettiva(mad: float, config: dict[str, str]) -> float:
-    """Floor anti-MAD-zero: uno scarto di 1 vale K MAD, come in T0."""
-    k = float(config["T0_MAD_K"])
-    return mad if mad > 0 else 1.0 / k
-
-
 def tasso_deviante(
-    conteggio: int, mediana: float, mad: float, config: dict[str, str]
+    conteggio: int, storia: list[int], config: dict[str, str]
 ) -> float:
-    """Scarto del conteggio in finestra in unità di MAD, arrotondato e non negativo."""
-    scarto = abs(conteggio - mediana)
-    return arrotonda_score(max(0.0, scarto / mad_effettiva(mad, config)), config)
+    """Scarto unilaterale del conteggio dalla sola storia precedente dell'IP.
+
+    Mediana/MAD della storia (non media/deviazione standard) perché pochi
+    picchi passati non devono spostare la baseline. Floor di scala
+    sqrt(max(mediana, 1)): la varianza di un conteggio Poisson cresce con la
+    media ed evita zeri di MAD su conteggi costanti. Storia vuota = warm-up
+    (prima finestra dell'IP): valore 0, nessun allarme.
+    """
+    if not storia:
+        return 0.0
+    mediana = float(statistics.median(storia))
+    mad = float(statistics.median([abs(conto - mediana) for conto in storia]))
+    scala = max(mad, math.sqrt(max(mediana, 1.0)))
+    scarto = max(0.0, float(conteggio) - mediana)
+    return arrotonda_score(scarto / scala, config)

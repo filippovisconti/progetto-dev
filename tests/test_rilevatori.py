@@ -126,7 +126,7 @@ RILEVATORI = [
     (t0, "0", "richiesta"),
     (ta, "A", "richiesta"),
     (tc, "C", "finestra"),
-    (ti, "ibrido", "richiesta"),
+    (ti, "ibrido", {"richiesta", "finestra"}),
 ]
 
 SKLEARN_OK = importlib.util.find_spec("sklearn") is not None
@@ -167,7 +167,12 @@ class RilevatoriTest(unittest.TestCase):
                 for allarme in allarmi:
                     self.assertIsInstance(allarme, Allarme)
                     self.assertEqual(allarme.tentativo, tentativo)
-                    self.assertEqual(allarme.granularita, granularita)
+                    granularite = (
+                        {granularita}
+                        if isinstance(granularita, str)
+                        else granularita
+                    )
+                    self.assertIn(allarme.granularita, granularite)
                     self.assertIsInstance(allarme.timestamp_utc, datetime)
                     self.assertIsInstance(allarme.ip, str)
                     self.assertIsInstance(allarme.request_id, str)
@@ -304,6 +309,98 @@ class RilevatoriTest(unittest.TestCase):
             self.assertEqual(allarme.request_id, "")
             self.assertEqual(allarme.score, round(allarme.score, 4))
         self.assertEqual(allarmi, tb.rileva(train, val, test, CONFIG))
+
+
+class TentativoACarattereTest(unittest.TestCase):
+    """Carattere/parametro più raro registrato per la spiegazione, deterministico."""
+
+    def test_carattere_e_parametro_a_maggior_contributo(self) -> None:
+        train = [
+            evento(indice, "1.1.1.1", "/a", f"tr{indice}", query_pairs=[("q", "aaa")])
+            for indice in range(5)
+        ]
+        modello = ta.addestra(train, CONFIG)
+        anomalo = evento(10, "1.1.1.1", "/a", "te-raro", query_pairs=[("q", "az")])
+        primo = ta._allarme_evento(modello, anomalo, CONFIG)
+        secondo = ta._allarme_evento(modello, anomalo, CONFIG)
+        self.assertEqual(primo.features["carattere_piu_raro"], "z")
+        self.assertEqual(primo.features["parametro_piu_raro"], "q")
+        self.assertGreater(primo.features["contributo"], 0.0)
+        self.assertEqual(primo.features, secondo.features)
+        self.assertEqual(primo.score, secondo.score)
+
+
+class RateCausaleTest(unittest.TestCase):
+    """Rate robusto e causale dell'ibrido: storia per IP, nessun dato futuro."""
+
+    @staticmethod
+    def _eventi(conteggi: list[int], ip: str = "10.0.0.1") -> list[dict[str, Any]]:
+        eventi: list[dict[str, Any]] = []
+        for indice, conteggio in enumerate(conteggi):
+            for posizione in range(conteggio):
+                sec = indice * 60 + posizione
+                eventi.append(evento(sec, ip, "/a", f"{ip}-{indice}-{posizione}"))
+        return eventi
+
+    def _valori(self, conteggi: list[int], **extra: str) -> dict[str, float]:
+        config = dict(CONFIG, **extra)
+        return ti._valori_rate(self._eventi(conteggi), 60, config)
+
+    def test_prima_finestra_warmup_zero(self) -> None:
+        valori = self._valori([4])
+        self.assertEqual(len(valori), 4)
+        self.assertEqual(set(valori.values()), {0.0})
+
+    def test_tasso_stabile_e_calo_non_allarmano(self) -> None:
+        valori = self._valori([3, 3, 2, 3, 1])
+        self.assertEqual(set(valori.values()), {0.0})
+
+    def test_picco_dopo_storia_bassa_allarma(self) -> None:
+        valori = self._valori([1, 1, 1, 1, 1, 6])
+        self.assertGreater(valori["10.0.0.1-5-0"], 3.0)
+
+    def test_picco_dopo_storia_alta_molto_meno(self) -> None:
+        bassa = self._valori([1, 1, 1, 1, 1, 6])["10.0.0.1-5-0"]
+        alta = self._valori([20, 20, 20, 20, 20, 25])["10.0.0.1-5-0"]
+        self.assertGreater(alta, 0.0)
+        self.assertLess(alta, bassa / 3.0)
+
+    def test_gap_finestre_inattive_non_inserisce_zeri(self) -> None:
+        config = dict(CONFIG)
+        contigui = self._valori([1, 1, 5])
+        sparsi: list[dict[str, Any]] = []
+        for indice, (secondo, conteggio) in enumerate([(0, 1), (600, 1), (1200, 5)]):
+            for posizione in range(conteggio):
+                sparsi.append(
+                    evento(
+                        secondo + posizione,
+                        "10.0.0.1",
+                        "/a",
+                        f"sp-{indice}-{posizione}",
+                    )
+                )
+        valori_sparsi = ti._valori_rate(sparsi, 60, config)
+        # Solo le due finestre attive precedenti entrano nella storia: il gap
+        # non crea zeri sintetici e il picco vale come nella serie contigua.
+        self.assertEqual(contigui["10.0.0.1-2-0"], 4.0)
+        self.assertEqual(valori_sparsi["sp-2-0"], 4.0)
+
+    def test_determinismo_e_indipendenza_dal_futuro(self) -> None:
+        eventi = self._eventi([1, 2, 5, 1, 1])
+        config = dict(CONFIG)
+        valori = ti._valori_rate(eventi, 60, config)
+        self.assertEqual(valori, ti._valori_rate(list(reversed(eventi)), 60, config))
+
+        prefisso = [e for e in eventi if e["timestamp_utc"] < BASE + timedelta(seconds=240)]
+        valori_prefisso = ti._valori_rate(prefisso, 60, config)
+        for request_id, valore in valori_prefisso.items():
+            self.assertEqual(valore, valori[request_id])
+
+    def test_storia_limitata_a_rate_history_windows(self) -> None:
+        # Con storia di 2 finestre il picco confronta solo le due precedenti.
+        corta = self._valori([1, 2, 1, 2, 1, 6], RATE_HISTORY_WINDOWS="2")
+        lunga = self._valori([1, 2, 1, 2, 1, 6], RATE_HISTORY_WINDOWS="12")
+        self.assertNotEqual(corta["10.0.0.1-5-0"], lunga["10.0.0.1-5-0"])
 
 
 if __name__ == "__main__":

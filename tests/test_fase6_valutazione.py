@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -540,27 +541,209 @@ class TestHybrid(unittest.TestCase):
         self.assertTrue(allarmi)
         for allarme_ibrido in allarmi:
             f = allarme_ibrido.features
+            self.assertEqual(allarme_ibrido.tentativo, "ibrido")
+            if f["componente"] == "payload":
+                self.assertEqual(
+                    f["p_min"],
+                    min(f["p_payload"], f["p_progressione"], f["p_rate"]),
+                )
+                self.assertEqual(allarme_ibrido.granularita, "richiesta")
+                self.assertTrue(allarme_ibrido.request_id)
+                self.assertIsNone(allarme_ibrido.finestra_end)
+            else:
+                self.assertNotIn("p_payload", f)
+                self.assertEqual(
+                    f["p_min"],
+                    min(f["p_progressione"], f["p_rate"]),
+                )
+                self.assertEqual(allarme_ibrido.granularita, "finestra")
+                self.assertEqual(allarme_ibrido.request_id, "")
+                self.assertIsNotNone(allarme_ibrido.finestra_end)
+                self.assertEqual(allarme_ibrido.timestamp_utc, allarme_ibrido.finestra_end)
             self.assertEqual(
                 f["p_fuso"],
-                min(f["p_payload"], f["p_progressione"], f["p_rate"]),
+                min(1.0, len(tentativo_ibrido.COMPONENTI) * f["p_min"]),
             )
-            self.assertEqual(allarme_ibrido.tentativo, "ibrido")
-            self.assertEqual(allarme_ibrido.granularita, "richiesta")
 
-    def test_alpha_sidak_sul_minimo_di_tre_p(self) -> None:
+    def test_bonferroni_sul_minimo_di_tre_p(self) -> None:
+        config = dict(CONFIG_MIN)
+        campioni = {
+            "payload": [0.0] * 10,
+            "progressione": [0.0] * 5,
+            "rate": [0.0] * 5,
+        }
+        fine = BASE + timedelta(seconds=60)
+        evento = {
+            "timestamp_utc": fine - timedelta(seconds=1),
+            "ip": "10.0.0.1",
+            "request_id": "r-bonf",
+        }
+        payload = Allarme(
+            tentativo="A",
+            granularita="richiesta",
+            timestamp_utc=evento["timestamp_utc"],
+            ip=evento["ip"],
+            request_id="r-bonf",
+            score=11.0,
+            features={"parametri": []},
+            valori_normali={},
+        )
+        voce = {
+            "evento": evento,
+            "payload": payload,
+            "progressione": 10.0,
+            "rate": 0.0,
+            "finestra": (fine, "10.0.0.1"),
+        }
+        allarmi = tentativo_ibrido._fonde_eventi([voce], campioni, config)
+        self.assertEqual(len(allarmi), 1)
+        f = allarmi[0].features
+        self.assertAlmostEqual(f["p_payload"], 1.0 / 11.0)
+        self.assertAlmostEqual(f["p_progressione"], 1.0 / 6.0)
+        self.assertAlmostEqual(f["p_rate"], 1.0)
+        self.assertEqual(f["componente"], "payload")
+        self.assertAlmostEqual(f["p_min"], min(1.0 / 11.0, 1.0 / 6.0, 1.0))
+        self.assertAlmostEqual(f["p_fuso"], 3.0 * f["p_min"])
+        self.assertEqual(allarmi[0].valori_normali["n_val"], 10)
+
+    def test_bonferroni_usa_p_fuso_sotto_q(self) -> None:
         import math
 
         config = dict(CONFIG_MIN)
         config["TA_VAL_PERCENTILE"] = "99.5"
-        allarmi_test = [allarme(0, "10.0.0.1", request_id="r1", score=10.0)]
-        with patch.object(tentativo_ibrido, "punteggi", return_value=([], allarmi_test)):
-            allarmi = tentativo_ibrido.rileva([], [], [{}], config)
-        atteso = 1.0 - (99.5 / 100.0) ** (1.0 / 3.0)
-        self.assertEqual(len(allarmi), 1)
-        self.assertAlmostEqual(allarmi[0].valori_normali["alpha"], atteso)
-        self.assertAlmostEqual(
-            allarmi[0].valori_normali["soglia"], round(-math.log(atteso), 4)
+        dentro = replace(
+            allarme(0, "10.0.0.1", request_id="r1", score=0.0),
+            features={"p_fuso": 0.004},
         )
+        fuori = replace(
+            allarme(0, "10.0.0.1", request_id="r2", score=99.0),
+            features={"p_fuso": 0.006},
+        )
+        with patch.object(
+            tentativo_ibrido, "punteggi", return_value=([], [dentro, fuori])
+        ):
+            allarmi = tentativo_ibrido.rileva([], [], [{}], config)
+        self.assertEqual([a.request_id for a in allarmi], ["r1"])
+        atteso_alpha = 1.0 - 99.5 / 100.0
+        self.assertAlmostEqual(allarmi[0].valori_normali["alpha"], atteso_alpha)
+        self.assertAlmostEqual(
+            allarmi[0].valori_normali["soglia"],
+            round(-math.log(atteso_alpha), 4),
+        )
+
+    def test_campioni_finestra_non_distorcono_p_value_col_volume(self) -> None:
+        config = dict(CONFIG_MIN)
+        fine_val = BASE + timedelta(seconds=60)
+        fine_test = BASE + timedelta(seconds=120)
+
+        def val_componenti(n_eventi: int) -> list[dict[str, Any]]:
+            return [
+                {
+                    "payload": allarme(
+                        indice,
+                        "10.0.0.1",
+                        request_id=f"val-{indice}",
+                        score=0.0,
+                    ),
+                    "progressione": 5.0,
+                    "rate": 2.0,
+                    "finestra": (fine_val, "10.0.0.1"),
+                }
+                for indice in range(n_eventi)
+            ]
+
+        campioni_1 = tentativo_ibrido._campioni_val(val_componenti(1))
+        campioni_5 = tentativo_ibrido._campioni_val(val_componenti(5))
+        self.assertEqual(len(campioni_1["payload"]), 1)
+        self.assertEqual(len(campioni_5["payload"]), 5)
+        self.assertEqual(campioni_1["progressione"], [5.0])
+        self.assertEqual(campioni_5["progressione"], [5.0])
+        self.assertEqual(campioni_1["rate"], [2.0])
+        self.assertEqual(campioni_5["rate"], [2.0])
+
+        evento = {
+            "timestamp_utc": fine_test - timedelta(seconds=1),
+            "ip": "10.0.0.1",
+            "request_id": "test-w",
+        }
+        payload = Allarme(
+            tentativo="A",
+            granularita="richiesta",
+            timestamp_utc=evento["timestamp_utc"],
+            ip=evento["ip"],
+            request_id="test-w",
+            score=0.0,
+            features={"parametri": []},
+            valori_normali={},
+        )
+        voce = {
+            "evento": evento,
+            "payload": payload,
+            "progressione": 10.0,
+            "rate": 2.0,
+            "finestra": (fine_test, "10.0.0.1"),
+        }
+        con_1 = tentativo_ibrido._fonde_eventi([voce], campioni_1, config)[0]
+        con_5 = tentativo_ibrido._fonde_eventi([voce], campioni_5, config)[0]
+        self.assertEqual(con_1.features, con_5.features)
+        self.assertEqual(con_1.score, con_5.score)
+        self.assertEqual(con_1.valori_normali, con_5.valori_normali)
+        self.assertEqual(con_1.valori_normali["n_val"], 1)
+
+    def test_un_allarme_finestra_per_finestra_e_ip(self) -> None:
+        campioni = {"payload": [0.0] * 5, "progressione": [0.0] * 5, "rate": [0.0] * 5}
+        config = dict(CONFIG_MIN)
+        fine1 = BASE + timedelta(seconds=60)
+        fine2 = BASE + timedelta(seconds=120)
+
+        def voce(request_id: str, fine: datetime, payload: float, prog: float, rate: float):
+            evento = {
+                "timestamp_utc": fine - timedelta(seconds=1),
+                "ip": "10.0.0.1",
+                "request_id": request_id,
+            }
+            allarme_payload = Allarme(
+                tentativo="A",
+                granularita="richiesta",
+                timestamp_utc=evento["timestamp_utc"],
+                ip=evento["ip"],
+                request_id=request_id,
+                score=payload,
+                features={"parametri": []},
+                valori_normali={},
+            )
+            return {
+                "evento": evento,
+                "payload": allarme_payload,
+                "progressione": prog,
+                "rate": rate,
+                "finestra": (fine, "10.0.0.1"),
+            }
+
+        componenti = [
+            # Finestra 1: due vincite progressione -> un solo allarme finestra;
+            # una vincita payload resta un allarme per richiesta.
+            voce("e1", fine1, 0.0, 10.0, 0.0),
+            voce("e2", fine1, 0.0, 10.0, 0.0),
+            voce("e3", fine1, 20.0, 10.0, 0.0),
+            # Finestra 2: vince rate -> un allarme finestra.
+            voce("e4", fine2, 0.0, 0.0, 10.0),
+        ]
+        allarmi = tentativo_ibrido._fonde_eventi(componenti, campioni, config)
+        self.assertEqual(len(allarmi), 3)
+        finestre = [a for a in allarmi if a.granularita == "finestra"]
+        richieste = [a for a in allarmi if a.granularita == "richiesta"]
+        self.assertEqual(len(finestre), 2)
+        self.assertEqual(len(richieste), 1)
+        self.assertEqual(richieste[0].request_id, "e3")
+        self.assertEqual(richieste[0].features["componente"], "payload")
+        per_fine = {a.timestamp_utc: a for a in finestre}
+        self.assertEqual(per_fine[fine1].features["componente"], "progressione")
+        self.assertEqual(per_fine[fine1].request_id, "")
+        self.assertEqual(per_fine[fine1].finestra_start, fine1 - timedelta(seconds=60))
+        self.assertEqual(per_fine[fine1].finestra_end, fine1)
+        self.assertEqual(per_fine[fine2].features["componente"], "rate")
+        self.assertEqual(len({a.finestra_end for a in finestre}), 2)
 
     def test_riusa_c_progressione_non_duplicata(self) -> None:
         evento = {

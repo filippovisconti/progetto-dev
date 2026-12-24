@@ -24,6 +24,7 @@ DEFAULTS: dict[str, str] = {
     "C_ORDER_TOLERANCE": "2",
     "C_ORDER_MIN_INTERIOR": "2",
     "WINDOW_SIZE_SEC": "60",
+    "RATE_HISTORY_WINDOWS": "12",
     "MAX_URL_DECODE_PASSES": "2",
     "SCORE_DECIMAL_PLACES": "4",
     "SEED_MODEL": "505",

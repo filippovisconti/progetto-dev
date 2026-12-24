@@ -76,7 +76,14 @@ def esempi_per_rilevatore() -> list[Allarme]:
             "2.2.2.2",
             "rA",
             9.75,
-            {"n_parametri": 3, "n_caratteri": 120, "parametri": ["id", "q"]},
+            {
+                "n_parametri": 3,
+                "n_caratteri": 120,
+                "parametri": ["id", "q"],
+                "carattere_piu_raro": "%",
+                "parametro_piu_raro": "q",
+                "contributo": 2.5,
+            },
             {"alfa_smoothing": 0.001, "percentile_val": 99.5, "n_parametri_train": 2, "soglia": 4.0},
         ),
         allarme(
@@ -128,10 +135,11 @@ def esempi_per_rilevatore() -> list[Allarme]:
             "rI",
             7.25,
             {
-                "p_payload": 0.002,
+                "p_payload": 0.001,
                 "p_progressione": 0.2,
                 "p_rate": 0.9,
-                "p_fuso": 0.0001,
+                "p_min": 0.001,
+                "p_fuso": 0.003,
                 "componente": "payload",
                 "score_payload": 3.0,
                 "secondi_in_ingresso": 99,
@@ -139,10 +147,10 @@ def esempi_per_rilevatore() -> list[Allarme]:
                 "parametri": ["q"],
             },
             {
-                "metodo": "min-p",
+                "metodo": "min-p Bonferroni",
                 "n_val": 1000,
                 "percentile_val": 99.5,
-                "alpha": 0.0085,
+                "alpha": 0.005,
                 "soglia": 0.5,
             },
         ),
@@ -195,11 +203,62 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertIn("finestra", campi_c["richiesta"])
 
         campi_i = spiegazione.spiega_allarme(casi["ibrido"], "POST /search")
-        self.assertIn("p_payload=0.0020", campi_i["feature"])
-        self.assertIn("p_fuso=0.0001", campi_i["feature"])
-        self.assertIn("alpha=0.0085", campi_i["riferimento_normale"])
+        self.assertIn("p_payload=0.0010", campi_i["feature"])
+        self.assertIn("p_fuso=0.0030", campi_i["feature"])
+        self.assertIn("alpha=0.0050", campi_i["riferimento_normale"])
         self.assertNotIn("p_rate", campi_i["feature"])
         self.assertIn("soglia alpha", campi_i["frase"])
+
+    def test_ibrido_finestra_spiegato_come_finestra(self) -> None:
+        fine = BASE + timedelta(seconds=60)
+        allarme_caso = allarme(
+            "ibrido",
+            "finestra",
+            60,
+            "2.2.2.2",
+            "",
+            0.8,
+            {
+                "p_progressione": 0.001,
+                "p_rate": 0.2,
+                "p_min": 0.001,
+                "p_fuso": 0.003,
+                "componente": "progressione",
+                "secondi_in_ingresso": 12.0,
+                "tasso_deviante": 0.0,
+            },
+            {
+                "metodo": "min-p Bonferroni",
+                "n_val": 1000,
+                "percentile_val": 99.5,
+                "alpha": 0.005,
+                "soglia": 5.2983,
+            },
+            inizio=fine - timedelta(seconds=60),
+            fine=fine,
+        )
+        campi = spiegazione.spiega_allarme(allarme_caso)
+        self.assertIn("finestra", campi["richiesta"])
+        self.assertIn("finestra", campi["frase"])
+        self.assertIn("p_fuso=0.0030", campi["feature"])
+        self.assertIn("alpha=0.0050", campi["riferimento_normale"])
+
+    def test_a_cita_carattere_e_parametro_piu_raro(self) -> None:
+        casi = {a.tentativo: a for a in esempi_per_rilevatore()}
+        campi_a = spiegazione.spiega_allarme(casi["A"], "GET /x")
+        self.assertIn("carattere «%»", campi_a["frase"])
+        self.assertIn("parametro q", campi_a["frase"])
+        self.assertIn("è il più raro", campi_a["frase"])
+        # Con n_parametri anomalo il campo feature elenca solo le anomalie.
+        self.assertNotIn("carattere_piu_raro", campi_a["feature"])
+
+        # Senza riferimenti normali, il campo feature elenca anche il raro.
+        non_anomalo = replace(casi["A"], valori_normali={})
+        campi_normale = spiegazione.spiega_allarme(non_anomalo, "GET /x")
+        self.assertIn("carattere_piu_raro=%", campi_normale["feature"])
+        self.assertIn("parametro_piu_raro=q", campi_normale["feature"])
+        self.assertIn("contributo=2.50", campi_normale["feature"])
+        self.assertIn("carattere «%»", campi_normale["frase"])
 
     def test_ogni_allarme_confronta_col_riferimento(self) -> None:
         for allarme_caso in esempi_per_rilevatore():

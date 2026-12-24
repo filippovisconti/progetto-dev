@@ -46,11 +46,12 @@ def addestra(train: list[dict[str, Any]], config: dict[str, str]) -> dict[str, A
 
 def score_evento(
     modello: dict[str, Any], evento: dict[str, Any], config: dict[str, str]
-) -> tuple[float, list[tuple[str, str]]]:
-    """Score di un evento e coppie parametro-valore usate per spiegarlo."""
+) -> tuple[float, list[tuple[str, str]], dict[str, Any]]:
+    """Score, coppie parametro-valore e carattere/parametro a maggior contributo."""
     coppie = parametri_evento(evento)
     alpha = float(modello["alpha"])
     totale = 0.0
+    migliore: tuple[float, str, str] | None = None
     for chiave, valore in coppie:
         counter, denom = modello["modelli"].get(
             chiave,
@@ -58,8 +59,20 @@ def score_evento(
         )
         for carattere in valore:
             # Log-verosimiglianza negativa: più un carattere è raro, più cresce.
-            totale -= math.log((counter.get(carattere, 0) + alpha) / denom)
-    return arrotonda_score(totale, config), coppie
+            contributo = -math.log((counter.get(carattere, 0) + alpha) / denom)
+            totale += contributo
+            # Parità risolte in ordine lessicografico: scelta deterministica.
+            if migliore is None or contributo > migliore[0] or (
+                contributo == migliore[0]
+                and (carattere, chiave) < (migliore[1], migliore[2])
+            ):
+                migliore = (contributo, carattere, chiave)
+    dettaglio = {
+        "carattere_piu_raro": migliore[1] if migliore else "",
+        "parametro_piu_raro": migliore[2] if migliore else "",
+        "contributo": arrotonda_score(migliore[0], config) if migliore else 0.0,
+    }
+    return arrotonda_score(totale, config), coppie, dettaglio
 
 
 def _allarme_evento(
@@ -68,7 +81,7 @@ def _allarme_evento(
     config: dict[str, str],
 ) -> Allarme:
     """Costruisce l'allarme (non ancora filtrato da soglia) per un evento."""
-    valore, coppie = score_evento(modello, evento, config)
+    valore, coppie, dettaglio = score_evento(modello, evento, config)
     chiavi = sorted({chiave for chiave, _ in coppie})
     return Allarme(
         tentativo="A",
@@ -81,6 +94,7 @@ def _allarme_evento(
             "n_parametri": len(coppie),
             "n_caratteri": sum(len(valore) for _, valore in coppie),
             "parametri": chiavi,
+            **dettaglio,
         },
         valori_normali={
             "alfa_smoothing": float(modello["alpha"]),
