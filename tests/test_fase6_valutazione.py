@@ -872,6 +872,7 @@ class TestIntegrazioneD28(unittest.TestCase):
 
         self._scrivi_run("train", normali("train"), timedelta(hours=1))
         self._scrivi_run("val", normali("val"), timedelta(hours=1))
+        uri = "/login?q=" + "a" * 40
         for run in ("test1", "test2"):
             righe = normali(run)
             episodi: list[dict[str, str]] = []
@@ -898,13 +899,13 @@ class TestIntegrazioneD28(unittest.TestCase):
                 )
                 episodi.append(ep)
                 ts = BASE + timedelta(seconds=inizio + 10)
-                righe.append(self._linea(ts, f"{run}-{id_ep}", ip, ua, "/login?q=" + "a" * 40))
+                righe.append(self._linea(ts, f"{run}-{id_ep}", ip, ua, uri))
                 richieste.append(
                     {
                         "timestamp_utc": self._stamp(ts),
                         "ip": ip,
                         "metodo": "GET",
-                        "path": "/login",
+                        "path": uri,
                         "user_agent": ua,
                     }
                 )
@@ -914,7 +915,7 @@ class TestIntegrazioneD28(unittest.TestCase):
         ep_ch = episodio("ch-1", "10.55.3.1", 500, 550, difficolta="challenge", run="challenge")
         ts_ch = BASE + timedelta(seconds=510)
         righe_ch = normali("challenge", 10) + [
-            self._linea(ts_ch, "ch-1", "10.55.3.1", ep_ch["user_agent"], "/login?q=" + "a" * 40)
+            self._linea(ts_ch, "ch-1", "10.55.3.1", ep_ch["user_agent"], uri)
         ]
         self._scrivi_run("challenge", righe_ch, timedelta(minutes=15))
         self._scrivi_registri(
@@ -925,7 +926,7 @@ class TestIntegrazioneD28(unittest.TestCase):
                     "timestamp_utc": self._stamp(ts_ch),
                     "ip": "10.55.3.1",
                     "metodo": "GET",
-                    "path": "/login",
+                    "path": uri,
                     "user_agent": ep_ch["user_agent"],
                 }
             ],
@@ -1097,6 +1098,22 @@ class TestIntegrazioneD28(unittest.TestCase):
             ),
             2,
         )
+
+    def test_carica_contesto_preserva_query_nel_path(self) -> None:
+        self._costruisci()
+        contesto = carica_contesto("test1", self.root, self.config)
+        self.assertTrue(all("?q=" in richiesta.path for richiesta in contesto.richieste))
+
+    def test_registro_richieste_query_diversa_errore(self) -> None:
+        self._costruisci()
+
+        def cambia_query(righe: list[dict[str, str]]) -> list[dict[str, str]]:
+            righe[0]["path"] = "/login?q=altra"
+            return righe
+
+        self._riscrivi_richieste("test1", cambia_query)
+        with self.assertRaisesRegex(ValueError, "incoerente"):
+            carica_contesto("test1", self.root, self.config)
 
     def test_duplicato_artificiale_molteplicita_diversa_errore(self) -> None:
         self._costruisci()

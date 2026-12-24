@@ -136,7 +136,8 @@ def _costruisci_richieste_attacco(
             continue
         timestamp = evento["timestamp_utc"]
         ip = str(evento["ip"])
-        path = str(evento.get("path", ""))
+        # Il registro salva uri completa (path+query): stessa chiave del log.
+        path = str(evento.get("raw_uri") or evento.get("path", ""))
         if ip != str(episodio["ip_attaccante"]):
             raise ValueError(
                 f"valutazione: richiesta d'attacco con IP {ip!r} diverso da "

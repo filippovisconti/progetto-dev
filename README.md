@@ -5,7 +5,7 @@ campagna di attacco dal container `attacker`. Il dataset deterministico alimenta
 rilevatori `T0`, `A` e `ibrido` valutati con la metrica a incidenti
 D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
 scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
-[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-24): codice pronto per sanity e run ufficiali v5; dati e risultati v4 provvisori e non validi dopo P0/P1.
+[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-24): sanity `dev` da 5 minuti superate su `test1` e `challenge`; codice pronto per le run ufficiali v5, dai cui dati dipendono tabelle, impronte e PDF finali. Dati e risultati v4 provvisori e non validi dopo P0/P1.
 
 ## Requisiti e ambiente
 
@@ -24,7 +24,7 @@ scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
   confronto Nginx, configurazione).
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`,
   `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
-- `tests/` — suite `unittest` (152 test definiti, skip condizionali se mancano
+- `tests/` — suite `unittest` (154 test definiti, skip condizionali se mancano
   `matplotlib` o il dataset locale).
 - `config.env`/`config.esperimento.env`/`src/impostazioni.py`: vedi «Configurazione».
 - `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`,
@@ -153,7 +153,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ruff check .
 ```
 
-Sono definiti 152 test; gli skip condizionali coprono librerie locali assenti o dataset
+Sono definiti 154 test; gli skip condizionali coprono librerie locali assenti o dataset
 per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
 ### 8. Relazione e PDF
