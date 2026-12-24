@@ -12,6 +12,10 @@ Fonti: NIST/SEMATECH e-Handbook of Statistical Methods, sezione su location and 
 Mediana dei valori assoluti degli scostamenti dalla mediana: $\mathrm{MAD} = \operatorname{mediana}(|x_i - \operatorname{mediana}(x)|)$. È una misura robusta di dispersione: non dipende dalla media né dalla varianza e regge la presenza di code lunghe. Nel Tentativo 0 confronta la lunghezza dell'URI con mediana e MAD del traffico normale.
 Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; NIST/SEMATECH, *e-Handbook*, misure di scala robusta <https://www.itl.nist.gov/div898/handbook/>.
 
+### z modificato (modified z-score)
+Punteggio robusto che normalizza lo scostamento dalla mediana con la MAD: $z_{\mathrm{rob}} = 0{,}6745\,(x-\operatorname{mediana}(x))/\mathrm{MAD}$. Il fattore porta la MAD sulla scala della deviazione standard gaussiana; il riferimento classico è $|z_{\mathrm{rob}}|>3{,}5$. Nel componente tasso dell'ibrido si usa questa normalizzazione causale e unilaterale (con floor sulla scala), mentre la soglia operativa resta calibrata empiricamente sul percentile di validazione.
+Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; Chio e Freeman (2018), cap. 3; materiale del corso `ch03-lab/02_statistical_metrics.py`.
+
 ### Media, varianza e deviazione standard
 La media è la somma dei valori divisa per il loro numero; la varianza è la media degli scostamenti quadratici dalla media e la deviazione standard è la sua radice quadrata. Sono stimatori efficienti per distribuzioni simmetriche, ma sensibili ai valori estremi e alle code lunghe; per questo il progetto preferisce mediana e MAD quando il normale ha una coda lunga.
 Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>; Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>.
@@ -70,9 +74,9 @@ Fonti: Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hin
 Sistema che impara una rappresentazione del traffico normale e segnala come anomale le richieste o le finestre che se ne discostano, senza vedere esempi d'attacco in addestramento. Il punteggio di anomalia cresce con lo scostamento; una soglia lo trasforma in allarme.
 Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <https://doi.org/10.1145/1541880.1541882>.
 
-### Tentativi 0, A, B, C e ibrido
-Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. Il Tentativo B applica un Isolation Forest a feature aggregate per IP in finestre temporali. Il Tentativo C apprende endpoint interni, ordine e progressione delle sessioni. L'ibrido combina payload di A, progressione di C e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, mediante p-value empirici e correzione di Bonferroni; payload allarma per richiesta, progressione e rate una volta per finestra/IP.
-Fonti: progetto, `PLAN.md` (D25) e moduli `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/tentativo_b_iforest.py`, `src/tentativo_c_sequenze.py`, `src/tentativo_ibrido.py`.
+### Rilevatori 0, A e ibrido
+Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. L'ibrido combina payload di A, progressione delle sessioni e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, mediante p-value empirici e correzione di Bonferroni; payload allarma per richiesta, progressione e rate una volta per finestra/IP.
+Fonti: progetto, `PLAN.md` (D25) e moduli `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/progressione.py`, `src/tentativo_ibrido.py`.
 
 ### Distribuzione dei caratteri (Tentativo A)
 Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il Tentativo A apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
@@ -86,12 +90,8 @@ Fonti: Dietterich (2000), *Ensemble Methods in Machine Learning*, DOI <https://d
 Suddivisione dei dati in tre insiemi distinti: il training serve a stimare il modello, la validazione a calibrare soglie e percentili e a scegliere il punto operativo, il test a misurare una sola volta l'esito. Tenere il test fuori da ogni scelta evita il data leakage e rende la stima onesta.
 Fonti: Hastie, Tibshirani e Friedman (2009), *The Elements of Statistical Learning*, DOI <https://doi.org/10.1007/978-0-387-84858-7>; scikit-learn, *Train and evaluate* <https://scikit-learn.org/stable/modules/model_evaluation.html>.
 
-### Isolation Forest
-Metodo di rilevamento di anomalie non parametrico che costruisce un insieme di alberi decisionali casuali: le osservazioni rare sono isolate dopo pochi tagli, quindi hanno punteggio di anomalia più alto. Nel progetto è usato come controprova di un approccio opaco e con seed fisso e un solo processo per il determinismo.
-Fonti: Liu, Ting e Zhou (2008), *Isolation Forest*, ICDM, DOI <https://doi.org/10.1109/ICDM.2008.17>; documentazione scikit-learn <https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html>.
-
-### Metodo non parametrico
-Metodo statistico che non assume una forma fissa per la distribuzione dei dati e stima il comportamento direttamente dal campione. L'Isolation Forest e i percentili empirici sono non parametrici; la loro validità dipende dalla rappresentatività del campione normale, non da una legge gaussiana.
+### Non parametrico
+Metodo statistico che non assume una forma fissa per la distribuzione dei dati e stima il comportamento direttamente dal campione. I percentili empirici usati dai rilevatori sono non parametrici; la loro validità dipende dalla rappresentatività del campione normale, non da una legge gaussiana.
 Fonti: Wasserman (2004), *All of Statistics*, DOI <https://doi.org/10.1007/978-0-387-21736-9>; NIST/SEMATECH e-Handbook <https://www.itl.nist.gov/div898/handbook/>.
 
 ### Feature (attributo)
@@ -102,17 +102,17 @@ Fonti: scikit-learn Glossary, *features* <https://scikit-learn.org/stable/glossa
 Intervallo di tempo scorrevole o fisso in cui sono aggregati gli eventi di un IP per calcolare feature di tasso, conteggio o progressione. Un allarme emesso su una finestra copre un episodio se la finestra si sovrappone alle richieste dell'episodio.
 Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `PLAN.md` (D25–D28) e `src/dataset.py`.
 
-### Progressione (Tentativo C)
-Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint interni del traffico normale. Valori anomali di progressione o path mai visti segnalano una deviazione di sequenza.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/progressione.py` e `src/tentativo_c_sequenze.py`.
+### Progressione (componente dell'ibrido)
+Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint interni del traffico normale. La sessione esce dall'ingresso dopo `PROGRESSIONE_MIN_INTERIOR` path interni distinti; secondi trascorsi in ingresso e numero di path interni distinti sono le feature confrontate con la soglia di validazione e il minimo richiesto.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/progressione.py`.
 
 ### Payload
 Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei parametri, query o corpo della richiesta. Nel Tentativo A e nell'ibrido il payload è valutato tramite la distribuzione dei caratteri dei valori dei parametri.
 Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
 ### Tasso deviante della finestra
-Componente dell'ibrido che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con mediana e MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, usando una scala almeno pari alla radice della mediana. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici.
-Fonti: progetto, `src/tentativo_ibrido.py` e `src/rilevatori_comuni.py`; mediana e MAD come sopra.
+Componente dell'ibrido che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza pre-registrata `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3): un p-value del rate è considerato solo se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, hanno p-value del rate sotto il livello di significatività; altrimenti il rate non contribuisce alla fusione min-p.
+Fonti: progetto, `src/tentativo_ibrido.py` e `src/rilevatori_comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
 
 ### Punteggio, soglia, percentile e calibrazione
 Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
@@ -127,12 +127,12 @@ Fase iniziale di avvio in cui il sistema, il generatore di carico o le cache non
 Fonti: Gregg (2013), *Systems Performance: Enterprise and the Cloud*, Prentice Hall; documentazione Locust <https://docs.locust.io/en/stable/>; implementazione in `src/dataset.py`.
 
 ### Data leakage (fuga d'informazione)
-Uso in addestramento, selezione o calibrazione di informazioni provenienti dal test o dal futuro che il modello non avrebbe in esercizio; gonfia i risultati e rende la stima non riproducibile. Nel progetto soglie, percentili e scaler sono stimati solo su training o validazione, e il test non viene mai usato per ritoccare la soglia.
-Fonti: Kaufman et al. (2012), DOI <https://doi.org/10.1145/2382577.2382579>; scikit-learn, *Common pitfalls and recommended practices* <https://scikit-learn.org/stable/common_pitfalls.html>.
+Uso in addestramento, selezione o calibrazione di informazioni provenienti dal test o dal futuro che il modello non avrebbe in esercizio; gonfia i risultati e rende la stima non riproducibile. Nel progetto soglie, percentili e scaler sono stimati solo su training o validazione, e il test non viene mai usato per ritoccare la soglia; coerentemente, normalizzazioni e statistiche di scala si apprendono solo dal training e si applicano al test.
+Fonti: Kaufman et al. (2012), DOI <https://doi.org/10.1145/2382577.2382579>; scikit-learn, *Common pitfalls and recommended practices* <https://scikit-learn.org/stable/common_pitfalls.html>; Chio e Freeman (2018), cap. 3; `ch03-lab/cpu_windows.py`.
 
 ### Seed, determinismo e arrotondamento coerente
-Il seed (seme) è il valore iniziale di un generatore pseudo-casuale: fissarlo rende ripetibile la sequenza di numeri estratti. Il determinismo garantisce che gli stessi dati e parametri producano sempre lo stesso risultato, indipendentemente dalla macchina. L'ordinamento esplicito degli eventi per istante e identificatore, il numero fisso di processi e l'arrotondamento a un numero fisso di decimali eliminano fonti di variabilità. Nel progetto i seed sono in `config.env` e il modello isolante usa un solo processo.
-Fonti: documentazione Python `random` <https://docs.python.org/3/library/random.html>; documentazione NumPy Random <https://numpy.org/doc/stable/reference/random/index.html>; documentazione scikit-learn su `random_state` <https://scikit-learn.org/stable/glossary.html>.
+Il seed (seme) è il valore iniziale di un generatore pseudo-casuale: fissarlo rende ripetibile la sequenza di numeri estratti. Il determinismo garantisce che gli stessi dati e parametri producano sempre lo stesso risultato, indipendentemente dalla macchina. L'ordinamento esplicito degli eventi per istante e identificatore e l'arrotondamento a un numero fisso di decimali eliminano fonti di variabilità. Nel progetto i seed sono in `config.env`.
+Fonti: documentazione Python `random` <https://docs.python.org/3/library/random.html>; documentazione NumPy Random <https://numpy.org/doc/stable/reference/random/index.html>.
 
 ### UTC
 Tempo universale coordinato, riferimento temporale privo di fuso e ora legale usato per confrontare istanti tra host e tra run. Nel log ogni richiesta porta l'istante in UTC.
@@ -208,10 +208,6 @@ Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; im
 Curva che riporta il recall per episodio al variare del punto operativo (percentile di soglia) e del corrispondente tasso di falsi incidenti per ora. Mostra il compromesso tra copertura degli attacchi e rumore e permette di leggere il punto scelto sulla validazione rispetto ai punti vicini.
 Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>; `PLAN.md` (D28).
 
-### Ablazione
-Prova che rimuove o isola un componente di un sistema per misurarne il contributo. Nel progetto B e C sono componenti e ablazioni: mostrano quali segnali servono e quanto costa in spiegabilità un modello opaco.
-Fonti: scikit-learn, documentazione e linee guida sulla valutazione dei modelli <https://scikit-learn.org/stable/modules/model_evaluation.html>; `PLAN.md` (D25).
-
 ## Infrastruttura e traffico
 
 ### Laboratorio chiuso e isolato
@@ -271,7 +267,7 @@ Dati generati da un modello o da un simulatore invece che osservati in un ambien
 Fonti: Raghunathan (2021), *Synthetic Data*, DOI <https://doi.org/10.1146/annurev-statistics-040720-031848>.
 
 ### Sessione
-Una sequenza di richieste correlate di un utente o di un attaccante nel tempo. Il Tentativo C usa la progressione nella sessione e la finestra temporale per aggregare richieste dello stesso IP.
+Una sequenza di richieste correlate di un utente o di un attaccante nel tempo. Il componente di progressione usa la sequenza nella sessione e la finestra temporale per aggregare richieste dello stesso IP.
 Fonti: OWASP Session Management Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html>; RFC 6265, *HTTP State Management Mechanism*, DOI <https://doi.org/10.17487/RFC6265>; `PLAN.md`.
 
 ### OWASP Juice Shop
@@ -347,12 +343,8 @@ Le challenge sono scenari d'attacco aggiuntivi lato server, separati dalla matri
 Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `PLAN.md`.
 
 ### Spiegazione degli allarmi e triage
-La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il Tentativo A individua anche il carattere e il parametro a maggior contributo. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
+La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il Tentativo A individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
 Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `PLAN.md`; `src/spiegazione.py`.
-
-### Modello opaco (scatola nera) e spiegabilità
-Un modello opaco produce una decisione senza che l'osservatore possa ispezionarne direttamente il motivo; la spiegabilità è la capacità di ricondurre la decisione a dati e regole comprensibili. Nel progetto l'Isolation Forest è la controprova opaca, mentre l'ibrido e la spiegazione conservano i p-value e il componente che ha fatto scattare l'allarme.
-Fonti: Guidotti et al. (2018), *A Survey of Methods for Explaining Black Box Models*, DOI <https://doi.org/10.1145/3236009>; `PLAN.md`.
 
 ### Audit
 Verifica documentata e ricostruibile che gli eventi e le decisioni di un sistema rispettino regole e criteri dichiarati. Gli esempi di allarme sono prodotti per triage e audit: mostrano la decisione e i valori che l'hanno determinata.
@@ -401,7 +393,7 @@ File prodotti dalla campagna: il registro degli attacchi elenca gli episodi con 
 Fonti: `PLAN.md` (D27); `src/attacchi/campagna.py`; `src/valutazione/caricamento.py`.
 
 ### Riproducibilità
-Capacità di ottenere gli stessi risultati, o risultati compatibili entro l'incertezza dichiarata, a partire dagli stessi dati, configurazione e codice su macchine diverse. Nel progetto vi contribuiscono la release con impronte, i seed fissi, l'ordinamento deterministico, il singolo processo del modello isolante e l'arrotondamento coerente; l'emulazione e i container restano limiti dichiarati.
+Capacità di ottenere gli stessi risultati, o risultati compatibili entro l'incertezza dichiarata, a partire dagli stessi dati, configurazione e codice su macchine diverse. Nel progetto vi contribuiscono la release con impronte, i seed fissi, l'ordinamento deterministico e l'arrotondamento coerente; l'emulazione e i container restano limiti dichiarati.
 Fonti: Association for Computing Machinery, *Artifact Review and Badging* <https://www.acm.org/publications/policies/artifact-review-and-badging-current>; NIST FIPS 180-4, DOI <https://doi.org/10.6028/NIST.FIPS.180-4>; `PLAN.md`.
 
 ### README e repository Git
@@ -415,13 +407,13 @@ Le fonti citate nelle singole voci sono verificabili ai collegamenti indicati; s
 - Axelsson, S. (2000). The Base-Rate Fallacy and the Difficulty of Intrusion Detection. *ACM Transactions on Information and System Security* 3(3). DOI <https://doi.org/10.1145/357830.357849>.
 - Bland, J. M., Altman, D. G. (1995). Multiple significance tests: the Bonferroni method. *BMJ* 310(6973). DOI <https://doi.org/10.1136/bmj.310.6973.170>.
 - Chandola, V., Banerjee, A., Kumar, V. (2009). Anomaly Detection: A Survey. *ACM Computing Surveys* 41(3). DOI <https://doi.org/10.1145/1541880.1541882>.
+- Chio, C., Freeman, D. (2018). *Machine Learning and Security: Protecting Systems with Data and Algorithms*. O'Reilly Media (cap. 3 e materiale del corso `ch03-lab/`).
 - Davison, A. C., Hinkley, D. V. (1997). *Bootstrap Methods and their Application*. Cambridge University Press. DOI <https://doi.org/10.1017/CBO9780511802843>.
 - Efron, B. (1979). Bootstrap Methods: Another Look at the Jackknife. *The Annals of Statistics* 7(1). DOI <https://doi.org/10.1214/aos/1176344552>.
 - Fawcett, T. (2006). An introduction to ROC analysis. *Pattern Recognition Letters* 27(8). DOI <https://doi.org/10.1016/j.patrec.2005.10.010>.
 - Fisher, R. A. (1932). *Statistical Methods for Research Workers*. Oliver & Boyd. <https://psychclassics.yorku.ca/Fisher/Methods/>.
 - Kaufman, S., Rosset, S., Perlich, C., Stitelman, O. (2012). Leakage in Data Mining: Formulation, Detection, and Avoidance. *ACM Transactions on Knowledge Discovery from Data* 6(4). DOI <https://doi.org/10.1145/2382577.2382579>.
 - Leys, C., Ley, C., Klein, O., Bernard, P., Licata, L. (2013). Detecting outliers: Do not use standard deviation around the mean, use absolute deviation around the median. *Journal of Experimental Social Psychology* 49(4). DOI <https://doi.org/10.1016/j.jesp.2013.03.013>.
-- Liu, F. T., Ting, K. M., Zhou, Z.-H. (2008). Isolation Forest. *IEEE ICDM*. DOI <https://doi.org/10.1109/ICDM.2008.17>.
 - North, B. V., Curtis, D., Sham, P. C. (2002). A note on the calculation of empirical P values from Monte Carlo procedures. *American Journal of Human Genetics* 71(2). DOI <https://doi.org/10.1086/341527>.
 - Phipson, B., Smyth, G. K. (2010). Permutation P-values should never be zero. *Statistical Applications in Genetics and Molecular Biology* 9(1). DOI <https://doi.org/10.2202/1544-6115.1585>.
 - Šidák, Z. (1967). Rectangular Confidence Regions for the Means of Multivariate Normal Distributions. *Journal of the American Statistical Association* 62(318). DOI <https://doi.org/10.1080/01621459.1967.10482935>.

@@ -25,15 +25,13 @@ Gli attacchi coprono quattro famiglie (injection, accesso e IDOR, autenticazione
 
 # Rilevatori
 
-Tutti i rilevatori si addestrano sul solo normale di training, calibrano soglie e percentili su training o validazione (mai sul test), non usano IP né user-agent come feature e ordinano gli eventi deterministicamente; l'Isolation Forest usa seed fisso e un solo processo per restare identica tra macchine.
+Tutti i rilevatori si addestrano sul solo normale di training, calibrano soglie e percentili su training o validazione (mai sul test), apprendono normalizzazioni e statistiche di scala solo dal training, non usano IP né user-agent come feature e ordinano gli eventi deterministicamente.
 
 Il Tentativo 0 (T0) riprende il modello sulla lunghezza degli attributi proposto nell'articolo di riferimento: confronta la lunghezza dell'URI con mediana e MAD (deviazione assoluta mediana) del normale, senza tarare la soglia sulla validazione. Mediana e MAD evitano media e deviazione standard perché la coda lunga di richieste con query e path lunghi trascinerebbe media e varianza; il compromesso è una regola rigida, sensibile solo ad attacchi che allungano molto la richiesta.
 
 Il Tentativo A riprende il modello sulla distribuzione dei caratteri: impara dal normale la distribuzione dei caratteri dei valori dei parametri e misura il suo scostamento. Con T0 copre l'approccio per richiesta, forte su injection e autenticazione, cieco su minacce che non alterano i caratteri.
 
-Il Tentativo B usa un Isolation Forest (alberi che isolano osservazioni rare) su feature aggregate per IP in finestre temporali: modello non parametrico, controprova opaca senza omologo diretto nell'articolo di riferimento. Il Tentativo C (sequenze) impara dal normale quali endpoint interni si visitano e in che ordine, vicino a presenza, ordine e sequenza degli attributi; la progressione misura quanto una sessione resti in ingresso senza raggiungere gli endpoint attesi, e i path mai visti segnalano deviazioni. B e C restano componenti e ablazioni: mostrano i segnali utili e il costo di spiegabilità dell'opaco.
-
-L'ibrido combina payload di A, progressione di C e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, come i modelli eterogenei dell'articolo di riferimento. Scale diverse e dipendenza fra i componenti vietano il metodo di Fisher per combinare p-value, che assume indipendenza e somma le evidenze; si usano p-value empirici (proporzione di valori normali almeno così estremi, con correzione +1) calibrati solo sulla validazione, combinati mediante il minimo dei p-value e la correzione di Bonferroni per confronti multipli, valida anche con componenti dipendenti. Payload allarma per richiesta; progressione e tasso emettono un solo allarme per finestra/IP e conservano i tre p-value, quindi restano spiegabili.
+L'ibrido combina payload di A, progressione delle sessioni e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, come i modelli eterogenei dell'articolo di riferimento. Scale diverse e dipendenza fra i componenti vietano il metodo di Fisher per combinare p-value, che assume indipendenza e somma le evidenze; si usano p-value empirici (proporzione di valori normali almeno così estremi, con correzione +1) calibrati solo sulla validazione, combinati mediante il minimo dei p-value e la correzione di Bonferroni per confronti multipli, valida anche con componenti dipendenti. Payload allarma per richiesta; progressione e tasso emettono un solo allarme per finestra/IP e conservano i tre p-value, quindi restano spiegabili. Il tasso usa una mediana/MAD mobile causale espressa come z modificato (0,6745 × scarto / scala) e una persistenza pre-registrata (2 finestre anomale su 3 attive) prima della fusione min-p, ispirate a Chio e Freeman (2018, cap. 3) e al laboratorio del corso.
 
 # Valutazione
 
@@ -53,7 +51,7 @@ La tabella di confronto raccoglie matrice rilevatori per difficoltà, dettaglio 
 
 # Spiegazione degli allarmi
 
-Perché fidarsi di un allarme? Un generatore dedicato produce per ogni allarme istante UTC, IP, richiesta o finestra, feature contribuenti, valori normali di riferimento, soglia e una frase in italiano. È deterministico e non legge i registri: riceve l'allarme e i valori calcolati dai rilevatori. T0 si spiega con lo scostamento della lunghezza da mediana e MAD, A con il parametro e il carattere a maggior contributo, l'ibrido con i tre p-value e il componente che lo ha fatto scattare fra payload, progressione e tasso deviante.
+Perché fidarsi di un allarme? Un generatore dedicato produce per ogni allarme istante UTC, IP, richiesta o finestra, feature contribuenti, valori normali di riferimento, soglia e una frase in italiano. È deterministico e non legge i registri: riceve l'allarme e i valori calcolati dai rilevatori. T0 si spiega con lo scostamento della lunghezza da mediana e MAD, A con il parametro e il carattere a maggior contributo, l'ibrido con i tre p-value e il componente dominante fra payload, progressione e tasso deviante; gli esempi mostrano anche i tre allarmi con punteggio più alto.
 
 <!-- TABELLA: results/allarmi_esempi.md -->
 
@@ -65,7 +63,7 @@ Il laboratorio è unico e sintetico; la copertura si ferma ai log del proxy Ngin
 
 # Riproducibilità
 
-L'esperimento si rigenera senza rieseguire traffico e attacchi. Log, manifest delle run, registri e impronte di integrità sono in una release; la rigenerazione scarica i dati, verifica le impronte ed esegue rilevatori, valutazione, tabelle, spiegazioni e compilazione. Seed, durate, soglie e percorsi stanno in configurazione e nei valori predefiniti dei moduli Python; ordinamento deterministico, seed fisso del modello isolante, singolo processo e decimali fissi rendono i risultati confrontabili tra macchine.
+L'esperimento si rigenera senza rieseguire traffico e attacchi. Log, manifest delle run, registri e impronte di integrità sono in una release; la rigenerazione scarica i dati, verifica le impronte ed esegue rilevatori, valutazione, tabelle, spiegazioni e compilazione. Seed, durate, soglie e percorsi stanno in configurazione e nei valori predefiniti dei moduli Python; ordinamento deterministico, seed fissi e decimali fissi rendono i risultati confrontabili tra macchine.
 
 # Appendici
 
@@ -74,5 +72,6 @@ Comandi di rigenerazione, parametri di configurazione e dettagli operativi sono 
 # Riferimenti
 
 - Kruegel e Vigna, *Anomaly Detection of Web-based Attacks*, 2003.
+- Chio e Freeman, *Machine Learning and Security*, O'Reilly, 2018 (cap. 3) e materiale `ch03-lab`.
 - Glossario dei termini tecnici e fonti: `DEFINIZIONI.md`.
 - Repository del progetto: `PLAN.md`, `config.env`, `docs/log_fasi.md`.

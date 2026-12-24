@@ -2,10 +2,10 @@
 
 Laboratorio didattico isolato con OWASP Juice Shop dietro Nginx, traffico Locust e una
 campagna di attacco dal container `attacker`. Il dataset deterministico alimenta i
-rilevatori (`T0`, `A`, `B`, `C-progressione`, `ibrido`) valutati con la metrica a incidenti
+rilevatori `T0`, `A` e `ibrido` valutati con la metrica a incidenti
 D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
 scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
-[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale: run v4 concluse il 2026-12-23 06:21 UTC.
+[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-24): codice pronto per sanity e run ufficiali v5; dati e risultati v4 provvisori e non validi dopo P0/P1.
 
 ## Requisiti e ambiente
 
@@ -24,8 +24,8 @@ scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
   confronto Nginx, configurazione).
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`,
   `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
-- `tests/` — suite `unittest` (108 test definiti, skip condizionali se mancano
-  `scikit-learn`, `matplotlib` o il dataset locale).
+- `tests/` — suite `unittest` (152 test definiti, skip condizionali se mancano
+  `matplotlib` o il dataset locale).
 - `config.env`/`config.esperimento.env`/`src/impostazioni.py`: vedi «Configurazione».
 - `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`,
   `docker-compose.yml`, `nginx/`, `rigenera.sh`, `dati.sha256`, `requirements.txt`.
@@ -33,6 +33,7 @@ scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
   `results/relazione.pdf` sono generati e non versionati.
 - `DEFINIZIONI.md` — glossario in italiano dei termini tecnici con fonti esterne;
   `docs/relazione_stile.tex` — stile LaTeX del PDF (frontespizio, indice, A4).
+- `backup_b_c.md` — archivio storico dei Tentativi B e C rimossi dal progetto attivo.
 
 ## Configurazione
 
@@ -72,7 +73,7 @@ bash scripts/01_genera_traffico.sh challenge
 RUN_PROFILE=dev RUN_DURATION=1m bash scripts/01_genera_traffico.sh test1
 ```
 
-La sequenza ufficiale v4 è `train -> val -> test1..3 -> challenge`. Ogni run apre lo stack,
+La sequenza ufficiale v5 è `train -> val -> test1..3 -> challenge`. Ogni run apre lo stack,
 tronca il log, lancia Locust headless, copia `data/<run>_nginx.log` e scrive
 `results/run_<run>.json`; un trap riporta lo stack allo stato iniziale anche su errore.
 I profili in `src/traffico/` includono rumore e variazioni per-richiesta.
@@ -87,7 +88,7 @@ bash scripts/02_attacchi.sh test1
 ```
 
 - `test1..3`: matrice 4 famiglie × 3 difficoltà × 3 episodi/cella = 36 varianti uniche
-  per run, con mutazioni deterministiche e variazioni per-richiesta (v4).
+  per run, con mutazioni deterministiche e variazioni per-richiesta (v5).
 - `challenge`: le 24 challenge server-side di Juice Shop.
 - Ogni richiesta usa solo `TARGET_URL` sulla rete interna, l'UA `cyberai-attack/<run>/<id>`
   e un IP del pool unico `10.55.0.0/16` via `X-Forwarded-For`.
@@ -152,7 +153,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ruff check .
 ```
 
-Sono definiti 108 test; gli skip condizionali coprono librerie locali assenti o dataset
+Sono definiti 152 test; gli skip condizionali coprono librerie locali assenti o dataset
 per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
 ### 8. Relazione e PDF

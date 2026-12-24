@@ -82,7 +82,7 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D9 | Sistema operativo del container | Non si usa l'immagine `chmod84/cyberai-lab:base`. Si copiano solo i pattern utili: utente non root `lab`, `tini` come init, directory `/work`. La base è Python 3.12 e contiene Jupyter, che il progetto non usa. |
 
-| D10 | Librerie di riferimento | Versioni esatte estratte dal freeze di `chmod84/cyberai-lab:base` e verificate per Python 3.13 su `linux/amd64` (T0.2): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scikit-learn==1.9.1`, `scipy==1.18.1` (più `requests==2.34.2` per `attacker`, vedi D12). |
+| D10 | Librerie di riferimento | Versioni esatte dal freeze di `chmod84/cyberai-lab:base` e verificate per Python 3.13 su `linux/amd64` (T0.2): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scipy==1.18.1` (più `requests==2.34.2` per `attacker`, vedi D12). |
 
 | D12 | Container di attacco unico | Un solo container `attacker` (`Dockerfile.attacker`), basato su `python:3.13-slim` (`linux/amd64`, stesso digest di D2), con `ffuf` `2.3.0` (SHA-256 `b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb`), `Nikto` `2.6.1` (commit `a40c7ab0d9ac84e25c2b8f6ffd9e093192be887e`), `sqlmap` `1.10.12`, `requests==2.34.2` e gli script Python di campagna (`campagna.py`). Il digest di `parrotsec/sqlmap` non serve più. Versioni e checksum stanno in `config.env` e sono passati come `build-arg`. |
 
@@ -104,13 +104,13 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D21 | Pool di IP dell'attaccante | La campagna usa più IP del pool unico (D26), scelti deterministicamente da `SEED_ATTACK`: un solo IP concentrerebbe tutte le richieste in un'unica finestra anomala, il pool distribuisce l'attacco su più chiavi di raggruppamento come farebbe un attaccante reale. |
 
-| D22 | Scelta del modello | La scelta avviene sul test (unico insieme con attacchi), dichiarata nei limiti. Falsi allarmi/ora = allarmi totali per ora di traffico normale (per richiesta nei Tentativi 0/A, per finestra e IP in B/C; granularità annotata in tabella). Tra i tentativi con falsi allarmi/ora ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto; spareggio su ritardo minore, poi spiegabilità; se nessuno rientra nel budget vince il falsi allarmi/ora più basso. `valutazione.py` emette le colonne `entro_budget` e `vincitore`. La metrica primaria è ridefinita in D28 (incidenti); FA/ora resta una colonna secondaria. |
+| D22 | Scelta del modello | La scelta avviene sul test (unico insieme con attacchi), dichiarata nei limiti. Falsi allarmi/ora = allarmi falsi per ora di traffico normale (per richiesta nei modelli per richiesta, per finestra e IP nei componenti a finestra). Tra i rilevatori con falsi allarmi/ora ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto; spareggio su ritardo minore, poi spiegabilità; se nessuno rientra nel budget vince il falsi allarmi/ora più basso. `valutazione.py` emette le colonne `entro_budget` e `vincitore`. La metrica primaria è ridefinita in D28 (incidenti); FA/ora resta una colonna secondaria. |
 
 | D23 | Esperimento di elusione (estensione facoltativa) | In standby finché il nucleo non è completo. Quando ripreso: `elusione.py` rigioca il log di validazione (solo normale) e inietta a ogni passo un numero crescente di richieste d'attacco con URI lungo, scalate da `ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi; confronta soglia media e mediana sulla lunghezza URI del Tentativo 0 ricalcolate su finestra scorrevole, senza nuove run Docker. |
 
 | D24 | Orchestrazione della run di test | `01_genera_traffico.sh test` possiede la finestra: avvia Locust, lancia `02_attacchi.sh` dopo `ATTACK_START_DELAY_*` misurato da `start_run_utc` e ferma tutto alla fine. |
 
-| D25 | Esperimento finale 3×3 | Tre rilevatori nella matrice principale: T0 (scarso), A (medio), ibrido (ottimo). B e C restano come componenti e ablation. Quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà (facile/media/difficile), 2–3 episodi per cella per run. Le 24 challenge Juice Shop sono un'appendice hard, fuori dalla matrice. |
+| D25 | Esperimento finale 3×3 | Tre rilevatori nella matrice principale: T0 (scarso), A (medio), ibrido (ottimo). Quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà (facile/media/difficile), 2–3 episodi per cella per run. Le 24 challenge Juice Shop sono un'appendice hard, fuori dalla matrice. |
 
 | D26 | Pool IP unico e realismo | Un solo pool `IP_POOL_CIDR=10.55.0.0/16` (circa 65k indirizzi); normali e attaccanti scelgono dallo stesso pool. Niente `ATTACKER_IP_PREFIX` nella valutazione. Gli IP d'attacco hanno storia benigna: facili/medi con una sequenza normale generata dalla campagna, difficili su un IP Locust con traffico normale in parallelo. La storia benigna usa gli stessi endpoint del traffico Locust; la run `dev` verifica che non produca allarmi. L'IP resta solo chiave di raggruppamento: nessuna feature è l'IP, il pool o la sua novità. `VERIFY_IP` è fuori dal pool (`192.0.2.10`, TEST-NET-1). |
 
@@ -148,7 +148,7 @@ Una sola build. Niente `docker buildx build --platform linux/amd64,linux/arm64`.
 
 | P3 | Ogni comando Docker dichiara la piattaforma: `docker build --platform linux/amd64`, `docker run --platform linux/amd64`. In `config.env` il valore è `PLATFORM=linux/amd64`, e gli script lo leggono da lì. |
 
-| P4 | Wheel Python: verifica su `linux/amd64` per Python 3.13 usando i tag `manylinux_2_27_x86_64` e `manylinux_2_28_x86_64` (`manylinux2014` non basta per `numpy==2.5.3`). Confermato in T0.2: `numpy`/`scikit-learn`/`scipy` pubblicano `2_27`/`2_28`, `pandas` pubblica `2_24`/`2_28`, `psutil` pubblica `manylinux2010`/`2_12`/`2_28`, `requests` pubblica `py3-none-any`. |
+| P4 | Wheel Python: verifica su `linux/amd64` per Python 3.13 usando i tag `manylinux_2_27_x86_64` e `manylinux_2_28_x86_64` (`manylinux2014` non basta per `numpy==2.5.3`). Confermato in T0.2: `numpy`/`scipy` pubblicano `2_27`/`2_28`, `pandas` pubblica `2_24`/`2_28`, `psutil` pubblica `manylinux2010`/`2_12`/`2_28`, `requests` pubblica `py3-none-any`. |
 
 | P5 | Script bash: solo costrutti portabili tra GNU (Linux) e BSD (macOS). Vietati: `sed -i` senza estensione, `date -d`, `readlink -f`, `stat -c`, `mapfile`, array associativi. Ogni logica non banale va in Python dentro il container. macOS ha bash 3.2 di default. |
 
@@ -178,7 +178,7 @@ Una sola build. Niente `docker buildx build --platform linux/amd64,linux/arm64`.
 
 | A2 | Verifica di `$request_body` | **Chiusa → T1.4 PASS.** Contro Juice Shop reale, 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; risposta 413 dal backend ma body loggato). Non serve `njs`: `$request_body` basta. | Agente, in T1.4 | Chiusa |
 
-| A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con Tentativo 0, A, B, C. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quinto rilevatore da confrontare. | Gruppo | Chiusa |
+| A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con T0, A e ibrido. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quarto rilevatore da confrontare. | Gruppo | Chiusa |
 
 | A4 | Durata run di addestramento e test | **Chiusa → D5/D29.** `train` 90m, `val` 180m, `test` 75m × 3, `challenge` 15m; `dev` ≤10m. | Gruppo | Chiusa |
 
@@ -227,9 +227,8 @@ progetto/
 │   ├── dataset.py             lettura dei log, finestre temporali, feature
 │   ├── tentativo0_soglia.py   base: soglia MAD sulla lunghezza della URI
 │   ├── tentativo_a_caratteri.py   modello di caratteri per parametro
-│   ├── tentativo_b_iforest.py     Isolation Forest su feature per IP e finestra
-│   ├── tentativo_c_sequenze.py    sequenza di endpoint per IP (slide 31-32)
-│   ├── tentativo_ibrido.py        payload + sequenza + rate, fusione min-p con Bonferroni (D25)
+│   ├── progressione.py            progressione delle sessioni (componente ibrido)
+│   ├── tentativo_ibrido.py        payload + progressione + rate, fusione min-p con Bonferroni (D25)
 │   ├── elusione.py            esperimento: aumento lento del traffico normale
 │   ├── valutazione.py         tabelle e figure
 │   ├── spiegazione.py         allarmi in linguaggio semplice
@@ -259,7 +258,7 @@ Ogni fase ha: obiettivo, compiti, file coinvolti, controllo di uscita. Un task s
 
 - **T0.1 [Chiuso]** Ricavato il digest del manifest `linux/amd64` di `bkimminich/juice-shop:v20.5.0`: `sha256:9a34691e6ea8fb401ec380cefa3fa1e56b492095a14fcda5ec319378768f1da0`. Registrato in `config.env`.
 
-- **T0.2 [Chiuso]** Verificati i wheel Python 3.13 per `linux/amd64` di tutte le librerie di `requirements.txt` (versioni esatte del freeze di `chmod84/cyberai-lab:base` più `requests`): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scikit-learn==1.9.1`, `scipy==1.18.1`, `requests==2.34.2`. Annotato in `docs/log_fasi.md`.
+- **T0.2 [Chiuso]** Verificati i wheel Python 3.13 per `linux/amd64` di tutte le librerie di `requirements.txt` (versioni esatte del freeze di `chmod84/cyberai-lab:base` più `requests`): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scipy==1.18.1`, `requests==2.34.2`. Annotato in `docs/log_fasi.md`.
 
 - **T0.3 [Chiuso]** Ricavati i digest del manifest `linux/amd64` e le versioni puntuali di: `python:3.13-slim` (`3.13.18`, `sha256:e123d49d...`), `nginx:1.27` (`1.27.5`, `sha256:fafd5f55...`, `ngx_http_js_module.so` presente), `locustio/locust:latest` (`2.48.0`, Python `3.14.10`, `sha256:9593f776...`). Registrati in `config.env`.
 
@@ -398,22 +397,21 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 **Controllo.** `scarica_dati.py` passa su un clone pulito. Una modifica di un byte in un file fa fallire lo script.
 
-### Fase 5: quattro tentativi a confronto
+### Fase 5: tre rilevatori a confronto
 
-**Obiettivo.** Confrontare quattro approcci con lo stesso protocollo.
+**Obiettivo.** Confrontare tre approcci con lo stesso protocollo.
 
 **Regole di protocollo, valide per tutti i tentativi.**
 - Soglie, percentili e scaler si calcolano solo su addestramento o validazione. Mai sul test.
 - Lo scaler si adatta solo sul training. Sul test si applica la stessa trasformazione.
-- **Esclusione metadati:** `ip` grezzo e `user_agent` non entrano mai come feature nei modelli; l'IP serve solo come chiave di raggruppamento (Tentativi B e C) e in fase di valutazione/spiegazione.
+- **Esclusione metadati:** `ip` grezzo e `user_agent` non entrano mai come feature nei modelli; l'IP serve solo come chiave di raggruppamento per i componenti a finestra e in fase di valutazione/spiegazione.
 - **Matching per singolo episodio (D27/D28):** ogni episodio forza un `User-Agent` univoco `cyberai-attack/<run>/<id_episodio>` su tutti gli strumenti e sulle richieste Python; per gli strumenti CLI un intercettore locale normalizza `User-Agent` e `X-Forwarded-For` prima di inoltrare verso Nginx. `campagna.py` scrive `data/registro_attacchi_<run>.csv` (episodi) e `data/registro_richieste_<run>.csv` (timestamp, IP, metodo, path, `User-Agent`) con una riga per ogni richiesta d'attacco, senza righe di fallback. Solo `valutazione.py` legge i registri; i rilevatori non usano `User-Agent` né registri. Il matching è per singolo episodio e per richiesta:
-  - **Tutti i tentativi (per richiesta o per finestra):** un allarme rileva `e` se copre almeno una richiesta d'attacco dell'episodio `e` (stesso IP di `e` per la richiesta o dentro la finestra): puntuale per T0/A/ibrido, sovrapposizione di finestra per B/C. Una richiesta è d'attacco se il suo `User-Agent` è quello dell'episodio; il registro richieste deve essere coerente con il log e serve come verifica di attribuzione, non introduce righe segnaposto. Nel matching per richiesta si usa il `request_id` del log; non si accetta la sola uguaglianza del timestamp. Niente prefisso `ATTACKER_IP_PREFIX`: l'IP è solo chiave di raggruppamento, mai feature.
+  - **Tutti i tentativi (per richiesta o per finestra):** un allarme rileva `e` se copre almeno una richiesta d'attacco dell'episodio `e` (stesso IP di `e` per la richiesta o dentro la finestra): puntuale per T0/A/payload, sovrapposizione di finestra per progressione/rate. Una richiesta è d'attacco se il suo `User-Agent` è quello dell'episodio; il registro richieste deve essere coerente con il log e serve come verifica di attribuzione, non introduce righe segnaposto. Nel matching per richiesta si usa il `request_id` del log; non si accetta la sola uguaglianza del timestamp. Niente prefisso `ATTACKER_IP_PREFIX`: l'IP è solo chiave di raggruppamento, mai feature.
   - **Ritardo di rilevamento:** per ogni episodio rilevato, `ritardo = primo_allarme - inizio_utc` (usando `timestamp_utc` per richiesta e `finestra_end` per finestra).
   - **Incidenti e falsi allarmi:** un incidente è un gruppo massimale di allarmi dello stesso IP con distanza ≤ `INCIDENT_GAP_SEC`; è vero se contiene almeno una richiesta d'attacco, altrimenti è un falso incidente. Falsi incidenti/ora è la metrica primaria di budget; falsi allarmi/ora resta una colonna secondaria di continuità con D22.
   - **Definizione degli IP:** normali e attaccanti scelgono dallo stesso `IP_POOL_CIDR`; nessun filtro per prefisso.
 - **Determinismo e stabilità numerica tra PC diversi:**
-  - I modelli deterministici (Tentativi 0, A, C) non usano casualità interna.
-  - Il Tentativo B (`IsolationForest`) imposta esplicitamente `random_state` letto da `config.env` e `n_jobs=1` (vietato `n_jobs=-1`, che introduce dipendenza dal numero di core dell'host).
+  - T0 e A non usano casualità interna; l'ibrido usa p-value empirici deterministici.
   - Vietato iterare su `set` non ordinati o fare `groupby` senza ordinamento deterministico esplicito prima del `fit` e dello `scoring`.
   - Micro-differenze in virgola mobile dovute a istruzioni SIMD diverse (es. AVX2 vs AVX-512, ordine di $10^{-15}$) sono gestite fissando il numero di decimali in fase di esportazione delle tabelle (2–4 cifre) e una regola deterministica di spareggio sulle soglie.
   - Il **costo di calcolo in secondi** (`T6.3`) dipende dalla CPU fisica (e dall'emulazione su macOS arm64): va riportato nella tabella di confronto, ma **escluso** dal controllo di uguaglianza esatta tra macchine diverse.
@@ -424,23 +422,21 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 - **Tentativo A, modello di caratteri per parametro.** Ispirato a Kruegel e Vigna (2003). Per ogni parametro si impara la distribuzione dei caratteri sul normale. Il punteggio è la log-verosimiglianza negativa.
 
-- **Tentativo B, Isolation Forest.** Feature per IP in finestre di 60 secondi: numero di richieste, quota di 4xx e 5xx, lunghezza media dei parametri, quota di caratteri speciali, entropia, numero di path distinti. Le soglie si scelgono sulla validazione.
+- **Progressione delle sessioni e tasso deviante.** La progressione impara dal training gli endpoint d'ingresso e i path interni; misura quanto una sessione resti in ingresso senza raggiungere gli endpoint attesi. Il tasso confronta il conteggio di richieste di una finestra con la storia precedente dello stesso IP. Entrambi sono componenti a finestra dell'ibrido.
 
-- **Tentativo C, sequenza di endpoint (slide 31-32 di `note su anomaly detection.md`).** Le slide indicano come flusso normale `POST /login → GET /a → /b → /c`, e segnalano ripetute GET di `/b` e `/c` senza `/login` o `/a` come indizio di bot, fuzzing o ricognizione. Su `train` si impara l'endpoint d'ingresso di ogni IP e l'insieme dei path normali; su ogni finestra/IP si contano gli endpoint interni visitati senza ingresso e i path mai visti. Nessun modello a n-grammi: deviazione dal piano originario approvata dall'utente per aderire alle slide del corso. Può trovare anche bot e automatismi.
-
-**Scelta finale.** Dalla tabella di confronto, con la regola di D22: tra i tentativi con falsi allarmi ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto, spareggio su ritardo minore e poi spiegabilità. Gli altri tentativi restano nella relazione come confronto. Il gruppo sceglie in base ai numeri, non alla preferenza per un approccio.
+**Scelta finale.** Dalla tabella di confronto, con la regola di D22: tra i rilevatori con falsi allarmi ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto, spareggio su ritardo minore e poi spiegabilità. Il gruppo sceglie in base ai numeri, non alla preferenza per un approccio.
 
 **Controllo.** Ogni tentativo produce le stesse metriche nella stessa forma. Le soglie non cambiano dopo aver visto il test.
 
 **Estensione grafici (approvata).** `src/sweep_parametri.py` varia un parametro alla volta (griglie `SWEEP_*` in `config.env`) su `train`/`val`/`test` fissi e scrive in `results/` un CSV e un PNG per coppia modulo/parametro, con falsi allarmi/ora e recall per episodio. `matplotlib==3.11.2` entra nei requirements; il tag temporaneo `cyberai-grafici:local` serve solo a non disturbare la run in corso e va rimosso a lavoro finito. Il nucleo di `valutazione.py` (metriche D22) è anticipato dalla Fase 6 per evitare di duplicare il calcolo: la tabella di confronto resta della Fase 6.
 
-**Sequenza e progressione del flusso e campagna realistica (esperimento).** Per rendere significativo il confronto sui path noti è stata aggiunta la modalità `ATTACK_REALISTIC_MODE` (gli attacchi usano solo endpoint osservati nel normale; `FUZZ` spostato in query) e il modello `C-progressione` in `esperimenti/ordine.py`: dal training si apprendono gli endpoint d'ingresso (primo path di ogni sessione) e i path interni; la sessione esce dalla fase d'ingresso dopo `C_ORDER_MIN_INTERIOR` path interni distinti; lo score è il tempo trascorso in ingresso, soglia su val. L'harness `esperimenti/valuta_strategie.py` confronta tutti i rilevatori e riporta anche il `recall_stretto` (stesso IP dell'episodio) come diagnostica; il recall D22 resta invariato. La spiegazione completa è in `relazione.md`, sezione «Sequenza, progressione del flusso e confronto onesto».
+**Sequenza e progressione del flusso (componente dell'ibrido).** Dal training si apprendono gli endpoint d'ingresso (primo path di ogni sessione) e i path interni; la sessione esce dalla fase d'ingresso dopo `PROGRESSIONE_MIN_INTERIOR` path interni distinti; lo score è il tempo trascorso in ingresso, soglia su validazione. La finestra temporale aggrega richieste dello stesso IP. La spiegazione completa è in `relazione.md`.
 
-**Fusione B+C (quinto tentativo, esperimento).** `esperimenti/fusione.py` combina gli allarmi a finestra di B e C con politica AND (intersezione) e OR (unione), sia con il C ufficiale sia con `C-progressione`; ogni allarme conserva feature e soglie dei componenti. L'harness passa a 14 rilevatori. Risultati in `results/esperimenti/confronto_fusione.md`: l'OR eredita i falsi allarmi di B, l'AND con C ufficiale non regge sulla campagna realistica, `BC-prog-AND` azzera i falsi allarmi di B ma non batte `C-progressione` da sola.
+**Tasso deviante e migliorie ispirate al laboratorio.** Il rate usa mediana e MAD causali delle ultime `RATE_HISTORY_WINDOWS` finestre attive espresse come modified z (`0.6745 * scarto / scala`), con soglia operativa dal percentile di validazione (il `3.5` classico resta riferimento); la persistenza pre-registrata `RATE_PERSISTENCE_K=2`/`RATE_PERSISTENCE_M=3` ammette il p-value del rate solo se almeno 2 delle ultime 3 finestre attive dell'IP sono anomale sotto alpha, altrimenti il rate non contribuisce alla fusione min-p. Spiegazioni con componente dominante esplicito e sezione top 3 allarmi per punteggio; normalizzazioni e statistiche apprese solo dal training. Fonti: Chio e Freeman (2018), cap. 3; `ch03-lab` (`01_ids_heuristics.py`, `02_statistical_metrics.py`, `03_arima_forecasting.py`, `05_nn_forecast_anomaly.py`, `cpu_windows.py`).
 
-**Challenge OWASP Juice Shop nella campagna.** `attacchi/challenges.py` esegue 24 soluzioni server-side della guida ufficiale in quattro gruppi (`config`, `access`, `auth`, `injection`), integrati come episodi in testa ad `ATTACKS`; timeout da `CHALLENGE_TIMEOUT_SEC`. Solo richieste verso `nginx` interno, senza redirect. Verifica live: tutte le challenge rispondono come previsto; nella run `dev` di 2 minuti C ufficiale e `C-progressione` riconoscono gli episodi challenge, B non allarma. Tabelle in `results/esperimenti/confronto_challenge_dev.md`.
+**Challenge OWASP Juice Shop nella campagna.** `src/attacchi/challenges.py` esegue 24 soluzioni server-side della guida ufficiale in quattro gruppi (`config`, `access`, `auth`, `injection`), integrati come episodi in testa ad `ATTACKS`; timeout da `CHALLENGE_TIMEOUT_SEC`. Solo richieste verso `nginx` interno, senza redirect. Nella run `challenge` le ripetizioni sono distribuite nella finestra utile.
 
-**Esperimento finale 3×3 (D25–D29).** Il nucleo resta 0/A/B/C, ma la matrice principale confronta tre rilevatori: **T0** (scarso, una statistica), **A** (medio, payload per richiesta), **ibrido** (ottimo, payload + sequenza + rate, fusione min-p con correzione di Bonferroni). B e C restano come componenti e ablation. Il banco di prova ha quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà:
+**Esperimento finale 3×3 (D25–D29).** La matrice principale confronta tre rilevatori: **T0** (scarso, una statistica), **A** (medio, payload per richiesta), **ibrido** (ottimo, payload + progressione + tasso, fusione min-p con correzione di Bonferroni). Il banco di prova ha quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà:
 
 | | Facile | Media | Difficile |
 |---|---|---|---|
@@ -503,17 +499,17 @@ Questa fase è un'estensione facoltativa: resta in standby finché il nucleo non
 
 **Compiti.**
 
-- T8.1 `requirements.txt` con versioni fisse, tutte verificate per Python 3.13 (`numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scikit-learn==1.9.1`, `scipy==1.18.1`, `requests==2.34.2`). Valutare il salvataggio del `pip freeze` completo per congelare anche le dipendenze transitive al momento della build.
+- T8.1 `requirements.txt` con versioni fisse verificate per Python 3.13 (`numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scipy==1.18.1`, `requests==2.34.2`; `matplotlib==3.11.2` per le figure). Valutare il salvataggio del `pip freeze` completo per congelare anche le dipendenze transitive al momento della build.
 
 - T8.2 Dockerfile di valutazione con immagine base fissata (versione e digest), utente `lab`, `tini`, `pandoc` e una distribuzione LaTeX con `xelatex`. `Dockerfile.attacker` resta usato solo nella fase offline di generazione del dataset (D7).
 
-- T8.3 Seed fissati per `random`, `numpy` e `random_state` di scikit-learn.
+- T8.3 Seed fissati per `random` e `numpy`; ordinamento deterministico.
 
 - T8.4 `rigenera.sh`:
 
   1. `scarica_dati.py`;
 
-  2. addestramento dei tre rilevatori principali (T0, A, ibrido) e delle ablation B/C;
+  2. addestramento dei tre rilevatori principali (T0, A, ibrido);
 
   3. valutazione a incidenti e tabelle;
 

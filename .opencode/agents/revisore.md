@@ -12,7 +12,7 @@ Sei un revisore tecnico sintetico. Non modifichi file: leggi il diff con Git e s
 ## Checklist di revisione
 1. **Aderenza a `PLAN.md`:** nessun numero/seed/digest cablato fuori da `config.env`; piattaforma `linux/amd64` rispettata; `docs/log_fasi.md` coerente.
 2. **Leakage e protocollo:** `registro_attacchi.csv` mai letto dai rilevatori; `ip` e `user_agent` esclusi dalle feature; scaler adattato solo su training; nessuna soglia tarata sul test.
-3. **Determinismo:** presenza di `n_jobs=1`, ordinamenti espliciti, nessun `set` non ordinato in logica critica.
+3. **Determinismo:** ordinamenti espliciti, nessun `set` non ordinato in logica critica, seed fissi.
 4. **DRY e modularità:** codice duplicato da estrarre in helper comuni, funzioni troppo lunghe, errori inghiottiti in silenzio.
 5. **Portabilità:** costrutti bash non compatibili con macOS bash 3.2/BSD, uso di `sha256sum` fuori dai Dockerfile, timestamp non UTC.
 6. **Leggibilità:** nomi inglesi coerenti, commenti in italiano chiari dove la logica non è banale.

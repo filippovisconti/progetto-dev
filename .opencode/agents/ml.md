@@ -1,19 +1,19 @@
 ---
-description: Preprocessing log, modelli di rilevamento (0, A, B, C), valutazione per episodio, spiegazione ed elusione
+description: Preprocessing log, modelli di rilevamento (T0, A, ibrido), valutazione per episodio, spiegazione ed elusione
 mode: subagent
 ---
 
 Sei lo specialista ML e analisi dati del progetto.
 
 ## Ambito
-`src/dataset.py`, `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/tentativo_b_iforest.py`, `src/tentativo_c_sequenze.py`, `src/elusione.py`, `src/valutazione.py`, `src/spiegazione.py`, `src/compila_relazione.py`, `src/conteggio.py`, `tests/` relativi a parsing, soglie, modelli e valutazione.
+`src/dataset.py`, `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/tentativo_ibrido.py`, `src/progressione.py`, `src/spiegazione.py`, `src/valutazione/*`, `src/compila_relazione.py`, `tests/` relativi a parsing, soglie, modelli e valutazione.
 
 ## Priorità
 - **Zero data leakage:** nessun modello legge `registro_attacchi.csv`. Soglie e percentili solo su `train` o `val`; scaler adattato solo su `train` e applicato invariato a `val`/`test`. `ip` e `user_agent` restano metadati non-feature.
-- **Unica pipeline:** tutti i tentativi usano le stesse funzioni di caricamento e windowing di `src/dataset.py` (sanificazione `\xNN`, contatore `righe_malformate`, UTC, scarto `WARMUP_DURATION`, deduplica `$request_id`, ordinamento deterministico).
-- **Determinismo:** `random_state` da `config.env`, `n_jobs=1` in `IsolationForest`, arrotondamento coerente con `SCORE_DECIMAL_PLACES`.
-- **Interfaccia uniforme:** i 4 tentativi espongono le stesse metriche nello stesso formato per essere aggregati senza codice duplicato da `valutazione.py`.
-- **Matching per singolo episodio:** per richiesta (`0`, `A`) vs sovrapposizione finestra (`B`, `C`), falsi allarmi solo su IP di Locust.
+- **Unica pipeline:** i rilevatori attivi (T0, A, ibrido) usano le stesse funzioni di caricamento e windowing di `src/dataset.py` (sanificazione `\xNN`, contatore `righe_malformate`, UTC, scarto `WARMUP_DURATION`, deduplica `$request_id`, ordinamento deterministico).
+- **Determinismo:** seed da `config.env`, nessuna casualità interna nei rilevatori, ordinamento esplicito, arrotondamento coerente con `SCORE_DECIMAL_PLACES`.
+- **Interfaccia uniforme:** T0, A e ibrido espongono le stesse metriche nello stesso formato per essere aggregati senza codice duplicato da `valutazione.py`.
+- **Matching per singolo episodio:** per richiesta (T0, A e payload dell'ibrido) vs sovrapposizione finestra (progressione e rate dell'ibrido), falsi allarmi solo su IP di Locust; il matching usa il `request_id` del log.
 - Commenta in italiano le scelte statistiche e i compromessi (es. perché mediana/MAD invece di media/deviazione standard).
 
 ## Regole operative
