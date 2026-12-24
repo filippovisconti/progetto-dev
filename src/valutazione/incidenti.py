@@ -65,21 +65,12 @@ def _allarme_copre_episodio(
                 and allarme.finestra_start <= richiesta.timestamp_utc <= allarme.finestra_end
                 for richiesta in richieste_ep
             )
+        # Solo il request_id identifica la richiesta: il timestamp da solo non basta,
+        # neanche se una delle due parti non ha request_id (eliminata in P0).
         return any(
             richiesta.ip == ip_attaccante
-            and (
-                (
-                    allarme.request_id
-                    and richiesta.request_id is not None
-                    and allarme.request_id == richiesta.request_id
-                )
-                # Uguaglianza di timestamp solo se almeno un request_id manca:
-                # con entrambi noti, due richieste nello stesso secondo sono distinte.
-                or (
-                    (not allarme.request_id or richiesta.request_id is None)
-                    and allarme.timestamp_utc == richiesta.timestamp_utc
-                )
-            )
+            and bool(allarme.request_id)
+            and richiesta.request_id == allarme.request_id
             for richiesta in richieste_ep
         )
     # Fallback senza registro richieste: l'intervallo dell'episodio è la copertura.

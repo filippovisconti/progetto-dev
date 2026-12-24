@@ -165,6 +165,29 @@ class VariantiTest(unittest.TestCase):
             varianti.episodi_matriz("test1", 411, episodi_per_cella=self.episodi),
         )
 
+    def test_cicli_id_univoci_e_seed_namespaced(self) -> None:
+        primo = varianti.episodi_matriz(
+            "test1", 411, episodi_per_cella=self.episodi, cycle=1
+        )
+        secondo = varianti.episodi_matriz(
+            "test1", 411, episodi_per_cella=self.episodi, cycle=2
+        )
+        self.assertEqual(
+            secondo,
+            varianti.episodi_matriz(
+                "test1", 411, episodi_per_cella=self.episodi, cycle=2
+            ),
+        )
+        self.assertEqual(
+            len({e.id_episodio for e in primo + secondo}),
+            2 * 12 * self.episodi,
+        )
+        self.assertTrue(all(e.id_episodio.endswith("-c2") for e in secondo))
+        self.assertNotEqual(
+            [self._signature(e) for e in primo],
+            [self._signature(e) for e in secondo],
+        )
+
     def test_variazioni_http_uniche_e_deterministiche(self) -> None:
         for run, seed in (("test1", 411), ("test2", 412), ("test3", 413)):
             episodes = varianti.episodi_matriz(
@@ -309,12 +332,20 @@ class CampagnaTest(unittest.TestCase):
             )
             attack = _csv_rows(tmp / "registro_attacchi_test1.csv")
             requests_rows = _csv_rows(tmp / "registro_richieste_test1.csv")
-        self.assertEqual(len(attack), 36)
+            with (tmp / "registro_richieste_test1.csv").open(
+                encoding="utf-8", newline=""
+            ) as handle:
+                requests_header = next(csv.reader(handle))
+        self.assertGreater(len(attack), 36)
+        self.assertTrue(any(row["id_episodio"].endswith("-c2") for row in attack))
+        self.assertEqual(len({row["id_episodio"] for row in attack}), len(attack))
         self.assertEqual(list(attack[0]), ATTACK_COLUMNS)
-        self.assertEqual(list(requests_rows[0]), REQUEST_COLUMNS)
-        self.assertEqual(len(benign_calls), 24)  # solo facili/medi
+        self.assertEqual(requests_header, REQUEST_COLUMNS)
+        # Esecuzione finta senza richieste reali: nessuna riga sintetica.
+        self.assertEqual(requests_rows, [])
+        self.assertGreaterEqual(len(benign_calls), 24)
         uas = {row["user_agent"] for row in attack}
-        self.assertEqual(len(uas), 36)
+        self.assertEqual(len(uas), len(attack))
         for row in attack:
             self.assertEqual(
                 row["user_agent"], f"cyberai-attack/test1/{row['id_episodio']}"
@@ -333,9 +364,38 @@ class CampagnaTest(unittest.TestCase):
         self.assertEqual({c[2] for c in benign_calls}, {
             row["ip_attaccante"] for row in attack if row["difficolta"] != "difficile"
         })
-        self.assertEqual(len(requests_rows), 36)
-        self.assertTrue(all(row["user_agent"] in uas for row in requests_rows))
-        self.assertTrue(all(row["metodo"] in {"GET", "POST", "DELETE"} for row in requests_rows))
+
+    def test_cicli_si_fermano_prima_della_deadline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            pool = _pool_file(tmp, "test1", self.active)
+            clock = _Clock()
+            deadline = clock.now + timedelta(seconds=3400)
+            env = dict(self.config)
+            env.update({
+                "RUN_NAME": "test1",
+                "RUN_PROFILE": "prod",
+                "RUN_SEED": "411",
+                "SEED_ATTACK": "411",
+                "ATTACK_MODE": "matrice",
+                "ATTACK_DEADLINE_UTC": impostazioni._stamp(deadline),
+                "ATTACK_OUT_DIR": str(tmp),
+                "IP_POOL_PATH": str(pool),
+            })
+            with mock.patch.dict(os.environ, env, clear=True):
+                piano.main(
+                    utc_now=clock,
+                    benign_history=lambda *a, **k: None,
+                    execute=lambda *a, **k: None,
+                )
+            rows = _csv_rows(tmp / "registro_attacchi_test1.csv")
+        self.assertGreater(len(rows), 36)
+        self.assertTrue(any(row["id_episodio"].endswith("-c2") for row in rows))
+        self.assertEqual(
+            len({row["id_episodio"] for row in rows}), len(rows)
+        )
+        for row in rows:
+            self.assertLessEqual(parse_utc(row["fine_utc"]), deadline)
 
     def test_http_episode_varia_richieste_e_registro(self) -> None:
         episode = next(
@@ -404,7 +464,8 @@ class CampagnaTest(unittest.TestCase):
         self.assertTrue(all(row["difficolta"] == "challenge" for row in attack))
         self.assertTrue(all(row["famiglia"] in challenges.GROUPS for row in attack))
         self.assertTrue(all(row["ip_attaccante"] in self.active for row in attack))
-        self.assertEqual(len(requests_rows), 24)
+        # Nessuna richiesta prodotta/registrata: il registro resta senza righe finte.
+        self.assertEqual(requests_rows, [])
 
     def test_dev_riduce_esplicitamente(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_name:
@@ -481,7 +542,41 @@ class CampagnaTest(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["ATTACK_USER_AGENT"], "cyberai-attack/challenge/c1")
         self.assertIn("CHALLENGE_REQUEST_LOG_FILE", env)
-        self.assertEqual(len(sink), 1)
+        # Runner senza righe nel log temporaneo: nessun fallback sintetico.
+        self.assertEqual(sink, [])
+
+    def test_collect_tool_requests_solo_righe_reali(self) -> None:
+        episode = next(
+            e for e in varianti.episodi_challenge("challenge", 414)
+            if e.challenge_group == "config"
+        )
+        row = (
+            "2026-12-24T10:00:00Z",
+            "10.55.1.10",
+            "GET",
+            "/rest/products/search?q=x",
+            "cyberai-attack/challenge/c1",
+        )
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            log = tmp / "log.csv"
+            log.write_text(
+                ",".join(REQUEST_COLUMNS) + "\n" + ",".join(row) + "\n",
+                encoding="utf-8",
+            )
+            sink: list[tuple[str, str, str, str, str]] = []
+            strumenti._collect_tool_requests(
+                str(log), sink, episode, "10.55.1.10", "http://nginx:8080/", "ua"
+            )
+            self.assertEqual(sink, [row])
+            self.assertFalse(log.exists())
+            empty = tmp / "vuoto.csv"
+            empty.write_text(",".join(REQUEST_COLUMNS) + "\n", encoding="utf-8")
+            sink_empty: list[tuple[str, str, str, str, str]] = []
+            strumenti._collect_tool_requests(
+                str(empty), sink_empty, episode, "10.55.1.10", "http://nginx:8080/", "ua"
+            )
+            self.assertEqual(sink_empty, [])
 
     def test_wrapper_shell_propaga_ambiente(self) -> None:
         episode = next(
@@ -498,7 +593,14 @@ class CampagnaTest(unittest.TestCase):
             )
         self.assertEqual(run.call_args.kwargs["env"]["ATTACK_USER_AGENT"], "cyberai-attack/test1/x")
         self.assertEqual(run.call_args.args[0][-1], self.config["WORDLIST_PATH"])
-        self.assertEqual(len(sink), 1)
+        proxy_url = run.call_args.kwargs["env"]["TARGET_URL"]
+        self.assertTrue(proxy_url.startswith("http://127.0.0.1:"))
+        self.assertEqual(
+            run.call_args.args[0][1],
+            f"{proxy_url}/rest/products/search?q=FUZZ",
+        )
+        # Nessun fallback: le righe del registro richieste arrivano solo dal proxy.
+        self.assertEqual(len(sink), 0)
 
     def test_send_http_forza_ua_e_xff(self) -> None:
         with mock.patch.object(episodi.requests, "get") as get:

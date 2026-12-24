@@ -144,14 +144,17 @@ def _matrix_episode(
     famiglia: str,
     difficolta: str,
     occurrence: int,
-    seed: int,
+    seed: int | str,
     known_paths: tuple[str, ...],
     scan_paths: tuple[str, ...],
     richieste: int,
+    cycle: int = 1,
 ) -> Episodio:
     """Costruisce un episodio della matrice applicando le leve della difficoltà."""
     rng = random.Random(f"{seed}:matrice:{famiglia}:{difficolta}:{occurrence}")
     fascicolo = f"{famiglia}-{difficolta}-{occurrence:02d}"
+    if cycle > 1:
+        fascicolo = f"{fascicolo}-c{cycle}"
     known_selection = known_paths or DEFAULT_KNOWN_PATHS
     scan_selection = scan_paths or DEFAULT_SCAN_PATHS
     known_slow = difficolta == "difficile"

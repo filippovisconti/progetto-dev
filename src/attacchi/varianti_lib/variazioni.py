@@ -88,7 +88,7 @@ def _variazioni(
     famiglia: str,
     difficolta: str,
     occurrence: int,
-    seed: int,
+    seed: int | str,
     known_paths: Sequence[str],
     scan_paths: Sequence[str],
     richieste: int,

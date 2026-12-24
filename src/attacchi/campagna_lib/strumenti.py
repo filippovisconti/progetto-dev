@@ -10,8 +10,9 @@ import tempfile
 from collections.abc import Sequence
 
 from . import varianti
-from .episodi import _request_sink_add
+from .episodi import _url_path
 from .impostazioni import SCRIPT_DIR, _env, _env_float
+from .intercettore import Intercettore
 from .registri import REQUEST_COLUMNS
 
 
@@ -77,9 +78,8 @@ def _collect_tool_requests(
     url: str,
     user_agent: str,
 ) -> None:
-    """Raccoglie le richieste della challenge dal log temporaneo o registra il fallback."""
+    """Raccoglie le richieste della challenge dal log temporaneo, senza righe sintetiche."""
     if tmp_log is not None:
-        rows_read = 0
         try:
             with open(tmp_log, newline="", encoding="utf-8") as handle:
                 reader = csv.reader(handle)
@@ -88,20 +88,32 @@ def _collect_tool_requests(
                         continue
                     if len(row) == len(REQUEST_COLUMNS) and request_sink is not None:
                         request_sink.append(tuple(row))  # type: ignore[arg-type]
-                        rows_read += 1
         except OSError:
             pass
         try:
             os.unlink(tmp_log)
         except OSError:
             pass
-        if rows_read == 0 and request_sink is not None:
-            # Fallback: la challenge è stata invocata ma non ha lasciato righe.
-            _request_sink_add(request_sink, ip, episode.method, url, user_agent)
-    elif request_sink is not None:
-        # Per gli scanner .sh la singola invocazione è la richiesta registrata;
-        # l'attribuzione puntuale resta comunque possibile via UA in Nginx.
-        _request_sink_add(request_sink, ip, episode.method, url, user_agent)
+
+
+def _wrapper_shell(
+    episode: varianti.Episodio,
+    url: str,
+    ip: str,
+    timeout: float,
+    user_agent: str,
+    request_sink: list[tuple[str, str, str, str, str]] | None,
+    env: dict[str, str],
+) -> None:
+    """Intercetta lo strumento CLI sul proxy locale: normalizza UA/XFF e logga."""
+    # Il proxy inoltra solo verso il TARGET_URL reale; allo strumento serve un
+    # bersaglio locale con lo stesso path/query, altrimenti userebbe l'host esterno.
+    target_url = _env("TARGET_URL")
+    with Intercettore(target_url, ip, user_agent, request_sink, timeout) as proxy_url:
+        env["TARGET_URL"] = proxy_url
+        tool_url = f"{proxy_url}{_url_path(url)}"
+        command, _ = _wrapper_command(episode, tool_url, ip, env)
+        _run_tool(episode, command, env, timeout)
 
 
 def _wrapper(
@@ -116,6 +128,9 @@ def _wrapper(
     env = os.environ.copy()
     if user_agent:
         env["ATTACK_USER_AGENT"] = user_agent
+    if episode.runner.endswith(".sh"):
+        _wrapper_shell(episode, url, ip, timeout, user_agent, request_sink, env)
+        return
     command, tmp_log = _wrapper_command(episode, url, ip, env)
     try:
         _run_tool(episode, command, env, timeout)

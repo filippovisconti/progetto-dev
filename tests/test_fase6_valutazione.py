@@ -156,7 +156,7 @@ class TestMatching(unittest.TestCase):
                 timestamp_utc=BASE + timedelta(seconds=150),
                 ip="10.55.2.10",
                 path="/login",
-                request_id=None,
+                request_id="r-attacco-2",
             ),
         ]
         self.eventi = [
@@ -196,18 +196,44 @@ class TestMatching(unittest.TestCase):
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
         self.assertEqual(metriche["incidenti_falsi"], 1)
 
-    def test_registro_richieste_copre_anche_senza_request_id(self) -> None:
-        # Allarme puntuale all'istante della riga di registro_richieste (senza log).
-        allarmi = [allarme(150, "10.55.2.10", request_id="qualcosa")]
+    def test_senza_request_id_il_timestamp_non_basta(self) -> None:
+        # Una richiesta senza request_id (non più prodotta dal caricamento) non
+        # copre un allarme puntuale per la sola uguaglianza del timestamp.
+        self.richieste.append(
+            RichiestaAttacco(
+                id_episodio="ep1",
+                timestamp_utc=BASE + timedelta(seconds=170),
+                ip="10.55.2.10",
+                path="/login",
+                request_id=None,
+            )
+        )
+        allarmi = [allarme(170, "10.55.2.10", request_id="qualcosa")]
         metriche = valuta_run(allarmi, self.contesto, CONFIG_MIN)
-        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
+        self.assertEqual(metriche["incidenti_falsi"], 1)
 
     def test_stesso_secondo_con_request_id_diversi_non_copre(self) -> None:
-        # Entrambi i request_id noti e diversi: il timestamp uguale non basta.
+        # Due richieste nello stesso secondo/IP con request_id diversi restano
+        # distinte: l'allarme copre solo quella con lo stesso request_id.
+        self.richieste.append(
+            RichiestaAttacco(
+                id_episodio="ep1",
+                timestamp_utc=BASE + timedelta(seconds=110),
+                ip="10.55.2.10",
+                path="/login",
+                request_id="r-attacco-alt",
+            )
+        )
         allarmi = [allarme(110, "10.55.2.10", request_id="r-normale")]
         metriche = valuta_run(allarmi, self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], False)
         self.assertEqual(metriche["incidenti_falsi"], 1)
+
+        allarmi = [allarme(110, "10.55.2.10", request_id="r-attacco-alt")]
+        metriche = valuta_run(allarmi, self.contesto, CONFIG_MIN)
+        self.assertEqual(metriche["episodi_valutati"][0]["rilevato"], True)
+        self.assertEqual(metriche["incidenti_falsi"], 0)
 
     def test_finestra_copre_richiesta_dentro_la_finestra(self) -> None:
         finestra = allarme(
@@ -784,22 +810,108 @@ class TestIntegrazioneD28(unittest.TestCase):
         self._costruisci()
         contesto = carica_contesto("test1", self.root, self.config)
         self.assertEqual(len(contesto.episodi), 3)
-        self.assertTrue(contesto.richieste)
-        con_request_id = [r for r in contesto.richieste if r.request_id is not None]
-        self.assertEqual(len(con_request_id), 3)
+        self.assertEqual(len(contesto.richieste), 3)
+        self.assertTrue(all(r.request_id for r in contesto.richieste))
         self.assertTrue(all(r.id_episodio for r in contesto.richieste))
 
-    def test_ua_sconosciuto_nel_registro_richieste_errore(self) -> None:
-        self._costruisci()
-        percorso = self.root / "data" / "registro_richieste_test1.csv"
+    def _riscrivi_richieste(self, run: str, modifica: Any) -> None:
+        percorso = self.root / "data" / f"registro_richieste_{run}.csv"
         with percorso.open(encoding="utf-8") as handle:
             righe = list(csv.DictReader(handle))
-        righe[0]["user_agent"] = "ua-strano"
+        righe = modifica(righe)
         with percorso.open("w", encoding="utf-8", newline="") as handle:
             scrittore = csv.DictWriter(handle, fieldnames=list(COLONNE_RICHIESTE))
             scrittore.writeheader()
             scrittore.writerows(righe)
+
+    def test_ua_sconosciuto_nel_registro_richieste_errore(self) -> None:
+        self._costruisci()
+
+        def cambia_ua(righe: list[dict[str, str]]) -> list[dict[str, str]]:
+            righe[0]["user_agent"] = "ua-strano"
+            return righe
+
+        self._riscrivi_richieste("test1", cambia_ua)
         with self.assertRaisesRegex(ValueError, "UA"):
+            carica_contesto("test1", self.root, self.config)
+
+    def test_registro_richieste_mancante_errore(self) -> None:
+        self._costruisci()
+        self._riscrivi_richieste("test1", lambda righe: righe[:-1])
+        with self.assertRaisesRegex(ValueError, "mancanti"):
+            carica_contesto("test1", self.root, self.config)
+
+    def test_registro_richieste_extra_errore(self) -> None:
+        self._costruisci()
+
+        def aggiungi_extra(righe: list[dict[str, str]]) -> list[dict[str, str]]:
+            extra = dict(righe[0])
+            extra["path"] = "/altro"
+            return righe + [extra]
+
+        self._riscrivi_richieste("test1", aggiungi_extra)
+        with self.assertRaisesRegex(ValueError, "extra"):
+            carica_contesto("test1", self.root, self.config)
+
+    def test_timestamp_registro_diverso_dal_log_pass(self) -> None:
+        # Il registro può avere timestamp di secondo diverso dal log Nginx:
+        # la verifica confronta solo le molteplicità (ip, metodo, path, UA).
+        self._costruisci()
+
+        def sposta_timestamp(righe: list[dict[str, str]]) -> list[dict[str, str]]:
+            for riga in righe:
+                istante = datetime.strptime(
+                    riga["timestamp_utc"], "%Y-%m-%dT%H:%M:%SZ"
+                )
+                riga["timestamp_utc"] = self._stamp(istante + timedelta(seconds=3))
+            return righe
+
+        self._riscrivi_richieste("test1", sposta_timestamp)
+        contesto = carica_contesto("test1", self.root, self.config)
+        self.assertEqual(len(contesto.richieste), 3)
+
+    def test_richieste_ripetute_stesso_secondo_passano(self) -> None:
+        # Due richieste legittime identiche nello stesso secondo (retry ffuf/sqlmap)
+        # sono valide se anche il registro ne conta due, con request_id distinti.
+        self._costruisci()
+        percorso = self.root / "data" / "test1_nginx.log"
+        righe_log = percorso.read_text(encoding="utf-8").splitlines()
+        attacco = next(
+            json.loads(riga)
+            for riga in righe_log
+            if "cyberai-attack/test1/ep-facile" in riga
+        )
+        copia = dict(attacco)
+        copia["request_id"] = f"{attacco['request_id']}-bis"
+        righe_log.append(json.dumps(copia))
+        self._scrivi_run("test1", righe_log, timedelta(hours=1))
+
+        def aggiungi_riga(righe: list[dict[str, str]]) -> list[dict[str, str]]:
+            riga = next(
+                r
+                for r in righe
+                if r["user_agent"] == "cyberai-attack/test1/ep-facile"
+            )
+            return righe + [dict(riga)]
+
+        self._riscrivi_richieste("test1", aggiungi_riga)
+        contesto = carica_contesto("test1", self.root, self.config)
+        self.assertEqual(len(contesto.richieste), 4)
+        self.assertEqual(
+            len(
+                {
+                    r.request_id
+                    for r in contesto.richieste
+                    if r.id_episodio == "ep-facile"
+                }
+            ),
+            2,
+        )
+
+    def test_duplicato_artificiale_molteplicita_diversa_errore(self) -> None:
+        self._costruisci()
+        self._riscrivi_richieste("test1", lambda righe: righe + [dict(righe[0])])
+        with self.assertRaisesRegex(ValueError, "extra"):
             carica_contesto("test1", self.root, self.config)
 
 

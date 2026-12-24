@@ -5,11 +5,11 @@ richieste d'attacco tramite User-Agent, con IP come conferma."""
 from __future__ import annotations
 
 import csv
-from datetime import datetime
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from src.dataset import load_config, load_events, load_manifest, ore_normali, parse_utc
+from src.dataset import load_config, load_events, load_manifest, ore_normali
 
 from .dati import (
     COLONNE_ATTACCO,
@@ -92,7 +92,7 @@ def _costruisci_richieste_attacco(
     episodi: list[dict[str, str]],
     righe_richieste: list[dict[str, str]],
 ) -> list[RichiestaAttacco]:
-    """Unisce log e registro richieste: UA identifica l'episodio, l'IP lo conferma."""
+    """Costruisce le richieste d'attacco dal log e verifica il registro richieste."""
     per_ua: dict[str, dict[str, str]] = {}
     for episodio in episodi:
         user_agent = _ua_episodio(run, episodio)
@@ -100,8 +100,10 @@ def _costruisci_richieste_attacco(
             raise ValueError(f"valutazione: UA duplicato {user_agent!r} nella run {run}")
         per_ua[user_agent] = episodio
 
-    richieste: list[RichiestaAttacco] = []
-    per_chiave_registro: dict[tuple[datetime, str, str], dict[str, str]] = {}
+    # Il registro è solo verifica di coerenza del log: si confrontano le
+    # molteplicità per (ip, metodo, path, user_agent), senza timestamp, perché
+    # l'orologio di client/proxy e il log Nginx possono differire di secondi.
+    chiavi_registro: Counter[tuple[str, str, str, str]] = Counter()
     for riga in righe_richieste:
         user_agent = str(riga["user_agent"])
         if user_agent not in per_ua:
@@ -109,41 +111,44 @@ def _costruisci_richieste_attacco(
                 f"valutazione: UA {user_agent!r} assente dal registro attacchi della run {run}"
             )
         episodio = per_ua[user_agent]
-        timestamp = parse_utc(riga["timestamp_utc"])
         ip = str(riga["ip"])
         if ip != str(episodio["ip_attaccante"]):
             raise ValueError(
                 f"valutazione: IP {ip!r} diverso da {episodio['ip_attaccante']!r} "
                 f"per l'episodio {episodio['id_episodio']!r}"
             )
-        path = str(riga.get("path", ""))
-        richieste.append(
-            RichiestaAttacco(
-                id_episodio=str(episodio["id_episodio"]),
-                timestamp_utc=timestamp,
-                ip=ip,
-                path=path,
-            )
+        chiave = (
+            ip,
+            str(riga.get("metodo", "")),
+            str(riga.get("path", "")),
+            user_agent,
         )
-        per_chiave_registro[(timestamp, ip, path)] = episodio
+        chiavi_registro[chiave] += 1
 
+    richieste: list[RichiestaAttacco] = []
+    chiavi_log: Counter[tuple[str, str, str, str]] = Counter()
     for evento in sorted(
         eventi, key=lambda item: (item["timestamp_utc"], item["request_id"])
     ):
         user_agent = str(evento.get("user_agent", ""))
         episodio = per_ua.get(user_agent)
+        if episodio is None:
+            continue
         timestamp = evento["timestamp_utc"]
         ip = str(evento["ip"])
         path = str(evento.get("path", ""))
-        if episodio is None:
-            episodio = per_chiave_registro.get((timestamp, ip, path))
-            if episodio is None:
-                continue
         if ip != str(episodio["ip_attaccante"]):
             raise ValueError(
                 f"valutazione: richiesta d'attacco con IP {ip!r} diverso da "
                 f"{episodio['ip_attaccante']!r} per {episodio['id_episodio']!r}"
             )
+        chiave = (
+            ip,
+            str(evento.get("method", "")),
+            path,
+            user_agent,
+        )
+        chiavi_log[chiave] += 1
         richieste.append(
             RichiestaAttacco(
                 id_episodio=str(episodio["id_episodio"]),
@@ -152,6 +157,14 @@ def _costruisci_richieste_attacco(
                 path=path,
                 request_id=str(evento["request_id"]),
             )
+        )
+
+    mancanti = sum((chiavi_log - chiavi_registro).values())
+    extra = sum((chiavi_registro - chiavi_log).values())
+    if mancanti or extra:
+        raise ValueError(
+            f"valutazione: registro richieste incoerente con il log per la run {run}: "
+            f"{mancanti} richieste mancanti, {extra} extra"
         )
 
     richieste.sort(

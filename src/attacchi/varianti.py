@@ -59,11 +59,20 @@ def episodi_matriz(
     known_paths: Sequence[str] = (),
     scan_paths: Sequence[str] = (),
     episodi_per_cella: int | None = None,
+    cycle: int = 1,
 ) -> list[Episodio]:
-    """Genera gli episodi deterministici (4 famiglie × 3 difficoltà × episodi)."""
+    """Genera gli episodi deterministici (4 famiglie × 3 difficoltà × episodi).
+
+    Ogni ciclo ripete la matrice con un namespace di seed dedicato e ID episodio
+    distinti, così D15 non riusa mai lo stesso episodio nella stessa run.
+    """
+    if cycle < 1:
+        raise RuntimeError(f"ciclo non valido: {cycle} (serve >= 1)")
     known = tuple(known_paths) or DEFAULT_KNOWN_PATHS
     scan = tuple(scan_paths) or DEFAULT_SCAN_PATHS
     count = _env_positive_int("EPISODI_PER_CELLA", episodi_per_cella)
+    # Primo ciclo col seed storico; i successivi con namespace esplicito per ciclo.
+    seed_ciclo: int | str = seed if cycle == 1 else f"{seed}:ciclo:{cycle}"
     richieste = {
         "facile": _env_positive_int("ATTACK_EASY_REQUESTS"),
         "media": _env_positive_int("ATTACK_MEDIA_REQUESTS"),
@@ -71,7 +80,14 @@ def episodi_matriz(
     }
     return [
         _matrix_episode(
-            famiglia, difficolta, occurrence, seed, known, scan, richieste[difficolta]
+            famiglia,
+            difficolta,
+            occurrence,
+            seed_ciclo,
+            known,
+            scan,
+            richieste[difficolta],
+            cycle=cycle,
         )
         for famiglia in FAMIGLIE
         for difficolta in DIFFICOLTA
