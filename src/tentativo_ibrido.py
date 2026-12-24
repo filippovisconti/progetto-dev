@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rilevatore ibrido: payload (A) + progressione (C-progressione) + rate.
+"""Rilevatore ibrido: payload (A) + progressione + rate.
 
 La fusione è min-p con correzione Bonferroni (valida anche sotto dipendenza):
 i tre componenti vivono su scale diverse e non sono indipendenti, quindi
@@ -7,6 +7,13 @@ Fisher (che assume indipendenza e somma evidenze) non è adatto. I p-value
 sono calibrati solo sulla distribuzione di validazione; test non partecipa
 alla calibrazione. Payload allarma per richiesta; progressione e rate,
 costanti sulla finestra, producono un solo allarme per finestra e IP.
+
+Persistenza del rate (regola pre-registrata): per una finestra attiva il
+p-value grezzo del rate contribuisce solo se almeno K delle ultime M finestre
+attive disponibili dell'IP (inclusa la corrente) sono a loro volta anomale
+(p_grezzo < alpha = 1 - TA_VAL_PERCENTILE/100); altrimenti il p-value
+effettivo del rate è 1.0. Solo finestre attive, senza zeri sintetici per i gap,
+e storia sempre causale dall'inizio del dataset passato a `punteggi`.
 """
 from __future__ import annotations
 
@@ -17,7 +24,7 @@ from typing import Any
 
 from src import tentativo_a_caratteri
 from src.impostazioni import DEFAULTS
-from src.progressione import punteggi_progressione
+from src.progressione import apprendi_flusso, punteggi_progressione
 from src.rilevatori_comuni import (
     Allarme,
     arrotonda_score,
@@ -26,7 +33,6 @@ from src.rilevatori_comuni import (
     p_value_empirico,
     tasso_deviante,
 )
-from src.tentativo_c_sequenze import apprendi_flusso
 
 COMPONENTI = ("payload", "progressione", "rate")
 
@@ -89,7 +95,7 @@ def _valori_progressione(
     chiavi: dict[str, tuple[datetime, str]],
     config: dict[str, str],
 ) -> dict[str, float]:
-    """Secondi in ingresso per richiesta dalla finestra di C-progressione."""
+    """Secondi in ingresso per richiesta dalla finestra di progressione."""
     per_finestra = punteggi_progressione(events, interni, config)
     valori: dict[str, float] = {}
     for request_id, chiave in chiavi.items():
@@ -151,6 +157,57 @@ def _campioni_val(componenti: list[dict[str, Any]]) -> dict[str, list[float]]:
     }
 
 
+def _parametri_persistenza(config: dict[str, str]) -> tuple[int, int]:
+    """Valida K e M della persistenza del rate (1 <= K <= M)."""
+    try:
+        k = int(config.get("RATE_PERSISTENCE_K", DEFAULTS["RATE_PERSISTENCE_K"]))
+        m = int(config.get("RATE_PERSISTENCE_M", DEFAULTS["RATE_PERSISTENCE_M"]))
+    except ValueError as exc:
+        raise ValueError(
+            "ibrido: RATE_PERSISTENCE_K/M non interi "
+            f"({config.get('RATE_PERSISTENCE_K')!r}, "
+            f"{config.get('RATE_PERSISTENCE_M')!r})"
+        ) from exc
+    if not 1 <= k <= m:
+        raise ValueError(
+            f"ibrido: RATE_PERSISTENCE_K/M non validi (K={k}, M={m}; serve 1<=K<=M)"
+        )
+    return k, m
+
+
+def _p_rate_effettivi(
+    componenti: list[dict[str, Any]],
+    campioni_val: dict[str, list[float]],
+    config: dict[str, str],
+) -> dict[tuple[datetime, str], tuple[float, float, bool]]:
+    """p-value rate grezzo, effettivo e flag di persistenza per finestra attiva.
+
+    La storia è causale: per ogni IP le finestre attive sono ordinate per fine
+    e ogni decisione usa solo la corrente e le M-1 precedenti disponibili.
+    """
+    k, m = _parametri_persistenza(config)
+    alpha = 1.0 - float(config["TA_VAL_PERCENTILE"]) / 100.0
+    per_finestra: dict[tuple[datetime, str], float] = {}
+    for voce in componenti:
+        per_finestra.setdefault(voce["finestra"], float(voce["rate"]))
+    per_ip: dict[str, list[tuple[datetime, float]]] = {}
+    for (fine, ip), rate in per_finestra.items():
+        p_grezzo = p_value_empirico(rate, campioni_val["rate"])
+        per_ip.setdefault(ip, []).append((fine, p_grezzo))
+    risultato: dict[tuple[datetime, str], tuple[float, float, bool]] = {}
+    for ip in sorted(per_ip):
+        storia_anomala: list[bool] = []
+        for fine, p_grezzo in sorted(per_ip[ip]):
+            storia_anomala.append(p_grezzo < alpha)
+            persistente = sum(storia_anomala[-m:]) >= k
+            risultato[(fine, ip)] = (
+                p_grezzo,
+                p_grezzo if persistente else 1.0,
+                persistente,
+            )
+    return risultato
+
+
 def _fonde_eventi(
     componenti: list[dict[str, Any]],
     campioni_val: dict[str, list[float]],
@@ -164,6 +221,7 @@ def _fonde_eventi(
     }
     allarmi: list[Allarme] = []
     finestre: dict[tuple[datetime, str], Allarme] = {}
+    p_rate_finestre = _p_rate_effettivi(componenti, campioni_val, config)
     for voce in componenti:
         evento = voce["evento"]
         payload: Allarme = voce["payload"]
@@ -172,9 +230,15 @@ def _fonde_eventi(
             "progressione": float(voce["progressione"]),
             "rate": float(voce["rate"]),
         }
+        p_rate_grezzo, p_rate_effettivo, rate_persistente = p_rate_finestre[
+            voce["finestra"]
+        ]
         p_values = {
-            nome: p_value_empirico(valore, campioni_val[nome])
-            for nome, valore in valori.items()
+            "payload": p_value_empirico(valori["payload"], campioni_val["payload"]),
+            "progressione": p_value_empirico(
+                valori["progressione"], campioni_val["progressione"]
+            ),
+            "rate": p_rate_effettivo,
         }
         # Ordine fisso per lo spareggio: payload, progressione, rate.
         componente = min(COMPONENTI, key=lambda nome: p_values[nome])
@@ -197,6 +261,8 @@ def _fonde_eventi(
                         "p_payload": p_values["payload"],
                         "p_progressione": p_values["progressione"],
                         "p_rate": p_values["rate"],
+                        "p_rate_grezzo": p_rate_grezzo,
+                        "rate_persistente": rate_persistente,
                         "p_min": p_min,
                         "p_fuso": p_fuso,
                         "componente": componente,
@@ -226,6 +292,8 @@ def _fonde_eventi(
             features={
                 "p_progressione": p_values["progressione"],
                 "p_rate": p_values["rate"],
+                "p_rate_grezzo": p_rate_grezzo,
+                "rate_persistente": rate_persistente,
                 "p_min": p_min,
                 "p_fuso": p_fuso,
                 "componente": componente,

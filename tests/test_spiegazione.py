@@ -87,47 +87,6 @@ def esempi_per_rilevatore() -> list[Allarme]:
             {"alfa_smoothing": 0.001, "percentile_val": 99.5, "n_parametri_train": 2, "soglia": 4.0},
         ),
         allarme(
-            "B",
-            "finestra",
-            60,
-            "2.2.2.2",
-            "",
-            0.87,
-            {
-                "n_richieste": 30.0,
-                "quota_4xx": 0.5,
-                "quota_5xx": 0.2,
-                "lunghezza_media_parametri": 42.0,
-                "quota_caratteri_speciali": 0.1,
-                "entropia_path": 2.0,
-                "n_path_distinti": 7.0,
-            },
-            {
-                "percentile_val": 99.5,
-                "contamination": "auto",
-                "soglia": 0.55,
-            },
-            inizio=BASE + timedelta(seconds=0),
-            fine=BASE + timedelta(seconds=60),
-        ),
-        allarme(
-            "C",
-            "finestra",
-            120,
-            "2.2.2.2",
-            "",
-            6.0,
-            {"interni_senza_ingresso": 0, "path_mai_visti": 5},
-            {
-                "soglia": 5.0,
-                "percentile_val": 99.5,
-                "percentile_interni_senza_ingresso": 0.0,
-                "percentile_path_mai_visti": 1.0,
-            },
-            inizio=BASE + timedelta(seconds=60),
-            fine=BASE + timedelta(seconds=120),
-        ),
-        allarme(
             "ibrido",
             "richiesta",
             130,
@@ -196,18 +155,12 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertIn("mediana normale della lunghezza URI", campi_0["frase"])
         self.assertIn("5.00", campi_0["frase"])
 
-        campi_c = spiegazione.spiega_allarme(casi["C"])
-        self.assertIn("path_mai_visti=5", campi_c["feature"])
-        self.assertIn("percentile normale dei path mai visti", campi_c["frase"])
-        self.assertNotIn("interni_senza_ingresso=0", campi_c["feature"])
-        self.assertIn("finestra", campi_c["richiesta"])
-
-        campi_i = spiegazione.spiega_allarme(casi["ibrido"], "POST /search")
-        self.assertIn("p_payload=0.0010", campi_i["feature"])
-        self.assertIn("p_fuso=0.0030", campi_i["feature"])
-        self.assertIn("alpha=0.0050", campi_i["riferimento_normale"])
-        self.assertNotIn("p_rate", campi_i["feature"])
-        self.assertIn("soglia alpha", campi_i["frase"])
+        campi_c = spiegazione.spiega_allarme(casi["ibrido"], "POST /search")
+        self.assertIn("p_payload=0.0010", campi_c["feature"])
+        self.assertIn("p_fuso=0.0030", campi_c["feature"])
+        self.assertIn("alpha=0.0050", campi_c["riferimento_normale"])
+        self.assertNotIn("p_rate", campi_c["feature"])
+        self.assertIn("soglia alpha", campi_c["frase"])
 
     def test_ibrido_finestra_spiegato_come_finestra(self) -> None:
         fine = BASE + timedelta(seconds=60)
@@ -266,9 +219,7 @@ class SpiegazioneTest(unittest.TestCase):
                 confronti = [
                     c for c in spiegazione._contributi(allarme_caso) if c[2] is not None
                 ]
-                # B (iForest) non ha riferimenti per feature: solo contesto globale.
-                if allarme_caso.tentativo != "B":
-                    self.assertTrue(confronti)
+                self.assertTrue(confronti)
                 campi = spiegazione.spiega_allarme(allarme_caso, "GET /x")
                 for chiave, valore, riferimento in confronti:
                     nome_rif, valore_rif, _ = riferimento
@@ -290,14 +241,11 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertNotIn("non supera", campi_a["frase"])
 
         # Nessuna feature anomala: _contributi ricade sui confronti non superati.
-        c_fallback = replace(
-            casi["C"],
-            features={"interni_senza_ingresso": 0, "path_mai_visti": 0},
-        )
+        c_fallback = replace(casi["A"], features={"n_parametri": 1})
         contributi_c = spiegazione._contributi(c_fallback)
         self.assertEqual(
             [chiave for chiave, _, _ in contributi_c],
-            ["interni_senza_ingresso", "path_mai_visti"],
+            ["n_parametri"],
         )
         for _, valore, riferimento in contributi_c:
             self.assertIsNotNone(riferimento)
@@ -343,22 +291,6 @@ class SpiegazioneTest(unittest.TestCase):
             },
             {
                 "allarme": attacchi[2],
-                "richiesta": "GET /a",
-                "attacco": True,
-                "tipo": "xss",
-                "run": "test1",
-                "rilevatore": "B",
-            },
-            {
-                "allarme": attacchi[3],
-                "richiesta": "GET /a",
-                "attacco": False,
-                "tipo": "",
-                "run": "test1",
-                "rilevatore": "C",
-            },
-            {
-                "allarme": attacchi[4],
                 "richiesta": "POST /search",
                 "attacco": False,
                 "tipo": "",
@@ -372,8 +304,8 @@ class SpiegazioneTest(unittest.TestCase):
             )
             testo = percorso.read_text(encoding="utf-8")
         self.assertEqual(testo.count("### Tipo `sqli`"), 1)
-        self.assertEqual(testo.count("### Tipo `xss`"), 1)
-        self.assertEqual(testo.count("### Falso allarme"), 2)
+        self.assertNotIn("### Tipo `xss`", testo)
+        self.assertEqual(testo.count("### Falso allarme"), 1)
         self.assertIn("`csrf`: nessun allarme nei test.", testo)
         for etichetta in (
             "**Timestamp UTC:**",
@@ -508,6 +440,171 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertIn("### Tipo `sqli`", testo)
         self.assertIn("### Falso allarme", testo)
         self.assertNotIn("GET /login?id=1", testo.split("## Falsi allarmi")[1])
+
+
+class SpiegazioneNuoveFeatureTest(unittest.TestCase):
+    def _allarme_t0(
+        self, sec: int, score: float, request_id: str | None = None
+    ) -> Allarme:
+        return allarme(
+            "0",
+            "richiesta",
+            sec,
+            "10.0.0.1",
+            request_id or f"r-{sec}",
+            score,
+            {"lunghezza_uri": 80, "scarto_dalla_mediana": 68},
+            {"mediana_lunghezza_uri": 12, "mad_effettiva": 1, "soglia": 4.0},
+        )
+
+    def test_progressione_usa_secondi_ingresso_e_interni_distinti(self) -> None:
+        allarme_prog = allarme(
+            "progressione",
+            "finestra",
+            120,
+            "10.0.0.3",
+            "",
+            3.0,
+            {"secondi_in_ingresso": 12.0, "interni_distinti": 1},
+            {"percentile_val": 99.5, "soglia": 5.0, "min_interni": 2},
+            inizio=BASE + timedelta(seconds=60),
+            fine=BASE + timedelta(seconds=120),
+        )
+        campi = spiegazione.spiega_allarme(allarme_prog)
+        frase = campi["frase"]
+        self.assertIn("secondi in ingresso", frase)
+        self.assertIn("soglia normale", frase)
+        self.assertIn("supera", frase)
+        self.assertIn("interni distinti", frase)
+        self.assertIn("minimo interni richiesto", frase)
+        self.assertIn("è inferiore a", frase)
+        self.assertEqual(
+            spiegazione._RIFERIMENTI["progressione"],
+            {
+                "secondi_in_ingresso": ("soglia", ">"),
+                "interni_distinti": ("min_interni", "<"),
+            },
+        )
+        for vecchia in (
+            "interni_senza_ingresso",
+            "path_mai_visti",
+            "percentile_interni_senza_ingresso",
+            "percentile_path_mai_visti",
+        ):
+            self.assertNotIn(vecchia, spiegazione._ETICHETTE)
+
+    def test_ibrido_mostra_componente_dominante_anche_con_altre_anomalie(self) -> None:
+        allarme_ibrido = allarme(
+            "ibrido",
+            "finestra",
+            360,
+            "10.0.0.7",
+            "",
+            5.5,
+            {
+                "p_payload": 0.0005,
+                "p_progressione": 1.0,
+                "p_rate": 0.001,
+                "p_rate_grezzo": 0.001,
+                "rate_persistente": True,
+                "p_min": 0.0005,
+                "p_fuso": 0.0015,
+                "componente": "payload",
+                "secondi_in_ingresso": 0.0,
+                "tasso_deviante": 0.0,
+            },
+            {
+                "metodo": "min-p Bonferroni",
+                "n_val": 1000,
+                "percentile_val": 99.5,
+                "alpha": 0.005,
+                "soglia": 0.5,
+            },
+            inizio=BASE + timedelta(seconds=300),
+            fine=BASE + timedelta(seconds=360),
+        )
+        campi = spiegazione.spiega_allarme(allarme_ibrido)
+        self.assertIn("componente dominante", campi["frase"])
+        self.assertIn("payload", campi["frase"])
+        self.assertIn("componente=payload", campi["feature"])
+        self.assertIn("p_rate_grezzo", spiegazione._PROBABILITA)
+        self.assertIn("p_rate_grezzo", spiegazione._ETICHETTE)
+        self.assertIn("rate_persistente", spiegazione._ETICHETTE)
+
+    def test_seleziona_top_score_ordine_limite_e_determinismo(self) -> None:
+        esempi = [
+            {
+                "allarme": self._allarme_t0(sec, score),
+                "richiesta": f"GET /{sec}",
+                "rilevatore": "0",
+                "run": "test1",
+                "tipo": "sqli",
+                "attacco": True,
+            }
+            for sec, score in ((10, 1.0), (20, 5.0), (30, 5.0), (40, 3.0))
+        ]
+        top = spiegazione.seleziona_top_score(esempi)
+        self.assertEqual([e["allarme"].score for e in top], [5.0, 5.0, 3.0])
+        self.assertEqual(top, spiegazione.seleziona_top_score(list(reversed(esempi))))
+        self.assertEqual(spiegazione.seleziona_top_score(esempi, k=0), [])
+        self.assertEqual(spiegazione.N_TOP_SCORE, 3)
+
+    def test_file_esempi_contiene_sezione_top_score_e_componente(self) -> None:
+        attacchi = esempi_per_rilevatore()
+        esempi = [
+            {
+                "allarme": allarme_caso,
+                "richiesta": f"richiesta {i}",
+                "rilevatore": allarme_caso.tentativo,
+                "run": "test1",
+                "tipo": "sqli",
+                "attacco": True,
+            }
+            for i, allarme_caso in enumerate(attacchi)
+        ]
+        ibrido_top = allarme(
+            "ibrido",
+            "finestra",
+            420,
+            "10.0.0.8",
+            "",
+            99.0,
+            {
+                "componente": "rate",
+                "p_rate": 0.001,
+                "p_rate_grezzo": 0.001,
+                "rate_persistente": True,
+                "p_min": 0.001,
+                "p_fuso": 0.003,
+            },
+            {"alpha": 0.005, "soglia": 0.5},
+            inizio=BASE + timedelta(seconds=360),
+            fine=BASE + timedelta(seconds=420),
+        )
+        esempi.append(
+            {
+                "allarme": ibrido_top,
+                "richiesta": "POST /search",
+                "rilevatore": "ibrido",
+                "run": "test1",
+                "tipo": "sqli",
+                "attacco": True,
+            }
+        )
+        intestazione = f"## Allarmi con punteggio più alto (top {spiegazione.N_TOP_SCORE})"
+        with tempfile.TemporaryDirectory() as tmp:
+            percorso = Path(tmp) / "allarmi_esempi.md"
+            spiegazione.scrivi_esempi_allarmi(percorso, esempi, ["sqli"])
+            testo = percorso.read_text(encoding="utf-8")
+        self.assertIn(intestazione, testo)
+        sezione = testo.split(intestazione, 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(sezione.count("- **Rilevatore:**"), 3)
+        self.assertIn("99.00", sezione)
+        self.assertIn("**Rilevatore:** `ibrido`", sezione)
+        self.assertIn("**Richiesta/finestra:**", sezione)
+        self.assertIn("**Punteggio:**", sezione)
+        self.assertIn("**Componente dominante:** rate", sezione)
+        self.assertIn("non applicabile", sezione)
 
 
 if __name__ == "__main__":

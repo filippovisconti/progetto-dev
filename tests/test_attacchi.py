@@ -23,6 +23,7 @@ import tempfile
 import types
 import unittest
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -94,6 +95,10 @@ class _Clock:
     def __call__(self) -> datetime:
         self.now += timedelta(seconds=1)
         return self.now
+
+    def sleep(self, seconds: float) -> None:
+        if seconds > 0:
+            self.now += timedelta(seconds=seconds)
 
 
 def _csv_rows(path: Path) -> list[dict[str, str]]:
@@ -320,6 +325,7 @@ class CampagnaTest(unittest.TestCase):
                 utc_now=clock,
                 benign_history=lambda *a, **k: benign_calls.append(a),
                 execute=lambda *a, **k: None,
+                sleep=clock.sleep,
             )
         return clock, benign_calls
 
@@ -466,6 +472,48 @@ class CampagnaTest(unittest.TestCase):
         self.assertTrue(all(row["ip_attaccante"] in self.active for row in attack))
         # Nessuna richiesta prodotta/registrata: il registro resta senza righe finte.
         self.assertEqual(requests_rows, [])
+        starts = [parse_utc(row["inizio_utc"]) for row in attack]
+        ends = [parse_utc(row["fine_utc"]) for row in attack]
+        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC) + timedelta(seconds=10000)
+        self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
+        # Distribuzione nella finestra utile: niente 24 challenge concentrate in pochi secondi.
+        self.assertGreater((max(starts) - min(starts)).total_seconds(), 5000)
+        gaps = {
+            round((after - before).total_seconds(), 1)
+            for before, after in pairwise(starts)
+        }
+        self.assertGreater(len(gaps), 3)
+
+    def test_challenge_scheduling_deterministico(self) -> None:
+        runs: list[list[tuple[str, ...]]] = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as tmp_name:
+                tmp = Path(tmp_name)
+                pool = _pool_file(tmp, "challenge", self.active)
+                self._run(
+                    mode="challenge",
+                    run="challenge",
+                    seed=414,
+                    tmp=tmp,
+                    pool_path=pool,
+                    seconds=900,
+                )
+                rows = _csv_rows(tmp / "registro_attacchi_challenge.csv")
+            runs.append([
+                (
+                    row["id_episodio"],
+                    row["inizio_utc"],
+                    row["fine_utc"],
+                    row["bersaglio"],
+                )
+                for row in rows
+            ])
+        self.assertEqual(runs[0], runs[1])
+        starts = [parse_utc(row[1]) for row in runs[0]]
+        ends = [parse_utc(row[2]) for row in runs[0]]
+        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC) + timedelta(seconds=900)
+        self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
+        self.assertGreater((max(starts) - min(starts)).total_seconds(), 500)
 
     def test_dev_riduce_esplicitamente(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_name:

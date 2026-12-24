@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Progressione del flusso per il Tentativo C: tempo trascorso in fase d'ingresso.
+"""Progressione del flusso: tempo trascorso in fase d'ingresso.
 
 Da train si apprendono ingressi e path normali tramite `apprendi_flusso`.
 Per ogni finestra e IP si conta il tempo trascorso dal primo evento finché
-non compaiono almeno `C_ORDER_MIN_INTERIOR` path interni distinti. La soglia
-è calibrata solo su val; test produce allarmi per finestra.
+non compaiono almeno `PROGRESSIONE_MIN_INTERIOR` path interni distinti. La
+soglia è calibrata solo su val; test produce allarmi per finestra.
 """
 from __future__ import annotations
 
@@ -18,7 +18,20 @@ from src.rilevatori_comuni import (
     finestre_per_ip,
     ordina_eventi,
 )
-from src.tentativo_c_sequenze import apprendi_flusso
+
+
+def apprendi_flusso(train: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Impara da train gli ingressi del flusso e tutti i path normali, ordinati."""
+    ingressi: set[str] = set()
+    ips_visti: set[str] = set()
+    # Solo train, ordinato: il primo path di ogni IP è l'ingresso del flusso normale.
+    for evento in ordina_eventi(train):
+        ip = str(evento["ip"])
+        if ip not in ips_visti:
+            ips_visti.add(ip)
+            ingressi.add(str(evento["path"]))
+    normali = {str(evento["path"]) for evento in train}
+    return sorted(ingressi), sorted(normali)
 
 
 def _finestre_con_eventi(
@@ -48,7 +61,7 @@ def punteggi_progressione(
 ) -> dict[tuple[datetime, str], dict[str, Any]]:
     """Secondi trascorsi in fase d'ingresso per ogni (finestra, IP)."""
     finestra_sec = int(config["WINDOW_SIZE_SEC"])
-    min_interni = int(config["C_ORDER_MIN_INTERIOR"])
+    min_interni = int(config["PROGRESSIONE_MIN_INTERIOR"])
     per_finestra, inizi = _finestre_con_eventi(events, finestra_sec)
 
     # finestre_per_ip non emette finestre vuote: restano fuori e non allarmano.
@@ -99,7 +112,7 @@ def _soglia_progressione(
             "progressione: val senza finestre, impossibile calibrare la soglia"
         )
     return arrotonda_score(
-        calibra_soglia(punteggi_val, float(config["TC_VAL_PERCENTILE"])), config
+        calibra_soglia(punteggi_val, float(config["PROGRESSIONE_VAL_PERCENTILE"])), config
     )
 
 
@@ -120,7 +133,7 @@ def rileva_progressione(
     valori_val = punteggi_progressione(val, interni, config)
     valori_test = punteggi_progressione(test, interni, config)
     soglia = _soglia_progressione(valori_val, config)
-    min_interni = int(config["C_ORDER_MIN_INTERIOR"])
+    min_interni = int(config["PROGRESSIONE_MIN_INTERIOR"])
     finestra_sec = int(config["WINDOW_SIZE_SEC"])
 
     allarmi: list[Allarme] = []
@@ -132,7 +145,7 @@ def rileva_progressione(
             continue
         allarmi.append(
             Allarme(
-                tentativo="C-progressione",
+                tentativo="progressione",
                 granularita="finestra",
                 timestamp_utc=fine,
                 ip=ip,

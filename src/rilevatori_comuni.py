@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper condivisi dai quattro tentativi di rilevamento."""
+"""Helper condivisi dai rilevatori e componenti di rilevamento."""
 from __future__ import annotations
 
 import bisect
@@ -14,17 +14,17 @@ from src.dataset import build_windows
 
 @dataclass
 class Allarme:
-    """Formato unico di allarme, così `valutazione.py` aggrega i tentativi senza rami."""
+    """Formato unico di allarme, così `valutazione.py` aggrega i rilevatori senza rami."""
 
     tentativo: str
-    granularita: str  # "richiesta" per 0/A, "finestra" per B/C
+    granularita: str  # "richiesta" o "finestra"
     timestamp_utc: datetime
     ip: str
-    request_id: str  # vuoto per B/C: una finestra non ha una singola richiesta
+    request_id: str  # vuoto per allarmi a finestra: non hanno una singola richiesta
     score: float  # già arrotondato a SCORE_DECIMAL_PLACES
     features: dict[str, Any]
     valori_normali: dict[str, Any]
-    # Solo per B/C: estremi della finestra, usati per il matching per sovrapposizione.
+    # Solo per allarmi a finestra: estremi usati per il matching per sovrapposizione.
     finestra_start: datetime | None = None
     finestra_end: datetime | None = None
 
@@ -85,7 +85,7 @@ def parametri_evento(event: dict[str, Any]) -> list[tuple[str, str]]:
 def finestre_per_ip(
     events: list[dict[str, Any]], window_size_sec: int
 ) -> list[tuple[datetime, str, list[dict[str, Any]]]]:
-    """Raggruppa per (fine finestra, IP) in ordine deterministico, come per B e C."""
+    """Raggruppa per (fine finestra, IP) in ordine deterministico."""
     gruppi: dict[tuple[datetime, str], list[dict[str, Any]]] = {}
     for window in build_windows(ordina_eventi(events), window_size_sec):
         for event in window.events:
@@ -106,6 +106,10 @@ def tasso_deviante(
     sqrt(max(mediana, 1)): la varianza di un conteggio Poisson cresce con la
     media ed evita zeri di MAD su conteggi costanti. Storia vuota = warm-up
     (prima finestra dell'IP): valore 0, nessun allarme.
+
+    È la modified z-score classica `0.6745 * scarto / scala` (il fattore
+    riporta la MAD alla deviazione standard normale; 3.5 è solo il riferimento
+    classico, qui la soglia operativa è il percentile di validazione).
     """
     if not storia:
         return 0.0
@@ -113,4 +117,4 @@ def tasso_deviante(
     mad = float(statistics.median([abs(conto - mediana) for conto in storia]))
     scala = max(mad, math.sqrt(max(mediana, 1.0)))
     scarto = max(0.0, float(conteggio) - mediana)
-    return arrotonda_score(scarto / scala, config)
+    return arrotonda_score(0.6745 * scarto / scala, config)

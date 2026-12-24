@@ -37,7 +37,6 @@ CONFIG_TEST: dict[str, str] = {
     "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
     "RESULTS_DIR": "results",
     "SCORE_DECIMAL_PLACES": "4",
-    "SEED_MODEL": "505",
     "SWEEP_T0_MAD_K": "3,4",
     "T0_MAD_K": "5",
     "T0_VAL_PERCENTILE": "99.5",
@@ -223,7 +222,7 @@ class TestSweepParametri(unittest.TestCase):
         self.assertIsNone(scegli_vincitore({}, config))
         # Entro budget: vince il recall più alto, non il FA/ora più basso.
         risultati = {
-            "B": {
+            "R1": {
                 "falsi_allarmi_ora": 0.2,
                 "recall_episodio": 0.6,
                 "entro_budget": True,
@@ -237,21 +236,21 @@ class TestSweepParametri(unittest.TestCase):
         self.assertEqual(scegli_vincitore(risultati, config), "A")
         # Spareggio su ritardo minore, poi spiegabilità presente.
         pareggio = {
-            "C": {
+            "R2": {
                 "falsi_allarmi_ora": 0.1,
                 "recall_episodio": 0.9,
                 "entro_budget": True,
                 "ritardo": 60.0,
                 "spiegabilita": True,
             },
-            "D": {
+            "R3": {
                 "falsi_allarmi_ora": 0.1,
                 "recall_episodio": 0.9,
                 "entro_budget": True,
                 "ritardo": 30.0,
                 "spiegabilita": True,
             },
-            "E": {
+            "R4": {
                 "falsi_allarmi_ora": 0.1,
                 "recall_episodio": 0.9,
                 "entro_budget": True,
@@ -259,7 +258,7 @@ class TestSweepParametri(unittest.TestCase):
                 "spiegabilita": False,
             },
         }
-        self.assertEqual(scegli_vincitore(pareggio, config), "D")
+        self.assertEqual(scegli_vincitore(pareggio, config), "R3")
         # Fuori budget: vince il FA/ora più basso anche con recall minore.
         fuori = {
             "X": {

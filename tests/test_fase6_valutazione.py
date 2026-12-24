@@ -104,12 +104,13 @@ CONFIG_MIN: dict[str, str] = {
     "SEED_BOOTSTRAP": "707",
     "BOOTSTRAP_RESAMPLES": "100",
     "BOOTSTRAP_ALPHA": "0.05",
-    "SWEEP_TB_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
+    "CURVA_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
     "TA_SMOOTHING_ALPHA": "1e-3",
     "TA_VAL_PERCENTILE": "99.5",
     "T0_MAD_K": "5.0",
     "WINDOW_SIZE_SEC": "60",
-    "C_ORDER_MIN_INTERIOR": "2",
+    "PROGRESSIONE_VAL_PERCENTILE": "99.5",
+    "PROGRESSIONE_MIN_INTERIOR": "2",
     "ATTACK_LOG_PATTERN": "registro_attacchi_<run>.csv",
     "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
     "LOG_FILE_PATTERN": "<run>_nginx.log",
@@ -601,6 +602,8 @@ class TestHybrid(unittest.TestCase):
         self.assertAlmostEqual(f["p_payload"], 1.0 / 11.0)
         self.assertAlmostEqual(f["p_progressione"], 1.0 / 6.0)
         self.assertAlmostEqual(f["p_rate"], 1.0)
+        self.assertAlmostEqual(f["p_rate_grezzo"], 1.0)
+        self.assertFalse(f["rate_persistente"])
         self.assertEqual(f["componente"], "payload")
         self.assertAlmostEqual(f["p_min"], min(1.0 / 11.0, 1.0 / 6.0, 1.0))
         self.assertAlmostEqual(f["p_fuso"], 3.0 * f["p_min"])
@@ -693,6 +696,10 @@ class TestHybrid(unittest.TestCase):
     def test_un_allarme_finestra_per_finestra_e_ip(self) -> None:
         campioni = {"payload": [0.0] * 5, "progressione": [0.0] * 5, "rate": [0.0] * 5}
         config = dict(CONFIG_MIN)
+        # Soglia alto e persistenza a un passo: la finestra 2 resta "rate".
+        config["TA_VAL_PERCENTILE"] = "50"
+        config["RATE_PERSISTENCE_K"] = "1"
+        config["RATE_PERSISTENCE_M"] = "1"
         fine1 = BASE + timedelta(seconds=60)
         fine2 = BASE + timedelta(seconds=120)
 

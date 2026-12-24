@@ -55,6 +55,7 @@ class BuyerUser(BaseUser):
         self.token: str | None = None
         self.basket_id: int | None = None
         self.products_in_basket: set[int] = set()
+        self.basket_item_ids: dict[int, int] = {}
         # Disponibilita per prodotto da /api/Quantitys: /api/Products non espone lo stock,
         # ma POST /api/BasketItems risponde 400 "out of stock" se la quantita richiesta manca.
         self.in_stock: set[int] | None = None
@@ -69,7 +70,8 @@ class BuyerUser(BaseUser):
             self._login()
 
     def _register(self) -> None:
-        with self.client.post(
+        with self._send(
+            "POST",
             "/api/Users",
             json={
                 "email": self.email,
@@ -77,6 +79,7 @@ class BuyerUser(BaseUser):
                 "passwordRepeat": self.password,
             },
             catch_response=True,
+            name="POST /api/Users",
         ) as response:
             if response.status_code in (200, 201):
                 response.success()
@@ -89,9 +92,11 @@ class BuyerUser(BaseUser):
                 response.failure(f"registrazione Juice Shop fallita: HTTP {response.status_code}")
 
     def _login(self) -> bool:
-        response = self.client.post(
+        response = self._send(
+            "POST",
             "/rest/user/login",
             json={"email": self.email, "password": self.password},
+            name="POST /rest/user/login",
         )
         if response.status_code != 200:
             return False
@@ -112,7 +117,7 @@ class BuyerUser(BaseUser):
 
     def _load_in_stock(self) -> set[int]:
         """Id prodotti acquistabili: quantita >= 1 e limite utente compatibile con 1 pezzo."""
-        response = self.client.get("/api/Quantitys")
+        response = self._send("GET", "/api/Quantitys", name="GET /api/Quantitys")
         if response.status_code != 200:
             logger.warning("disponibilita prodotti non disponibile: HTTP %s", response.status_code)
             return set()
@@ -131,7 +136,7 @@ class BuyerUser(BaseUser):
 
     @task(3)
     def view_products(self) -> None:
-        self.client.get("/api/Products")
+        self._send("GET", "/api/Products", name="GET /api/Products")
 
     @task(3)
     def search_products(self) -> None:
@@ -141,7 +146,11 @@ class BuyerUser(BaseUser):
     def view_basket(self) -> None:
         if not self._ensure_authenticated():
             return
-        self.client.get(f"/rest/basket/{self.basket_id}", name="GET /rest/basket/:id")
+        self._send(
+            "GET",
+            f"/rest/basket/{self.basket_id}",
+            name="GET /rest/basket/:id",
+        )
 
     @task(4)
     def add_to_cart(self) -> None:
@@ -157,7 +166,8 @@ class BuyerUser(BaseUser):
         )
         if product_id is None:
             return
-        with self.client.post(
+        with self._send(
+            "POST",
             "/api/BasketItems",
             json={
                 "ProductId": product_id,
@@ -165,10 +175,17 @@ class BuyerUser(BaseUser):
                 "quantity": 1,
             },
             catch_response=True,
+            name="POST /api/BasketItems",
         ) as response:
             if response.status_code == 200:
                 response.success()
                 self.products_in_basket.add(product_id)
+                try:
+                    item = response.json().get("data", {})
+                    self.basket_item_ids[product_id] = int(item.get("id"))
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    # Senza id restituito si prosegue: le task PUT/DELETE saltano l'item.
+                    pass
             elif response.status_code == 400 and _is_out_of_stock(response):
                 # Un altro acquirente ha esaurito lo stock tra /api/Quantitys e l'aggiunta:
                 # esito normale di un acquisto concorrente, non un errore del profilo.
@@ -179,17 +196,62 @@ class BuyerUser(BaseUser):
                 response.failure(f"aggiunta al carrello fallita: HTTP {response.status_code}")
 
     @task(2)
+    def update_basket_item(self) -> None:
+        if not self._ensure_authenticated() or not self.basket_item_ids:
+            return
+        product_id = sorted(self.basket_item_ids)[
+            self.rng.randrange(len(self.basket_item_ids))
+        ]
+        item_id = self.basket_item_ids[product_id]
+        quantity = self.rng.randint(1, 2)
+        with self._send(
+            "PUT",
+            f"/api/BasketItems/{item_id}",
+            json={"quantity": quantity},
+            catch_response=True,
+            name="PUT /api/BasketItems/:id",
+        ) as response:
+            # 400 copre stock/limite non disponibile per la nuova quantita richiesta.
+            if response.status_code in (200, 400):
+                response.success()
+            else:
+                response.failure(f"aggiornamento carrello fallito: HTTP {response.status_code}")
+
+    @task(2)
+    def remove_basket_item(self) -> None:
+        if not self._ensure_authenticated() or not self.basket_item_ids:
+            return
+        product_id = sorted(self.basket_item_ids)[
+            self.rng.randrange(len(self.basket_item_ids))
+        ]
+        item_id = self.basket_item_ids[product_id]
+        with self._send(
+            "DELETE",
+            f"/api/BasketItems/{item_id}",
+            catch_response=True,
+            name="DELETE /api/BasketItems/:id",
+        ) as response:
+            if response.status_code in (200, 404):
+                response.success()
+                self.basket_item_ids.pop(product_id, None)
+                self.products_in_basket.discard(product_id)
+            else:
+                response.failure(f"rimozione carrello fallita: HTTP {response.status_code}")
+
+    @task(2)
     def checkout(self) -> None:
         if not self._ensure_authenticated():
             return
         if not self.products_in_basket:
             return
-        response = self.client.post(
+        response = self._send(
+            "POST",
             f"/rest/basket/{self.basket_id}/checkout",
             json={},
             name="POST /rest/basket/:id/checkout",
         )
         if response.status_code == 200:
             self.products_in_basket.clear()
+            self.basket_item_ids.clear()
             # Il checkout scala lo stock: la prossima aggiunta rilegge le disponibilita.
             self.in_stock = None

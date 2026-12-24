@@ -7,25 +7,15 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from src import (
-    dataset,
-    tentativo0_soglia,
-    tentativo_a_caratteri,
-    tentativo_b_iforest,
-    tentativo_c_sequenze,
-)
+from src import dataset, tentativo0_soglia, tentativo_a_caratteri
 from src.valutazione.compatibilita import valuta
 
 RigaSweep = tuple[str, str, float, float]
 
-# Una coppia per parametro; WINDOW_SIZE_SEC è variato sia per B sia per C.
+# Una coppia per parametro dei rilevatori attivi.
 COPPIE_SWEEP: tuple[tuple[ModuleType, str], ...] = (
     (tentativo0_soglia, "T0_MAD_K"),
     (tentativo_a_caratteri, "TA_SMOOTHING_ALPHA"),
-    (tentativo_b_iforest, "TB_VAL_PERCENTILE"),
-    (tentativo_c_sequenze, "TC_VAL_PERCENTILE"),
-    (tentativo_b_iforest, "WINDOW_SIZE_SEC"),
-    (tentativo_c_sequenze, "WINDOW_SIZE_SEC"),
 )
 
 

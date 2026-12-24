@@ -17,19 +17,67 @@ SEARCH_TERMS = (
     "pear",
     "raspberry",
     "chocolate",
+    "apple juice",
+    "orange juice",
+    "kevins smoothie",
+    "green smoothie",
+    "fruit press",
+    "melon",
+    "grape",
+    "kiwi",
+    "mango",
+    "pineapple",
+    "blueberry",
+    "cherry",
+    "coconut",
+    "ginger",
 )
 # Ricerche senza risultati ma con testo plausibile: l'utente distratto sbaglia i termini.
-GIBBERISH_TERMS = ("asdgfh", "juicee", "applee", "qwerty", "xyzzy")
+GIBBERISH_TERMS = (
+    "asdgfh",
+    "juicee",
+    "applee",
+    "qwerty",
+    "xyzzy",
+    "oragne",
+    "bananna",
+    "strwberry",
+    "lemonn",
+    "chocolatte",
+    "wafle",
+    "rasberry",
+    "pinapple",
+    "bluebery",
+)
+# Risorse pubbliche statiche e pagine sicure che un browser apre di routine.
+STATIC_PATHS = (
+    "/favicon.ico",
+    "/robots.txt",
+    "/assets/i18n/en.json",
+)
 # Pagine pubbliche che l'utente distratto apre e poi ripete avanti/indietro.
-BROWSABLE_PAGES = ("/", "/api/Products", "/rest/tags")
+BROWSABLE_PAGES = ("/", "/api/Products", "/rest/tags", *STATIC_PATHS)
 # Un id inesistente di /api/Products produce un vero 404: Juice Shop serve l'app
 # Angular con 200 su path sconosciuti, quindi non basta inventare un URL.
 NOT_FOUND_PATH = "/api/Products/nonexistent"
+# Commenti benigni per i feedback pubblici (mai payload d'attacco).
+FEEDBACK_COMMENTS = (
+    "Great juice selection",
+    "Fast delivery and fresh products",
+    "Good value for the price",
+    "Nice packaging",
+    "Will order again",
+    "The smoothie was tasty",
+)
 
 
-def search_path(term: str) -> str:
+def search_path(term: str, nonce: int | None = None) -> str:
     """Percorso di ricerca del catalogo per il termine indicato (quoting URL)."""
-    return f"/rest/products/search?q={quote(term)}"
+    path = f"/rest/products/search?q={quote(term)}"
+    if nonce is not None:
+        # Parametro cache-buster realistico: evita query identiche ripetute.
+        path += f"&_={nonce}"
+    return path
 
 
 def pick_product_id(

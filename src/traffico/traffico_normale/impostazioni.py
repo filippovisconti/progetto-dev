@@ -113,3 +113,44 @@ if WAIT_MIN_SEC <= 0 or WAIT_MAX_SEC < WAIT_MIN_SEC:
         f"pause non valide: LOCUST_WAIT_MIN_SEC={WAIT_MIN_SEC}, "
         f"LOCUST_WAIT_MAX_SEC={WAIT_MAX_SEC} (richiesti 0 < min <= max)"
     )
+
+# Generatore di attese: lognormale clippata nei limiti config.env, con burst brevi.
+WAIT_SIGMA = 0.55
+IDLE_SIGMA = 0.40
+BURST_PROB = 0.12
+BURST_MIN_SEC = 0.15
+BURST_MAX_SEC = 0.50
+# User-Agent browser realistici, scelti deterministicamente per utente; mai
+# il prefisso cyberai-attack/ riservato agli episodi d'attacco (D27).
+USER_AGENTS = (
+    (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+    ),
+    "Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0",
+    (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) "
+        "Gecko/20100101 Firefox/126.0"
+    ),
+    (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+    ),
+    (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 "
+        "Safari/604.1"
+    ),
+    (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0"
+    ),
+)

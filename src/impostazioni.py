@@ -9,35 +9,27 @@ Tutti i valori sono stringhe, come li produce il parser di `config.env`.
 from __future__ import annotations
 
 DEFAULTS: dict[str, str] = {
-    # Rilevatori: soglie di calibrazione e parametri dei quattro tentativi.
+    # Rilevatori attivi e progressione: soglie di calibrazione e parametri.
     "T0_MAD_K": "5.0",
     "T0_VAL_PERCENTILE": "99.5",
     "TA_SMOOTHING_ALPHA": "1e-3",
     "TA_VAL_PERCENTILE": "99.5",
-    "TB_N_ESTIMATORS": "200",
-    "TB_MAX_SAMPLES": "256",
-    "TB_CONTAMINATION": "auto",
-    "TB_N_JOBS": "1",
-    "TB_VAL_PERCENTILE": "99.5",
-    "TC_VAL_PERCENTILE": "99.5",
-    "C_ORDER_SUPPORT": "0.6",
-    "C_ORDER_TOLERANCE": "2",
-    "C_ORDER_MIN_INTERIOR": "2",
+    "PROGRESSIONE_VAL_PERCENTILE": "99.5",
+    "PROGRESSIONE_MIN_INTERIOR": "2",
     "WINDOW_SIZE_SEC": "60",
     "RATE_HISTORY_WINDOWS": "12",
+    "RATE_PERSISTENCE_K": "2",
+    "RATE_PERSISTENCE_M": "3",
     "MAX_URL_DECODE_PASSES": "2",
     "SCORE_DECIMAL_PLACES": "4",
-    "SEED_MODEL": "505",
     # Sweep dei parametri: elenchi separati da virgola.
     "SWEEP_T0_MAD_K": "3,4,5,6,8",
     "SWEEP_TA_SMOOTHING_ALPHA": "1e-4,5e-4,1e-3,5e-3,1e-2",
-    "SWEEP_TB_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
-    "SWEEP_TC_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
-    "SWEEP_WINDOW_SIZE_SEC": "30,60,90,120,180",
     # Elusione: passi di deriva e fattore di crescita.
     "ELUSIONE_DRIFT_STEPS": "10",
     "ELUSIONE_STEP_MULTIPLIER": "1.15",
     # Valutazione e relazione: budget, bootstrap e soglie di accettazione.
+    "CURVA_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
     "MAX_REPORT_WORDS": "4000",
     "MAX_FA_PER_HOUR": "1.0",
     "INCIDENT_GAP_SEC": "300",

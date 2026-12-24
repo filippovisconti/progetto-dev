@@ -15,9 +15,18 @@ from src.rilevatori_comuni import Allarme
 
 NOME_FILE_ESEMPI = "allarmi_esempi.md"
 N_FALSI_ESEMPI = 2
+N_TOP_SCORE = 3
 # Chiavi che rappresentano p-value, probabilità o smoothing: 4 decimali o
 # «<0.0001», diversamente da metriche e soglie normali a 2 decimali.
-_PROBABILITA = {"p_payload", "p_progressione", "p_rate", "p_fuso", "alpha", "alfa_smoothing"}
+_PROBABILITA = {
+    "p_payload",
+    "p_progressione",
+    "p_rate",
+    "p_rate_grezzo",
+    "p_fuso",
+    "alpha",
+    "alfa_smoothing",
+}
 
 # Accoppiamento feature osservata -> (chiave in valori_normali, verso).
 # È solo metadato di presentazione: i valori arrivano già calcolati dai
@@ -30,9 +39,9 @@ _RIFERIMENTI: dict[str, dict[str, tuple[str, str]]] = {
     "A": {
         "n_parametri": ("n_parametri_train", ">"),
     },
-    "C": {
-        "interni_senza_ingresso": ("percentile_interni_senza_ingresso", ">"),
-        "path_mai_visti": ("percentile_path_mai_visti", ">"),
+    "progressione": {
+        "secondi_in_ingresso": ("soglia", ">"),
+        "interni_distinti": ("min_interni", "<"),
     },
     "ibrido": {
         "p_payload": ("alpha", "<"),
@@ -47,13 +56,14 @@ _ETICHETTE: dict[str, str] = {
     "scarto_dalla_mediana": "scarto dalla mediana",
     "mediana_lunghezza_uri": "mediana normale della lunghezza URI",
     "mad_effettiva": "MAD effettiva del train",
-    "interni_senza_ingresso": "endpoint interni senza ingresso",
-    "path_mai_visti": "path mai visti nel train",
-    "percentile_interni_senza_ingresso": "percentile normale degli endpoint interni senza ingresso",
-    "percentile_path_mai_visti": "percentile normale dei path mai visti",
+    "interni_distinti": "interni distinti",
+    "soglia": "soglia normale",
+    "min_interni": "minimo interni richiesto",
     "p_payload": "p-value del payload",
     "p_progressione": "p-value della progressione",
     "p_rate": "p-value del rate",
+    "p_rate_grezzo": "p-value grezzo del rate",
+    "rate_persistente": "rate persistente",
     "p_min": "p-value minimo grezzo",
     "p_fuso": "p-value fuso (Bonferroni)",
     "componente": "componente vincente",
@@ -161,6 +171,8 @@ def _frase(
         oggetto = f"la finestra «{richiesta}» dell'IP {allarme.ip}"
     pezzi: list[str] = []
     for chiave, valore, riferimento in contributi:
+        if chiave == "componente":
+            continue
         etichetta = _etichetta(chiave)
         if riferimento is None:
             pezzi.append(f"{etichetta} vale {formatta_campo(chiave, valore)}")
@@ -171,6 +183,11 @@ def _frase(
             f"{etichetta} vale {formatta_campo(chiave, valore)} e {verbo} "
             f"{_etichetta(nome_riferimento)} "
             f"({formatta_campo(nome_riferimento, valore_riferimento)})"
+        )
+    componente = allarme.features.get("componente")
+    if isinstance(componente, str) and componente:
+        pezzi.append(
+            f"il componente dominante è {formatta_campo('componente', componente)}"
         )
     carattere = allarme.features.get("carattere_piu_raro")
     parametro = allarme.features.get("parametro_piu_raro")
@@ -200,13 +217,18 @@ def spiega_allarme(
     """Campi leggibili di un singolo allarme, pronti per il file di esempi."""
     contributi = _contributi(allarme)
     testo_richiesta = richiesta or _richiesta_predefinita(allarme)
-    feature_testo = (
-        "; ".join(
-            f"{chiave}={formatta_campo(chiave, valore)}"
-            for chiave, valore, _ in contributi
-        )
-        or "nessuna"
-    )
+    voci_feature = [
+        f"{chiave}={formatta_campo(chiave, valore)}"
+        for chiave, valore, _ in contributi
+    ]
+    componente = allarme.features.get("componente")
+    if (
+        isinstance(componente, str)
+        and componente
+        and all(chiave != "componente" for chiave, _, _ in contributi)
+    ):
+        voci_feature.append(f"componente={formatta_campo('componente', componente)}")
+    feature_testo = "; ".join(voci_feature) or "nessuna"
     riferimenti_testo = (
         "; ".join(
             f"{chiave}={formatta_campo(chiave, valore)}"
@@ -273,6 +295,22 @@ def seleziona_esempi(
     return attacchi, falsi, mancanti
 
 
+def seleziona_top_score(
+    esempi: list[dict[str, Any]],
+    k: int = N_TOP_SCORE,
+) -> list[dict[str, Any]]:
+    """I k esempi con punteggio più alto, spareggio con la chiave deterministica."""
+    if k <= 0:
+        return []
+    return sorted(
+        esempi,
+        key=lambda esempio: (
+            -float(esempio["allarme"].score),
+            _chiave_esempio(esempio),
+        ),
+    )[:k]
+
+
 def _blocco(titolo: str, esempio: dict[str, Any]) -> list[str]:
     allarme: Allarme = esempio["allarme"]
     campi = spiega_allarme(allarme, str(esempio.get("richiesta", "")) or None)
@@ -317,6 +355,27 @@ def scrivi_esempi_allarmi(
             )
     else:
         righe.extend(["Nessun allarme classificato come attacco nei test.", ""])
+
+    righe.extend([f"## Allarmi con punteggio più alto (top {N_TOP_SCORE})", ""])
+    top_score = seleziona_top_score(esempi)
+    if top_score:
+        for esempio in top_score:
+            allarme: Allarme = esempio["allarme"]
+            campi = spiega_allarme(allarme, str(esempio.get("richiesta", "")) or None)
+            componente = allarme.features.get("componente")
+            if isinstance(componente, str) and componente:
+                dominante = formatta_campo("componente", componente)
+            else:
+                dominante = "non applicabile (rilevatore non composito)"
+            righe.append(
+                f"- **Rilevatore:** `{esempio.get('rilevatore', allarme.tentativo)}`; "
+                f"**Richiesta/finestra:** {campi['richiesta']}; "
+                f"**Punteggio:** {campi['punteggio']}; "
+                f"**Componente dominante:** {dominante}."
+            )
+        righe.append("")
+    else:
+        righe.extend(["Nessun allarme disponibile.", ""])
 
     righe.extend(["## Falsi allarmi", ""])
     if falsi:

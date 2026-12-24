@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import importlib
 import unittest
 from dataclasses import fields
 from datetime import UTC, datetime, timedelta
@@ -14,13 +13,10 @@ from urllib.parse import urlencode
 
 from src import tentativo0_soglia as t0
 from src import tentativo_a_caratteri as ta
-from src import tentativo_b_iforest as tb
-from src import tentativo_c_sequenze as tc
 from src import tentativo_ibrido as ti
 from src.rilevatori_comuni import (
     Allarme,
     calibra_soglia,
-    finestre_per_ip,
 )
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -29,18 +25,12 @@ BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {
     "WINDOW_SIZE_SEC": "60",
     "SCORE_DECIMAL_PLACES": "4",
-    "SEED_MODEL": "505",
     "T0_MAD_K": "5.0",
     "T0_VAL_PERCENTILE": "99.5",
     "TA_SMOOTHING_ALPHA": "1e-3",
     "TA_VAL_PERCENTILE": "99.5",
-    "TB_N_ESTIMATORS": "20",
-    "TB_MAX_SAMPLES": "8",
-    "TB_CONTAMINATION": "auto",
-    "TB_N_JOBS": "1",
-    "TB_VAL_PERCENTILE": "99.5",
-    "TC_VAL_PERCENTILE": "99.5",
-    "C_ORDER_MIN_INTERIOR": "2",
+    "PROGRESSIONE_VAL_PERCENTILE": "99.5",
+    "PROGRESSIONE_MIN_INTERIOR": "2",
 }
 
 
@@ -95,26 +85,6 @@ def eventi_normali(
     ]
 
 
-def eventi_finestre(
-    prefisso: str, n_finestre: int, *, inizio: int = 0, ip: str = "1.1.1.1"
-) -> list[dict[str, Any]]:
-    """Più finestre distinte, una ogni 60 secondi, per il Tentativo B."""
-    eventi: list[dict[str, Any]] = []
-    for w in range(n_finestre):
-        for j in range(3):
-            eventi.append(
-                evento(
-                    inizio + w * 60 + j * 10,
-                    ip,
-                    f"/p{j}",
-                    f"{prefisso}-{w}-{j}",
-                    status=200 if j < 2 else 500,
-                    query_pairs=[("q", "abc")],
-                )
-            )
-    return eventi
-
-
 TRAIN = eventi_normali("tr", 12)
 VAL = eventi_normali("va", 1000, inizio=100)
 TEST = eventi_normali("te", 4, inizio=200) + [
@@ -125,11 +95,8 @@ TEST = eventi_normali("te", 4, inizio=200) + [
 RILEVATORI = [
     (t0, "0", "richiesta"),
     (ta, "A", "richiesta"),
-    (tc, "C", "finestra"),
     (ti, "ibrido", {"richiesta", "finestra"}),
 ]
-
-SKLEARN_OK = importlib.util.find_spec("sklearn") is not None
 
 
 def vieta_registro(orig: Any) -> Any:
@@ -189,7 +156,6 @@ class RilevatoriTest(unittest.TestCase):
         # T0 non calibra su val: usa la regola fissa >K MAD.
         attesi = {
             ta: len(VAL),
-            tc: len(finestre_per_ip(VAL, 60)),
         }
         for modulo, numero_atteso in attesi.items():
             with self.subTest(modulo=modulo.__name__), patch.object(
@@ -214,7 +180,7 @@ class RilevatoriTest(unittest.TestCase):
                 )
 
     def test_nessuna_lettura_del_registro(self) -> None:
-        for modulo, _, _ in RILEVATORI + [(tb, "B", "finestra")]:
+        for modulo, _, _ in RILEVATORI:
             with self.subTest(modulo=modulo.__name__):
                 sorgente = Path(modulo.__file__).read_text(encoding="utf-8")
                 self.assertNotIn("registro_attacchi", sorgente)
@@ -245,71 +211,6 @@ class RilevatoriTest(unittest.TestCase):
         self.assertEqual(allarmi[0].valori_normali["soglia"], 5.0)  # T0_MAD_K
         # La decisione non dipende da val: stesso esito con val vuoto.
         self.assertEqual(allarmi, t0.rileva(train, [], test, CONFIG))
-
-    def test_b_feature_finestra_caso_noto(self) -> None:
-        eventi = [
-            evento(0, "1.1.1.1", "/a", "r1", query_pairs=[("q", "abc")]),
-            evento(5, "1.1.1.1", "/b", "r2", status=500, body_pairs=[("x", "a!b")]),
-        ]
-        features = tb.feature_finestra(eventi)
-        self.assertEqual(features["n_richieste"], 2.0)
-        self.assertEqual(features["quota_4xx"], 0.0)
-        self.assertEqual(features["quota_5xx"], 0.5)
-        self.assertEqual(features["lunghezza_media_parametri"], 3.0)
-        self.assertAlmostEqual(features["quota_caratteri_speciali"], 1 / 6)
-        self.assertEqual(features["entropia_path"], 1.0)  # due path equifrequenti
-        self.assertEqual(features["n_path_distinti"], 2.0)
-        self.assertEqual(len(tb.vettore_finestra(eventi)), len(tb.FEATURE_B))
-
-    def test_c_entry_endpoint_e_conteggi(self) -> None:
-        train = [
-            evento(0, "1.1.1.1", "/login", "tr-0"),
-            evento(5, "1.1.1.1", "/a", "tr-1"),
-            evento(10, "1.1.1.1", "/b", "tr-2"),
-        ]
-        val = [
-            evento(100, "1.1.1.1", "/login", "va-0"),
-            evento(105, "1.1.1.1", "/a", "va-1"),
-        ]
-        test = [
-            evento(200, "1.1.1.1", "/a", "te-1"),
-            evento(205, "1.1.1.1", "/b", "te-2"),  # senza ingresso nella finestra
-            evento(300, "1.1.1.1", "/login", "te-3"),
-            evento(305, "1.1.1.1", "/a", "te-4"),  # con ingresso: non allarma
-            evento(400, "1.1.1.1", "/nuovo", "te-5"),  # path mai visto
-        ]
-        ingressi, normali = tc.apprendi_flusso(train)
-        self.assertEqual(ingressi, ["/login"])
-        self.assertEqual(normali, ["/a", "/b", "/login"])
-        self.assertEqual(
-            tc.conteggi_finestra(test[2:4], ingressi, normali),
-            {"interni_senza_ingresso": 0, "path_mai_visti": 0},
-        )
-
-        allarmi = tc.rileva(train, val, test, CONFIG)
-        self.assertEqual(len(allarmi), 2)
-        conteggi = [allarme.features for allarme in allarmi]
-        self.assertIn({"interni_senza_ingresso": 2, "path_mai_visti": 0}, conteggi)
-        self.assertIn({"interni_senza_ingresso": 0, "path_mai_visti": 1}, conteggi)
-        for allarme in allarmi:
-            self.assertEqual(allarme.score, float(sum(allarme.features.values())))
-            self.assertEqual(allarme.valori_normali["entry_endpoints"], ["/login"])
-
-    @unittest.skipUnless(SKLEARN_OK, "sklearn non installato in locale")
-    def test_b_interfaccia_e_determinismo(self) -> None:
-        train = eventi_finestre("tr", 6)
-        val = eventi_finestre("va", 4, inizio=600)
-        test = eventi_finestre("te", 3, inizio=1200)
-        allarmi = tb.rileva(train, val, test, CONFIG)
-        self.assertIsInstance(allarmi, list)
-        for allarme in allarmi:
-            self.assertIsInstance(allarme, Allarme)
-            self.assertEqual(allarme.tentativo, "B")
-            self.assertEqual(allarme.granularita, "finestra")
-            self.assertEqual(allarme.request_id, "")
-            self.assertEqual(allarme.score, round(allarme.score, 4))
-        self.assertEqual(allarmi, tb.rileva(train, val, test, CONFIG))
-
 
 class TentativoACarattereTest(unittest.TestCase):
     """Carattere/parametro più raro registrato per la spiegazione, deterministico."""
@@ -359,6 +260,11 @@ class RateCausaleTest(unittest.TestCase):
         valori = self._valori([1, 1, 1, 1, 1, 6])
         self.assertGreater(valori["10.0.0.1-5-0"], 3.0)
 
+    def test_fattore_modified_z(self) -> None:
+        # modified z classica: 0.6745 * scarto / scala.
+        valori = self._valori([1, 1, 1, 1, 1, 6])
+        self.assertEqual(valori["10.0.0.1-5-0"], 3.3725)
+
     def test_picco_dopo_storia_alta_molto_meno(self) -> None:
         bassa = self._valori([1, 1, 1, 1, 1, 6])["10.0.0.1-5-0"]
         alta = self._valori([20, 20, 20, 20, 20, 25])["10.0.0.1-5-0"]
@@ -382,8 +288,8 @@ class RateCausaleTest(unittest.TestCase):
         valori_sparsi = ti._valori_rate(sparsi, 60, config)
         # Solo le due finestre attive precedenti entrano nella storia: il gap
         # non crea zeri sintetici e il picco vale come nella serie contigua.
-        self.assertEqual(contigui["10.0.0.1-2-0"], 4.0)
-        self.assertEqual(valori_sparsi["sp-2-0"], 4.0)
+        self.assertEqual(contigui["10.0.0.1-2-0"], 2.698)
+        self.assertEqual(valori_sparsi["sp-2-0"], 2.698)
 
     def test_determinismo_e_indipendenza_dal_futuro(self) -> None:
         eventi = self._eventi([1, 2, 5, 1, 1])
@@ -401,6 +307,128 @@ class RateCausaleTest(unittest.TestCase):
         corta = self._valori([1, 2, 1, 2, 1, 6], RATE_HISTORY_WINDOWS="2")
         lunga = self._valori([1, 2, 1, 2, 1, 6], RATE_HISTORY_WINDOWS="12")
         self.assertNotEqual(corta["10.0.0.1-5-0"], lunga["10.0.0.1-5-0"])
+
+
+class PersistenzaRateTest(unittest.TestCase):
+    """Persistenza K su M finestre attive del rate ibrido: storia causale."""
+
+    def _voce(
+        self, minuto: int, rate: float, ip: str = "10.0.0.1"
+    ) -> dict[str, Any]:
+        fine = BASE + timedelta(seconds=60 * minuto)
+        evento = {
+            "timestamp_utc": fine - timedelta(seconds=1),
+            "ip": ip,
+            "request_id": f"r-{minuto}-{ip}",
+        }
+        payload = Allarme(
+            tentativo="A",
+            granularita="richiesta",
+            timestamp_utc=evento["timestamp_utc"],
+            ip=ip,
+            request_id=evento["request_id"],
+            score=0.0,
+            features={"parametri": []},
+            valori_normali={},
+        )
+        return {
+            "evento": evento,
+            "payload": payload,
+            "progressione": 0.0,
+            "rate": rate,
+            "finestra": (fine, ip),
+        }
+
+    def _campioni(self) -> dict[str, list[float]]:
+        return {
+            "payload": [0.0] * 100,
+            "progressione": [0.0] * 100,
+            "rate": [0.0] * 100,
+        }
+
+    def _config(self, **extra: str) -> dict[str, str]:
+        # p(rate=10) = 1/101 < 0.02 = 1 - 98/100.
+        return {**CONFIG, "TA_VAL_PERCENTILE": "98", **extra}
+
+    def test_raffica_singola_non_supera_persistenza(self) -> None:
+        config = self._config()
+        voci = [self._voce(0, 0.0), self._voce(1, 0.0), self._voce(2, 10.0)]
+        mappa = ti._p_rate_effettivi(voci, self._campioni(), config)
+        chiave = (BASE + timedelta(seconds=120), "10.0.0.1")
+        grezzo, effettivo, persistente = mappa[chiave]
+        self.assertAlmostEqual(grezzo, 1.0 / 101.0)
+        self.assertEqual(effettivo, 1.0)
+        self.assertFalse(persistente)
+
+        allarmi = ti._fonde_eventi(voci, self._campioni(), config)
+        finestra = [a for a in allarmi if a.timestamp_utc == BASE + timedelta(seconds=119)]
+        self.assertEqual(len(finestra), 1)
+        self.assertEqual(finestra[0].features["p_rate"], 1.0)
+        self.assertAlmostEqual(finestra[0].features["p_rate_grezzo"], 1.0 / 101.0)
+        self.assertFalse(finestra[0].features["rate_persistente"])
+
+    def test_due_anomale_entro_tre_attive_persistono(self) -> None:
+        config = self._config()
+        # Gap ampio tra finestre attive: non conta come zero sintetico.
+        voci = [self._voce(0, 0.0), self._voce(10, 10.0), self._voce(200, 10.0)]
+        mappa = ti._p_rate_effettivi(voci, self._campioni(), config)
+        prima = mappa[(BASE + timedelta(seconds=600), "10.0.0.1")]
+        seconda = mappa[(BASE + timedelta(seconds=12000), "10.0.0.1")]
+        self.assertFalse(prima[2])
+        self.assertEqual(prima[1], 1.0)
+        self.assertTrue(seconda[2])
+        self.assertAlmostEqual(seconda[1], 1.0 / 101.0)
+
+        allarmi = ti._fonde_eventi(voci, self._campioni(), config)
+        finestra = [a for a in allarmi if a.granularita == "finestra"][-1]
+        self.assertEqual(finestra.features["p_rate"], seconda[1])
+        self.assertTrue(finestra.features["rate_persistente"])
+        self.assertEqual(finestra.features["componente"], "rate")
+
+    def test_k1_m1_disattiva_persistenza(self) -> None:
+        config = self._config(RATE_PERSISTENCE_K="1", RATE_PERSISTENCE_M="1")
+        voci = [self._voce(0, 0.0), self._voce(1, 0.0), self._voce(2, 10.0)]
+        mappa = ti._p_rate_effettivi(voci, self._campioni(), config)
+        grezzo, effettivo, persistente = mappa[
+            (BASE + timedelta(seconds=120), "10.0.0.1")
+        ]
+        self.assertAlmostEqual(grezzo, 1.0 / 101.0)
+        self.assertAlmostEqual(effettivo, grezzo)
+        self.assertTrue(persistente)
+
+    def test_validazione_parametri(self) -> None:
+        campioni = self._campioni()
+        for extra in (
+            {"RATE_PERSISTENCE_K": "0"},
+            {"RATE_PERSISTENCE_K": "4", "RATE_PERSISTENCE_M": "3"},
+            {"RATE_PERSISTENCE_K": "x"},
+            {"RATE_PERSISTENCE_M": "x"},
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                ti._p_rate_effettivi([], campioni, self._config(**extra))
+
+    def test_causalita_e_determinismo(self) -> None:
+        config = self._config()
+        campioni = self._campioni()
+        voci = [
+            self._voce(0, 0.0, "A"),
+            self._voce(1, 10.0, "B"),
+            self._voce(2, 10.0, "A"),
+            self._voce(3, 10.0, "B"),
+            self._voce(4, 10.0, "A"),
+        ]
+        riferimento = ti._p_rate_effettivi(voci, campioni, config)
+        self.assertEqual(
+            riferimento, ti._p_rate_effettivi(list(reversed(voci)), campioni, config)
+        )
+        prefisso = [
+            voce
+            for voce in voci
+            if voce["finestra"][0] <= BASE + timedelta(seconds=180)
+        ]
+        mappa_prefisso = ti._p_rate_effettivi(prefisso, campioni, config)
+        for chiave, valori in mappa_prefisso.items():
+            self.assertEqual(valori, riferimento[chiave])
 
 
 if __name__ == "__main__":

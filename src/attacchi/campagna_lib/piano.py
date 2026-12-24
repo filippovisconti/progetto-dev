@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 import random
 import sys
+import time
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import varianti
@@ -156,11 +157,47 @@ def _run_episode(
     return start, utc_now(), url, user_agent
 
 
+def _challenge_schedule(
+    episodes: Sequence[varianti.Episodio],
+    start: datetime,
+    config: ConfigurazioneCampagna,
+) -> list[datetime]:
+    """Distribuisce gli episodi challenge nella finestra utile con pause seedate."""
+    if not episodes:
+        return []
+    max_cost = max(_episode_cost(episode, config) for episode in episodes)
+    usable = (config.deadline - start).total_seconds() - max_cost
+    if usable <= 0:
+        return [start for _ in episodes]
+    # Lasciamo ~12% della finestra come margine per jitter e tempi reali,
+    # cosi l'ultimo episodio resta prima di planned_end_utc - margine.
+    span = usable * 0.88
+    slot = span / len(episodes)
+    rng = random.Random(f"{config.seed}:challenge-schedule")
+    targets: list[datetime] = []
+    for index in range(len(episodes)):
+        offset = index * slot + rng.uniform(0.0, slot * 0.55)
+        targets.append(start + timedelta(seconds=offset))
+    return targets
+
+
+def _wait_until(
+    target: datetime,
+    utc_now: Callable[[], datetime],
+    sleep: Callable[[float], None],
+) -> None:
+    """Attende la pausa deterministica pianificata prima dell'episodio."""
+    delay = (target - utc_now()).total_seconds()
+    if delay > 0:
+        sleep(delay)
+
+
 def main(
     *,
     utc_now: Callable[[], datetime] | None = None,
     benign_history: Callable[..., None] | None = None,
     execute: Callable[..., None] | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> None:
     """Esegue il piano deterministico completo entro la deadline e scrive i registri."""
     if utc_now is None:
@@ -169,10 +206,19 @@ def main(
         benign_history = _benign_history
     if execute is None:
         execute = _execute
+    if sleep is None:
+        sleep = time.sleep
     config = carica_configurazione()
     episodes = _build_episodes(config, 1)
     available = (config.deadline - utc_now()).total_seconds()
     planned = _plan_episodes(episodes, available, config)
+    # In challenge le 24 prove vanno distribuite nella finestra utile, non
+    # concentrate in pochi secondi; la matrice mantiene i suoi cicli pieni.
+    challenge_targets: list[datetime] = []
+    if config.mode == "challenge":
+        challenge_targets = _challenge_schedule(
+            planned, utc_now(), config
+        )
     # D15: in matrice si ripetono cicli pieni fino ad ATTACK_DEADLINE_UTC (già
     # planned_end_utc - ATTACK_END_MARGIN_*), con nuovi ID e seed per ciclo.
     # Una riduzione esplicita dev resta un subset singolo, non un ciclo pieno.
@@ -191,7 +237,9 @@ def main(
                 cycle_episodes, config.seed, network, hosts, active_locust_ips
             )
             stopped = False
-            for episode, ip in plan:
+            for index, (episode, ip) in enumerate(plan):
+                if challenge_targets:
+                    _wait_until(challenge_targets[index], utc_now, sleep)
                 remaining = (config.deadline - utc_now()).total_seconds()
                 if not _assert_episode_fits(episode, remaining, config):
                     stopped = True

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test mirati alla progressione C: uscita dall'ingresso, soglia da val, determinismo.
+"""Test mirati alla progressione: uscita dall'ingresso, soglia da val, determinismo.
 
 Usa solo sessioni sintetiche: nessuna lettura di data/ reali.
 """
@@ -14,9 +14,9 @@ from src import progressione
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {
     "WINDOW_SIZE_SEC": "60",
-    "TC_VAL_PERCENTILE": "99.5",
+    "PROGRESSIONE_VAL_PERCENTILE": "99.5",
     "SCORE_DECIMAL_PLACES": "4",
-    "C_ORDER_MIN_INTERIOR": "2",
+    "PROGRESSIONE_MIN_INTERIOR": "2",
 }
 
 
@@ -67,7 +67,7 @@ class TestProgressione(unittest.TestCase):
         allarmi = progressione.rileva_progressione(TRAIN, val, bloccata, CONFIG)
         self.assertEqual(len(allarmi), 1)
         allarme = allarmi[0]
-        self.assertEqual(allarme.tentativo, "C-progressione")
+        self.assertEqual(allarme.tentativo, "progressione")
         self.assertEqual(allarme.granularita, "finestra")
         self.assertEqual(allarme.ip, "10.21.0.2")
         self.assertEqual(allarme.score, 60.0)
@@ -83,7 +83,7 @@ class TestProgressione(unittest.TestCase):
     def test_progressione_min_interni_da_config(self) -> None:
         val = eventi([(0, "A"), (1, "B"), (2, "C"), (3, "D")], "10.20.0.2")
         test = eventi([(0, "A"), (1, "B"), (2, "C")], "10.21.0.3")
-        config_tre = {**CONFIG, "C_ORDER_MIN_INTERIOR": "3"}
+        config_tre = {**CONFIG, "PROGRESSIONE_MIN_INTERIOR": "3"}
         # Con due interni esce solo con k=2; con k=3 resta in ingresso.
         self.assertEqual(
             progressione.rileva_progressione(TRAIN, val, test, CONFIG), []

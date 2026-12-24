@@ -33,14 +33,9 @@ ORDINE_DIFFICOLTA = ("facile", "media", "difficile")
 _SPIEGABILITA: dict[str, tuple[bool, str]] = {
     "tentativo0_soglia": (True, "soglia MAD sulla lunghezza URI"),
     "tentativo_a_caratteri": (True, "contributo dei caratteri per parametro"),
-    "tentativo_b_iforest": (
-        False,
-        "score di Isolation Forest senza contributo per feature",
-    ),
-    "tentativo_c_sequenze": (True, "conteggio endpoint interni e path mai visti"),
     "tentativo_ibrido": (
         True,
-        "min-p di payload (A), C-progressione e tasso deviante",
+        "min-p con correzione Bonferroni di payload (A), progressione e rate",
     ),
 }
 

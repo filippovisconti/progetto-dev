@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+from src.impostazioni import DEFAULTS
 from src.rilevatori_comuni import Allarme, arrotonda_score, calibra_soglia
 
 from .caricamento import ContestoRun
@@ -72,11 +73,9 @@ def punto_operativo_regola_fissa(
 
 
 def _valori_percentili(config: dict[str, str]) -> list[float]:
-    """Griglia percentili già prevista da config.env: nessun numero cablato."""
-    chiave = "SWEEP_TB_VAL_PERCENTILE"
-    if chiave not in config:
-        raise KeyError(f"valutazione: chiave di configurazione mancante: {chiave}")
-    valori = [float(voce.strip()) for voce in config[chiave].split(",") if voce.strip()]
+    """Griglia percentili della curva da configurazione o default neutro."""
+    grezzo = config.get("CURVA_VAL_PERCENTILE", DEFAULTS["CURVA_VAL_PERCENTILE"])
+    valori = [float(voce.strip()) for voce in grezzo.split(",") if voce.strip()]
     if not valori:
         raise ValueError("valutazione: griglia percentili curva vuota")
     return sorted(set(valori))
