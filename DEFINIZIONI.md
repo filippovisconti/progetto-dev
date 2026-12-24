@@ -33,8 +33,12 @@ Regola che riassume più p-value in uno solo prendendo il minimo, cioè il compo
 Fonti: Tippett (1931), *The Methods of Statistics*, Williams & Norgate; Westfall e Young (1993), *Resampling-Based Multiple Testing*, Wiley.
 
 ### Correzione di Šidák
-Correzione per confronti multipli che trasforma un livello di significatività globale in un livello per singolo test, o equivalentemente corregge il p-value minimo con $1-(1-p_{\min})^{m}$ per $m$ componenti. È leggermente meno conservativa della correzione di Bonferroni e, sotto indipendenza, garantisce il controllo della probabilità di almeno un falso rifiuto; nell'ibrido si applica al minimo dei tre p-value.
+Correzione per confronti multipli che trasforma un livello di significatività globale in un livello per singolo test, o equivalentemente corregge il p-value minimo con $1-(1-p_{\min})^{m}$ per $m$ componenti. È leggermente meno conservativa della correzione di Bonferroni e richiede indipendenza dei test; per questo l'ibrido non la usa.
 Fonti: Šidák (1967), *Journal of the American Statistical Association* 62(318), DOI <https://doi.org/10.1080/01621459.1967.10482935>.
+
+### Correzione di Bonferroni
+Correzione per confronti multipli che moltiplica il p-value minimo per il numero $m$ di componenti, troncando a 1: $p_{\mathrm{corretto}}=\min(1,\,m\,p_{\min})$. È valida anche quando i test sono dipendenti, come i tre segnali dell'ibrido, ed è quindi la correzione usata nell'ibrido.
+Fonti: Bland e Altman (1995), *Multiple significance tests: the Bonferroni method*, BMJ 310(6973), DOI <https://doi.org/10.1136/bmj.310.6973.170>.
 
 ### Metodo di Fisher per combinare p-value
 Metodo che combina $m$ p-value indipendenti nella statistica $-2\sum_{i=1}^{m}\ln p_i$, distribuita come $\chi^2$ con $2m$ gradi di libertà sotto l'ipotesi nulla. Somma le evidenze e presuppone indipendenza dei test; nell'ibrido è scartato perché i componenti hanno scale diverse e dipendono tra loro.
@@ -67,7 +71,7 @@ Sistema che impara una rappresentazione del traffico normale e segnala come anom
 Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <https://doi.org/10.1145/1541880.1541882>.
 
 ### Tentativi 0, A, B, C e ibrido
-Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. Il Tentativo B applica un Isolation Forest a feature aggregate per IP in finestre temporali. Il Tentativo C apprende endpoint interni, ordine e progressione delle sessioni. L'ibrido combina payload di A, progressione di C e tasso di richieste deviante della finestra mediante p-value empirici e correzione di Šidák.
+Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. Il Tentativo B applica un Isolation Forest a feature aggregate per IP in finestre temporali. Il Tentativo C apprende endpoint interni, ordine e progressione delle sessioni. L'ibrido combina payload di A, progressione di C e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, mediante p-value empirici e correzione di Bonferroni; payload allarma per richiesta, progressione e rate una volta per finestra/IP.
 Fonti: progetto, `PLAN.md` (D25) e moduli `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/tentativo_b_iforest.py`, `src/tentativo_c_sequenze.py`, `src/tentativo_ibrido.py`.
 
 ### Distribuzione dei caratteri (Tentativo A)
@@ -75,7 +79,7 @@ Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una
 Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/tentativo_a_caratteri.py`.
 
 ### Modelli eterogenei e loro combinazione
-Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure usare regole correttive, come il minimo dei p-value con correzione di Šidák adottato dall'ibrido.
+Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure usare regole correttive, come il minimo dei p-value con correzione di Bonferroni adottato dall'ibrido.
 Fonti: Dietterich (2000), *Ensemble Methods in Machine Learning*, DOI <https://doi.org/10.1007/3-540-45014-9_1>; Fisher (1932), *Statistical Methods for Research Workers* <https://psychclassics.yorku.ca/Fisher/Methods/>.
 
 ### Addestramento, validazione e test
@@ -107,8 +111,8 @@ Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei p
 Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
 ### Tasso deviante della finestra
-Componente dell'ibrido che misura quanto il numero di richieste di un IP in una finestra si discosti dal comportamento normale, usando mediana e MAD del conteggio.
-Fonti: progetto, `src/tentativo_ibrido.py`; mediana e MAD come sopra.
+Componente dell'ibrido che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con mediana e MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, usando una scala almeno pari alla radice della mediana. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici.
+Fonti: progetto, `src/tentativo_ibrido.py` e `src/rilevatori_comuni.py`; mediana e MAD come sopra.
 
 ### Punteggio, soglia, percentile e calibrazione
 Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
@@ -141,7 +145,7 @@ Una singola riga HTTP registrata dal proxy per una transazione tra client e appl
 Fonti: RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; documentazione Nginx, modulo di log <https://nginx.org/en/docs/http/ngx_http_log_module.html>.
 
 ### Allarme
-Decisione del rilevatore su una richiesta o una finestra: il punteggio supera la soglia. Un allarme è l'unità tecnica emessa dal modello; è detto anche rilevamento.
+Decisione del rilevatore su una richiesta o una finestra: il punteggio supera la soglia. Un allarme è l'unità tecnica emessa dal modello; è detto anche rilevamento. Nell'ibrido payload allarma per richiesta, mentre progressione e rate emettono un solo allarme per finestra/IP.
 Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
 
 ### Incidente
@@ -343,7 +347,7 @@ Le challenge sono scenari d'attacco aggiuntivi lato server, separati dalla matri
 Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `PLAN.md`.
 
 ### Spiegazione degli allarmi e triage
-La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
+La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il Tentativo A individua anche il carattere e il parametro a maggior contributo. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
 Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `PLAN.md`; `src/spiegazione.py`.
 
 ### Modello opaco (scatola nera) e spiegabilità
@@ -409,6 +413,7 @@ Fonti: GitHub Docs, *About READMEs* <https://docs.github.com/en/repositories/man
 Le fonti citate nelle singole voci sono verificabili ai collegamenti indicati; si riportano qui gli estremi completi delle opere principali.
 
 - Axelsson, S. (2000). The Base-Rate Fallacy and the Difficulty of Intrusion Detection. *ACM Transactions on Information and System Security* 3(3). DOI <https://doi.org/10.1145/357830.357849>.
+- Bland, J. M., Altman, D. G. (1995). Multiple significance tests: the Bonferroni method. *BMJ* 310(6973). DOI <https://doi.org/10.1136/bmj.310.6973.170>.
 - Chandola, V., Banerjee, A., Kumar, V. (2009). Anomaly Detection: A Survey. *ACM Computing Surveys* 41(3). DOI <https://doi.org/10.1145/1541880.1541882>.
 - Davison, A. C., Hinkley, D. V. (1997). *Bootstrap Methods and their Application*. Cambridge University Press. DOI <https://doi.org/10.1017/CBO9780511802843>.
 - Efron, B. (1979). Bootstrap Methods: Another Look at the Jackknife. *The Annals of Statistics* 7(1). DOI <https://doi.org/10.1214/aos/1176344552>.

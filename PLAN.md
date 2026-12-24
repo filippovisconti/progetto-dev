@@ -116,7 +116,7 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D27 | Attribuzione per-richiesta | Ogni episodio forza un `User-Agent` univoco (`cyberai-attack/<id>`) su tutti gli strumenti e sulle richieste Python; `campagna.py` scrive `registro_richieste_<run>.csv` (timestamp, IP, metodo, path, UA). Solo `valutazione.py` legge registro attacchi e registro richieste; i rilevatori non usano UA né registri. L'attribuzione strict richiede che l'allarme cada su una richiesta d'attacco; il matching per finestra resta secondario. |
 
-| D28 | Metrica a incidenti | Un incidente è un gruppo massimale di allarmi sullo stesso IP con distanza ≤ `INCIDENT_GAP_SEC` (proposta 300s, in `config.env`). Incidente vero se contiene almeno una richiesta d'attacco; altrimenti falso. Il recall conta un attacco come rilevato appena un allarme lo copre (richiesta puntuale o sovrapposizione di finestra); gli incidenti servono solo a contare i falsi allarmi. Metrica primaria: recall per episodio a un budget comune di falsi incidenti/ora, più curva recall–falsi incidenti/ora per tier. Secondarie: falsi incidenti/ora (con intervallo medio tra falsi incidenti, «un falso incidente ogni N minuti»), precision a livello di incidente, falsi allarmi per 1000 richieste normali, precision a livello di allarme, ritardo; accanto al recall degli episodi sono riportati i mancati rilevamenti (episodi non rilevati / totale). FA/ora resta come colonna di continuità con D22 ma non decide il vincitore. CI bootstrap appaiati sugli episodi, seed in `config.env`. |
+| D28 | Metrica a incidenti | Un incidente è un gruppo massimale di allarmi sullo stesso IP con distanza ≤ `INCIDENT_GAP_SEC` (proposta 300s, in `config.env`). Incidente vero se contiene almeno una richiesta d'attacco; altrimenti falso. Il recall conta un attacco come rilevato appena un allarme lo copre (richiesta puntuale o sovrapposizione di finestra); gli incidenti servono solo a contare i falsi allarmi. Metrica primaria: recall per episodio a un budget comune di falsi incidenti/ora, più curva recall–falsi incidenti/ora per tier. Secondarie: falsi incidenti/ora (con intervallo medio tra falsi incidenti, «un falso incidente ogni N minuti»), precision a livello di incidente, falsi allarmi per 1000 richieste normali, precision a livello di allarme, ritardo; accanto al recall degli episodi sono riportati i mancati rilevamenti (episodi non rilevati / totale). FA/ora resta come colonna di continuità con D22 ma non decide il vincitore. I componenti a finestra (progressione e rate) emettono un solo allarme per finestra/IP; il payload resta per richiesta. CI bootstrap appaiati sugli episodi, seed in `config.env`. |
 
 | D29 | Run plan e congelamento dati | `train` 90m (seed 101), `val` 180m (seed 202), `test` 75m × 3 (seed 303/304/305), `challenge` 15m (seed 306), 30 utenti Locust, run `dev` ≤10m. Dataset congelato entro il 2026-12-22 alle 18:00; dopo si lavorano solo rilevatori, soglie e metriche. Il valutatore non rigenera il traffico: scarica il dataset e lancia `rigenera.sh`. |
 
@@ -229,7 +229,7 @@ progetto/
 │   ├── tentativo_a_caratteri.py   modello di caratteri per parametro
 │   ├── tentativo_b_iforest.py     Isolation Forest su feature per IP e finestra
 │   ├── tentativo_c_sequenze.py    sequenza di endpoint per IP (slide 31-32)
-│   ├── tentativo_ibrido.py        payload + sequenza + rate, fusione max-p (D25)
+│   ├── tentativo_ibrido.py        payload + sequenza + rate, fusione min-p con Bonferroni (D25)
 │   ├── elusione.py            esperimento: aumento lento del traffico normale
 │   ├── valutazione.py         tabelle e figure
 │   ├── spiegazione.py         allarmi in linguaggio semplice
@@ -440,7 +440,7 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 **Challenge OWASP Juice Shop nella campagna.** `attacchi/challenges.py` esegue 24 soluzioni server-side della guida ufficiale in quattro gruppi (`config`, `access`, `auth`, `injection`), integrati come episodi in testa ad `ATTACKS`; timeout da `CHALLENGE_TIMEOUT_SEC`. Solo richieste verso `nginx` interno, senza redirect. Verifica live: tutte le challenge rispondono come previsto; nella run `dev` di 2 minuti C ufficiale e `C-progressione` riconoscono gli episodi challenge, B non allarma. Tabelle in `results/esperimenti/confronto_challenge_dev.md`.
 
-**Esperimento finale 3×3 (D25–D29).** Il nucleo resta 0/A/B/C, ma la matrice principale confronta tre rilevatori: **T0** (scarso, una statistica), **A** (medio, payload per richiesta), **ibrido** (ottimo, payload + sequenza + rate, fusione max-p). B e C restano come componenti e ablation. Il banco di prova ha quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà:
+**Esperimento finale 3×3 (D25–D29).** Il nucleo resta 0/A/B/C, ma la matrice principale confronta tre rilevatori: **T0** (scarso, una statistica), **A** (medio, payload per richiesta), **ibrido** (ottimo, payload + sequenza + rate, fusione min-p con correzione di Bonferroni). B e C restano come componenti e ablation. Il banco di prova ha quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà:
 
 | | Facile | Media | Difficile |
 |---|---|---|---|
