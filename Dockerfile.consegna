@@ -3,7 +3,7 @@ FROM --platform=linux/amd64 docker.io/library/python:3.13-slim@sha256:e123d49d13
 ENV REPO_URL=https://github.com/<utente-o-org>/<nome-repo>.git \
     DELIVERY_TAG=consegna
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git pandoc tini util-linux texlive-xetex texlive-lang-italian && rm -rf /var/lib/apt/lists/*
+    git lmodern pandoc tini util-linux texlive-xetex texlive-lang-italian && rm -rf /var/lib/apt/lists/*
 RUN useradd -m lab
 WORKDIR /progetto
 VOLUME ["/progetto/results"]

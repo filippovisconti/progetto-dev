@@ -35,7 +35,8 @@ L'agente principale **non esegue direttamente** modifiche di implementazione qua
 
 ## Stile operativo (ponytail)
 
-- **Minimo necessario:** leggi solo i file utili al task (grep mirati, niente scansioni complete); riusa helper e strutture esistenti; la modifica più piccola che risolve, senza refactoring o astrazioni non richieste.
+- **Minimo necessario:** leggi solo i file utili al task (ricerche mirate, niente scansioni complete); riusa helper e strutture esistenti; la modifica più piccola che risolve, senza refactoring o astrazioni non richieste.
+- **Strumenti di file:** per leggere, cercare e modificare i file usare esclusivamente i tool dedicati (`read`, `grep`, `edit`, `write`); mai `cat`, `sed` o `grep` tramite shell per leggere o modificare file. La shell serve per eseguire comandi, test e diagnostica.
 - **Controlli mirati:** esegui solo il controllo minimo sufficiente; evita build o run complete se un test mirato basta.
 - **Stop sui dubbi:** decisioni aperte, ambiguità o deviazioni dal piano: fermati e riporta il dubbio senza indovinare.
 - **Tracciamento:** ogni subagente chiude con un report breve (massimo ~10 righe): esito, file modificati, controlli eseguiti e risultato, dubbi. L'agente principale riporta l'esito in `docs/log_fasi.md` alla chiusura della fase; i subagenti non modificano quel file.
@@ -61,6 +62,7 @@ Base: Google Python Style Guide adattata al progetto, più buone pratiche shell.
 5. **Dati fuori da Git:** log, CSV generati e output in `data/` o `results/` non vanno committati. I dataset ufficiali passano da GitHub Release e `dati.sha256`.
 6. **Numeri nella relazione:** mai scrivere risultati numerici a mano in `relazione.md`. Passano dai marcatori compilati da `src/compila_relazione.py`.
 7. **Fine riga e timestamp:** solo LF (`.gitattributes`), tutti i timestamp in UTC.
+8. **Lettura e scrittura dei file:** usare i tool dedicati (`read`, `grep`, `edit`, `write`); non usare `cat`, `sed` o `grep` via shell per leggere o modificare file.
 
 ## Piano preventivo e gestione dei dubbi (obbligatorio)
 

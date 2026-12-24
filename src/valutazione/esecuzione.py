@@ -191,7 +191,7 @@ def main() -> int:
     base = ROOT
     config = load_config(base / "config.env")
     risultati = esegui_valutazione(config, base)
-    stampa_criteri(risultati, config)
+    stampa_criteri(risultati)
     print(risultati["tabella_valutazione"])
     print(risultati["tabella_confronto"])
     return 0

@@ -163,7 +163,7 @@ class SpiegazioneTest(unittest.TestCase):
         for allarme_caso in esempi_per_rilevatore():
             with self.subTest(tentativo=allarme_caso.tentativo):
                 campi = spiegazione.spiega_allarme(
-                    allarme_caso, CONFIG, "GET /login?id=1"
+                    allarme_caso, "GET /login?id=1"
                 )
                 self.assertEqual(campi["timestamp_utc"], allarme_caso.timestamp_utc.isoformat())
                 self.assertEqual(campi["ip"], "2.2.2.2")
@@ -182,21 +182,22 @@ class SpiegazioneTest(unittest.TestCase):
 
     def test_frase_contiene_feature_e_riferimenti(self) -> None:
         casi = {a.tentativo: a for a in esempi_per_rilevatore()}
-        campi_0 = spiegazione.spiega_allarme(casi["0"], CONFIG, "GET /" + "a" * 79)
+        campi_0 = spiegazione.spiega_allarme(casi["0"], "GET /" + "a" * 79)
         self.assertIn("lunghezza_uri=80", campi_0["feature"])
         self.assertIn("scarto_dalla_mediana=68", campi_0["feature"])
         self.assertIn("mediana normale della lunghezza URI", campi_0["frase"])
-        self.assertIn("5.0000", campi_0["frase"])
+        self.assertIn("5.00", campi_0["frase"])
 
-        campi_c = spiegazione.spiega_allarme(casi["C"], CONFIG)
+        campi_c = spiegazione.spiega_allarme(casi["C"])
         self.assertIn("path_mai_visti=5", campi_c["feature"])
         self.assertIn("percentile normale dei path mai visti", campi_c["frase"])
         self.assertNotIn("interni_senza_ingresso=0", campi_c["feature"])
         self.assertIn("finestra", campi_c["richiesta"])
 
-        campi_i = spiegazione.spiega_allarme(casi["ibrido"], CONFIG, "POST /search")
+        campi_i = spiegazione.spiega_allarme(casi["ibrido"], "POST /search")
         self.assertIn("p_payload=0.0020", campi_i["feature"])
         self.assertIn("p_fuso=0.0001", campi_i["feature"])
+        self.assertIn("alpha=0.0085", campi_i["riferimento_normale"])
         self.assertNotIn("p_rate", campi_i["feature"])
         self.assertIn("soglia alpha", campi_i["frase"])
 
@@ -209,22 +210,22 @@ class SpiegazioneTest(unittest.TestCase):
                 # B (iForest) non ha riferimenti per feature: solo contesto globale.
                 if allarme_caso.tentativo != "B":
                     self.assertTrue(confronti)
-                campi = spiegazione.spiega_allarme(allarme_caso, CONFIG, "GET /x")
+                campi = spiegazione.spiega_allarme(allarme_caso, "GET /x")
                 for chiave, valore, riferimento in confronti:
                     nome_rif, valore_rif, _ = riferimento
                     atteso = (
                         f"{spiegazione._etichetta(chiave)} vale "
-                        f"{spiegazione._fmt(valore, CONFIG)} e "
+                        f"{spiegazione.formatta_campo(chiave, valore)} e "
                     )
                     self.assertIn(atteso, campi["frase"])
                     self.assertIn(
                         f"{spiegazione._etichetta(nome_rif)} "
-                        f"({spiegazione._fmt(valore_rif, CONFIG)})",
+                        f"({spiegazione.formatta_campo(nome_rif, valore_rif)})",
                         campi["frase"],
                     )
 
         casi = {a.tentativo: a for a in esempi_per_rilevatore()}
-        campi_a = spiegazione.spiega_allarme(casi["A"], CONFIG, "GET /x")
+        campi_a = spiegazione.spiega_allarme(casi["A"], "GET /x")
         self.assertIn("n_parametri_train=2", campi_a["riferimento_normale"])
         self.assertIn("supera", campi_a["frase"])
         self.assertNotIn("non supera", campi_a["frase"])
@@ -247,7 +248,7 @@ class SpiegazioneTest(unittest.TestCase):
                     valore, c_fallback.valori_normali[nome_rif], verso
                 )
             )
-        campi_c = spiegazione.spiega_allarme(c_fallback, CONFIG)
+        campi_c = spiegazione.spiega_allarme(c_fallback)
         self.assertIn("non supera", campi_c["frase"])
         self.assertNotIn(" e supera ", campi_c["frase"])
 
@@ -308,7 +309,7 @@ class SpiegazioneTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             percorso = spiegazione.scrivi_esempi_allarmi(
-                Path(tmp) / "allarmi_esempi.md", esempi, ["sqli", "xss", "csrf"], CONFIG
+                Path(tmp) / "allarmi_esempi.md", esempi, ["sqli", "xss", "csrf"]
             )
             testo = percorso.read_text(encoding="utf-8")
         self.assertEqual(testo.count("### Tipo `sqli`"), 1)
@@ -340,10 +341,10 @@ class SpiegazioneTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             primo = spiegazione.scrivi_esempi_allarmi(
-                Path(tmp) / "a.md", esempi, ["sqli"], CONFIG
+                Path(tmp) / "a.md", esempi, ["sqli"]
             )
             secondo = spiegazione.scrivi_esempi_allarmi(
-                Path(tmp) / "b.md", list(reversed(esempi)), ["sqli"], CONFIG
+                Path(tmp) / "b.md", list(reversed(esempi)), ["sqli"]
             )
             self.assertEqual(
                 primo.read_text(encoding="utf-8"), secondo.read_text(encoding="utf-8")
@@ -356,7 +357,7 @@ class SpiegazioneTest(unittest.TestCase):
             "builtins.open", vieta_registro(builtins.open)
         ), patch.object(Path, "read_text", vieta_registro(Path.read_text)):
             for allarme_caso in esempi_per_rilevatore():
-                spiegazione.spiega_allarme(allarme_caso, CONFIG, "GET /x")
+                spiegazione.spiega_allarme(allarme_caso, "GET /x")
             spiegazione.scrivi_esempi_allarmi(
                 Path(tmp) / "esempi.md",
                 [
@@ -370,7 +371,6 @@ class SpiegazioneTest(unittest.TestCase):
                     }
                 ],
                 ["sqli"],
-                CONFIG,
             )
 
     def test_integrazione_valutazione_usa_eventi_e_classifica(self) -> None:

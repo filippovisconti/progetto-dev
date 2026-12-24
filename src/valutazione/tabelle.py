@@ -4,40 +4,30 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from src.formattazione import formatta_metrica, formatta_probabilita
+
 from .caricamento import _base
 from .compatibilita import scegli_vincitore
 from .dati import ORDINE_DIFFICOLTA, RILEVATORI_MATRICE
 
 
-def _fmt(valore: Any, config: dict[str, str]) -> str:
-    decimali = int(config.get("SCORE_DECIMAL_PLACES", "4"))
-    if isinstance(valore, bool):
-        return "sì" if valore else "no"
-    if valore is None:
-        return "—"
-    if isinstance(valore, int):
-        return str(valore)
-    if isinstance(valore, float):
-        return f"{valore:.{decimali}f}"
-    return str(valore)
-
-
-def _leggi_falsi_incidenti(metriche: dict[str, Any], config: dict[str, str]) -> str:
+def _leggi_falsi_incidenti(metriche: dict[str, Any]) -> str:
     """Affianca al tasso la lettura umana: un falso incidente ogni N minuti."""
-    valore = _fmt(float(metriche["falsi_incidenti_ora"]), config)
+    valore = formatta_metrica(float(metriche["falsi_incidenti_ora"]))
     minuti = metriche["minuti_per_falso_incidente"]
     if minuti is None:
         return f"{valore} (nessuno)"
     return f"{valore} (1 ogni {float(minuti):.1f} min)"
 
 
-def _righe_criteri(criteri: dict[str, Any], config: dict[str, str]) -> list[str]:
+def _righe_criteri(criteri: dict[str, Any]) -> list[str]:
     righe = ["| criterio | valore | soglia | esito |", "| --- | --- | --- | --- |"]
     for nome in ("hard", "macro", "easy", "medium"):
         voce = criteri[nome]
         righe.append(
-            f"| {nome} | {_fmt(float(voce['delta']), config)} | "
-            f"{_fmt(float(voce['soglia']), config)} | {_fmt(bool(voce['esito']), config)} |"
+            f"| {nome} | {formatta_metrica(float(voce['delta']))} | "
+            f"{formatta_metrica(float(voce['soglia']))} | "
+            f"{formatta_metrica(bool(voce['esito']))} |"
         )
     budget = criteri["budget"]
     dettaglio = ", ".join(
@@ -46,13 +36,13 @@ def _righe_criteri(criteri: dict[str, Any], config: dict[str, str]) -> list[str]
     )
     righe.append(
         f"| budget falsi incidenti/ora | {dettaglio} | "
-        f"<= {_fmt(float(budget['soglia']), config)} | "
-        f"{_fmt(bool(budget['esito']), config)} |"
+        f"<= {formatta_metrica(float(budget['soglia']))} | "
+        f"{formatta_metrica(bool(budget['esito']))} |"
     )
     return righe
 
 
-def _righe_bootstrap(bootstrap: dict[str, Any], config: dict[str, str]) -> list[str]:
+def _righe_bootstrap(bootstrap: dict[str, Any]) -> list[str]:
     righe = [
         "| modalità | delta | IC inf | IC sup | p-value | episodi |",
         "| --- | --- | --- | --- | --- | --- |",
@@ -60,10 +50,10 @@ def _righe_bootstrap(bootstrap: dict[str, Any], config: dict[str, str]) -> list[
     for modalita in ("hard", "macro"):
         voce = bootstrap[modalita]
         righe.append(
-            f"| {modalita} | {_fmt(float(voce['delta']), config)} | "
-            f"{_fmt(float(voce['ic_inf']), config)} | "
-            f"{_fmt(float(voce['ic_sup']), config)} | "
-            f"{_fmt(float(voce['p_value']), config)} | {voce['n_episodi']} |"
+            f"| {modalita} | {formatta_metrica(float(voce['delta']))} | "
+            f"{formatta_metrica(float(voce['ic_inf']))} | "
+            f"{formatta_metrica(float(voce['ic_sup']))} | "
+            f"{formatta_probabilita(float(voce['p_value']))} | {voce['n_episodi']} |"
         )
     return righe
 
@@ -77,7 +67,7 @@ def scrivi_tabella_valutazione(
     cartella.mkdir(parents=True, exist_ok=True)
     percorso = cartella / "tabella_valutazione.md"
     righe = [
-        "# Tabella di valutazione (D28)",
+        "## Tabella di valutazione (D28)",
         "",
         ("| rilevatore | punto operativo | falsi incidenti/ora | falsi incidenti/ora val | "
         "entro budget | precision incidenti | precision allarmi | "
@@ -91,26 +81,29 @@ def scrivi_tabella_valutazione(
         metriche = risultati["metriche_test"][nome]
         punto = risultati["rilevatori"][nome]["punto_operativo"]
         spiegabile, motivo = risultati["rilevatori"][nome]["spiegabilita"]
-        descrizione = (
-            f"{punto['tipo']} soglia={_fmt(float(punto['soglia']), config)}"
+        tipo_visualizzato = (
+            "calibrato su validazione"
+            if punto["tipo"] == "calibrato_su_val"
+            else punto["tipo"]
         )
+        descrizione = f"{tipo_visualizzato} soglia={formatta_metrica(float(punto['soglia']))}"
         if punto["tipo"] == "regola_fissa":
             descrizione = (
-                f"regola fissa soglia={_fmt(float(punto['soglia']), config)}"
+                f"regola fissa soglia={formatta_metrica(float(punto['soglia']))}"
                 f" ({punto['motivo']})"
             )
         righe.append(
             f"| {nome} | {descrizione} | "
-            f"{_leggi_falsi_incidenti(metriche, config)} | "
-            f"{_fmt(float(punto['falsi_incidenti_ora_val']), config)} | "
-            f"{_fmt(bool(metriche['falsi_incidenti_ora'] <= budget), config)} | "
-            f"{_fmt(float(metriche['precision_incidenti']), config)} | "
-            f"{_fmt(float(metriche['precision_allarmi']), config)} | "
-            f"{_fmt(float(metriche['falsi_allarmi_per_1000_richieste_normali']), config)} | "
-            f"{_fmt(float(metriche['recall_episodio']), config)} "
+            f"{_leggi_falsi_incidenti(metriche)} | "
+            f"{formatta_metrica(float(punto['falsi_incidenti_ora_val']))} | "
+            f"{formatta_metrica(bool(metriche['falsi_incidenti_ora'] <= budget))} | "
+            f"{formatta_metrica(float(metriche['precision_incidenti']))} | "
+            f"{formatta_metrica(float(metriche['precision_allarmi']))} | "
+            f"{formatta_metrica(float(metriche['falsi_allarmi_per_1000_richieste_normali']))} | "
+            f"{formatta_metrica(float(metriche['recall_episodio']))} "
             f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati) | "
-            f"{_fmt(float(metriche['ritardo_medio']), config)} | "
-            f"{_fmt(float(metriche['falsi_allarmi_ora']), config)} | "
+            f"{formatta_metrica(float(metriche['ritardo_medio']))} | "
+            f"{formatta_metrica(float(metriche['falsi_allarmi_ora']))} | "
             f"{'sì' if spiegabile else 'no'} ({motivo}) |"
         )
     righe.extend(
@@ -127,14 +120,14 @@ def scrivi_tabella_valutazione(
             ),
         ]
     )
-    righe.extend(["", "## Criteri D28", ""])
-    righe.extend(_righe_criteri(risultati["criteri"], config))
-    righe.extend(["", "## Bootstrap appaiato sugli episodi", ""])
-    righe.extend(_righe_bootstrap(risultati["bootstrap"], config))
+    righe.extend(["", "### Criteri D28", ""])
+    righe.extend(_righe_criteri(risultati["criteri"]))
+    righe.extend(["", "### Bootstrap appaiato sugli episodi", ""])
+    righe.extend(_righe_bootstrap(risultati["bootstrap"]))
     righe.append(
         f"\nSeed bootstrap={config['SEED_BOOTSTRAP']}, "
         f"resample={config['BOOTSTRAP_RESAMPLES']}, "
-        f"alpha={config['BOOTSTRAP_ALPHA']}."
+        f"alpha={formatta_probabilita(float(config['BOOTSTRAP_ALPHA']))}."
     )
     percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
     return percorso
@@ -150,9 +143,9 @@ def scrivi_tabella_confronto(
     percorso = cartella / "tabella_confronto.md"
     metriche = risultati["metriche_test"]
     righe = [
-        "# Confronto 3×3 rilevatore × difficoltà (D25–D28)",
+        "## Confronto 3×3 rilevatore × difficoltà (D25–D28)",
         "",
-        "## Matrice principale",
+        "### Matrice principale",
         "",
         "| rilevatore | facile | media | difficile | macro | falsi allarmi/ora (D22) |",
         "| --- | --- | --- | --- | --- | --- |",
@@ -165,11 +158,11 @@ def scrivi_tabella_confronto(
         macro = sum(valori) / len(valori) if valori else 0.0
         righe.append(
             f"| {nome} | "
-            + " | ".join(_fmt(float(tier.get(t, 0.0)), config) for t in ORDINE_DIFFICOLTA)
-            + f" | {_fmt(macro, config)} | "
-            f"{_fmt(float(metriche[nome]['falsi_allarmi_ora']), config)} |"
+            + " | ".join(formatta_metrica(float(tier.get(t, 0.0))) for t in ORDINE_DIFFICOLTA)
+            + f" | {formatta_metrica(macro)} | "
+            f"{formatta_metrica(float(metriche[nome]['falsi_allarmi_ora']))} |"
         )
-    righe.extend(["", "## Per famiglia", ""])
+    righe.extend(["", "### Per famiglia", ""])
     # Le famiglie si ricavano dalle righe episodio; ordine alfabetico stabile.
     famiglie = sorted(
         {
@@ -184,12 +177,14 @@ def scrivi_tabella_confronto(
         righe.append(
             f"| {famiglia} | "
             + " | ".join(
-                _fmt(float(metriche[nome]["recall_famiglia"].get(famiglia, 0.0)), config)
+                formatta_metrica(
+                    float(metriche[nome]["recall_famiglia"].get(famiglia, 0.0))
+                )
                 for nome, _, _ in RILEVATORI_MATRICE
             )
             + " |"
         )
-    righe.extend(["", "## Challenge (appendice)", ""])
+    righe.extend(["", "### Challenge (appendice)", ""])
     challenge = risultati["metriche_challenge"]
     if any(challenge[nome] is not None for nome, _, _ in RILEVATORI_MATRICE):
         righe.append(
@@ -210,11 +205,10 @@ def scrivi_tabella_confronto(
             righe.append(
                 f"| {categoria} | "
                 + " | ".join(
-                    _fmt(
+                    formatta_metrica(
                         float(challenge[nome]["recall_categoria"].get(categoria, 0.0))
                         if challenge[nome] is not None
-                        else 0.0,
-                        config,
+                        else 0.0
                     )
                     for nome, _, _ in RILEVATORI_MATRICE
                 )
@@ -223,11 +217,10 @@ def scrivi_tabella_confronto(
         righe.append(
             "| *tutti* | "
             + " | ".join(
-                _fmt(
+                formatta_metrica(
                     float(challenge[nome]["recall_episodio"])
                     if challenge[nome] is not None
-                    else 0.0,
-                    config,
+                    else 0.0
                 )
                 for nome, _, _ in RILEVATORI_MATRICE
             )
@@ -235,7 +228,7 @@ def scrivi_tabella_confronto(
         )
     else:
         righe.append("Nessuna run challenge configurata.")
-    righe.extend(["", "## Curva recall–falsi incidenti/ora per tier", ""])
+    righe.extend(["", "### Curva recall–falsi incidenti/ora per tier", ""])
     righe.append(
         "| rilevatore | percentile | soglia | falsi incidenti/ora | "
         "recall facile | recall media | recall difficile |"
@@ -247,13 +240,14 @@ def scrivi_tabella_confronto(
             percentile = (
                 "regola fissa"
                 if punto.get("regola_fissa")
-                else _fmt(float(punto["percentile"]), config)
+                else formatta_metrica(float(punto["percentile"]))
             )
             righe.append(
-                f"| {nome} | {percentile} | {_fmt(float(punto['soglia']), config)} | "
-                f"{_fmt(float(punto['falsi_incidenti_ora']), config)} | "
+                f"| {nome} | {percentile} | "
+                f"{formatta_metrica(float(punto['soglia']))} | "
+                f"{formatta_metrica(float(punto['falsi_incidenti_ora']))} | "
                 + " | ".join(
-                    _fmt(float(tier.get(t, 0.0)), config) for t in ORDINE_DIFFICOLTA
+                    formatta_metrica(float(tier.get(t, 0.0))) for t in ORDINE_DIFFICOLTA
                 )
                 + " |"
             )
@@ -274,16 +268,16 @@ def scrivi_tabella_confronto(
         [
             "",
             (f"Colonna secondaria D22: vincitore={vincitore_d22 or 'nessuno'} "
-            f"(budget FA/ora={config['MAX_FA_PER_HOUR']})."),
+            f"(budget FA/ora={formatta_metrica(float(config['MAX_FA_PER_HOUR']))})."),
         ]
     )
     percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
     return percorso
 
 
-def stampa_criteri(risultati: dict[str, Any], config: dict[str, str]) -> None:
+def stampa_criteri(risultati: dict[str, Any]) -> None:
     """Stampa i criteri D28 verificati (usato dalla CLI)."""
-    for riga in _righe_criteri(risultati["criteri"], config):
+    for riga in _righe_criteri(risultati["criteri"]):
         print(riga)
-    for riga in _righe_bootstrap(risultati["bootstrap"], config):
+    for riga in _righe_bootstrap(risultati["bootstrap"]):
         print(riga)

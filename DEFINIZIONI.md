@@ -1,0 +1,429 @@
+# Glossario dei termini tecnici
+
+Questo glossario raccoglie i termini tecnici usati in `relazione.md` e ne fissa il significato nel contesto dell'esperimento. Le definizioni non contengono risultati numerici dell'esperimento: i valori misurati sono nelle tabelle generate dalla valutazione e nei marcatori della relazione. Dove il termine designa una convenzione del progetto, la definizione rimanda ai file di configurazione e di codice che la implementano; dove esiste una fonte esterna verificabile, viene indicata una pubblicazione, uno standard o una documentazione ufficiale.
+
+## Statistica e test d'ipotesi
+
+### Mediana
+Valore centrale di un insieme ordinato di osservazioni: divide il campione in due parti di uguale numerosità. Rispetto alla media è poco influenzata da valori estremi, proprietà utile quando la distribuzione ha una coda lunga.
+Fonti: NIST/SEMATECH e-Handbook of Statistical Methods, sezione su location and spread <https://www.itl.nist.gov/div898/handbook/>; Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>.
+
+### MAD (deviazione assoluta mediana)
+Mediana dei valori assoluti degli scostamenti dalla mediana: $\mathrm{MAD} = \operatorname{mediana}(|x_i - \operatorname{mediana}(x)|)$. È una misura robusta di dispersione: non dipende dalla media né dalla varianza e regge la presenza di code lunghe. Nel Tentativo 0 confronta la lunghezza dell'URI con mediana e MAD del traffico normale.
+Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; NIST/SEMATECH, *e-Handbook*, misure di scala robusta <https://www.itl.nist.gov/div898/handbook/>.
+
+### Media, varianza e deviazione standard
+La media è la somma dei valori divisa per il loro numero; la varianza è la media degli scostamenti quadratici dalla media e la deviazione standard è la sua radice quadrata. Sono stimatori efficienti per distribuzioni simmetriche, ma sensibili ai valori estremi e alle code lunghe; per questo il progetto preferisce mediana e MAD quando il normale ha una coda lunga.
+Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>; Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>.
+
+### Coda lunga
+Forma di distribuzione in cui una parte minoritaria ma non trascurabile delle osservazioni si colloca molto lontano dal centro, con valori elevati di lunghezza o grandi conteggi. Una coda lunga trascina media e varianza verso l'alto e rende poco robusti gli stimatori classici, come accade per richieste con query e path lunghi nel traffico normale.
+Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>; Tukey (1977), *Exploratory Data Analysis*, Addison-Wesley.
+
+### P-value e p-value empirico
+Un p-value è la probabilità, calcolata sotto un'ipotesi nulla, di osservare una statistica almeno altrettanto estrema di quella misurata; più è piccolo, più l'evidenza contro l'ipotesi nulla è forte. Nella forma empirica la probabilità è stimata senza assumere una distribuzione parametrica: si confronta il punteggio osservato con un campione di riferimento di punteggi normali e si calcola la frazione di valori almeno altrettanto estremi, aggiungendo una correzione per evitare stime nulle. Nell'ibrido i p-value sono calibrati solo sulla validazione.
+Fonti: North, Curtis e Sham (2002), DOI <https://doi.org/10.1086/341527>; Phipson e Smyth (2010), DOI <https://doi.org/10.2202/1544-6115.1585>; Wasserstein e Lazar (2016), DOI <https://doi.org/10.1080/00031305.2016.1154108>.
+
+### Significatività statistica
+Un risultato è detto statisticamente significativo quando la sua probabilità di comparire per sola fluttuazione campionaria sotto l'ipotesi nulla è bassa secondo una regola dichiarata. Nel progetto la significatività delle differenze tra rilevatori è valutata con bootstrap appaiato sugli episodi e con intervalli di confidenza, senza sostituire i criteri di budget.
+Fonti: Wasserstein e Lazar (2016), DOI <https://doi.org/10.1080/00031305.2016.1154108>; Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>.
+
+### Statistica min-p e p-value combinato
+Regola che riassume più p-value in uno solo prendendo il minimo, cioè il componente che fornisce l'evidenza più forte contro l'ipotesi nulla. Il minimo non è direttamente un p-value valido quando i componenti sono più d'uno, perché il massimo di più statistiche è più estremo di una singola statistica; va quindi corretto per il numero di confronti.
+Fonti: Tippett (1931), *The Methods of Statistics*, Williams & Norgate; Westfall e Young (1993), *Resampling-Based Multiple Testing*, Wiley.
+
+### Correzione di Šidák
+Correzione per confronti multipli che trasforma un livello di significatività globale in un livello per singolo test, o equivalentemente corregge il p-value minimo con $1-(1-p_{\min})^{m}$ per $m$ componenti. È leggermente meno conservativa della correzione di Bonferroni e, sotto indipendenza, garantisce il controllo della probabilità di almeno un falso rifiuto; nell'ibrido si applica al minimo dei tre p-value.
+Fonti: Šidák (1967), *Journal of the American Statistical Association* 62(318), DOI <https://doi.org/10.1080/01621459.1967.10482935>.
+
+### Metodo di Fisher per combinare p-value
+Metodo che combina $m$ p-value indipendenti nella statistica $-2\sum_{i=1}^{m}\ln p_i$, distribuita come $\chi^2$ con $2m$ gradi di libertà sotto l'ipotesi nulla. Somma le evidenze e presuppone indipendenza dei test; nell'ibrido è scartato perché i componenti hanno scale diverse e dipendono tra loro.
+Fonti: Fisher (1932), *Statistical Methods for Research Workers*, Oliver & Boyd <https://psychclassics.yorku.ca/Fisher/Methods/>; voce enciclopedica <https://en.wikipedia.org/wiki/Fisher%27s_method>.
+
+### Bootstrap e bootstrap appaiato
+Il bootstrap stima la variabilità di una statistica ricampionando con reimmissione le unità del campione. Il bootstrap appaiato ricampiona le stesse unità per tutti i metodi messi a confronto, conservando l'appaiamento tra i loro risultati; nel progetto le unità sono gli episodi, così le differenze tra rilevatori sono valutate sugli stessi episodi.
+Fonti: Efron (1979), *The Annals of Statistics* 7(1), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
+
+### Media macro (macro-average)
+Media semplice dei valori calcolati su ciascun livello di difficoltà, che dà lo stesso peso a facile, media e difficile; si contrappone alla media pesata per il numero di episodi. Nella relazione i margini su «difficile e macro» sono criteri di comportamento sui casi difficili e sulla media dei livelli.
+Fonti: Sokolova e Lapalme (2009), DOI <https://doi.org/10.1016/j.ipm.2009.03.002>; scikit-learn, metriche e parametro `average` <https://scikit-learn.org/stable/modules/model_evaluation.html>.
+
+### Tier (livello di difficoltà)
+Ciascuno dei livelli facile, media e difficile in cui sono organizzati gli episodi e lungo cui si leggono recall, falsi incidenti e curva operativa.
+Fonti: `PLAN.md` (D25); OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+
+### Criteri globali
+Insieme di condizioni di accettazione del progetto che combinano il rispetto del budget di falsi incidenti per ora con il comportamento del rilevatore sui livelli difficile e macro. Nel progetto il fallimento del budget implica il fallimento dei criteri globali anche se il recall è alto.
+Fonti: `PLAN.md` (D28); `src/valutazione/bootstrap.py`.
+
+### Intervallo di confidenza bootstrap
+Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori e non sostituisce i criteri di budget.
+Fonti: Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
+
+## Rilevamento e modello
+
+### Rilevatore di anomalie
+Sistema che impara una rappresentazione del traffico normale e segnala come anomale le richieste o le finestre che se ne discostano, senza vedere esempi d'attacco in addestramento. Il punteggio di anomalia cresce con lo scostamento; una soglia lo trasforma in allarme.
+Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <https://doi.org/10.1145/1541880.1541882>.
+
+### Tentativi 0, A, B, C e ibrido
+Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. Il Tentativo B applica un Isolation Forest a feature aggregate per IP in finestre temporali. Il Tentativo C apprende endpoint interni, ordine e progressione delle sessioni. L'ibrido combina payload di A, progressione di C e tasso di richieste deviante della finestra mediante p-value empirici e correzione di Šidák.
+Fonti: progetto, `PLAN.md` (D25) e moduli `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/tentativo_b_iforest.py`, `src/tentativo_c_sequenze.py`, `src/tentativo_ibrido.py`.
+
+### Distribuzione dei caratteri (Tentativo A)
+Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il Tentativo A apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/tentativo_a_caratteri.py`.
+
+### Modelli eterogenei e loro combinazione
+Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure usare regole correttive, come il minimo dei p-value con correzione di Šidák adottato dall'ibrido.
+Fonti: Dietterich (2000), *Ensemble Methods in Machine Learning*, DOI <https://doi.org/10.1007/3-540-45014-9_1>; Fisher (1932), *Statistical Methods for Research Workers* <https://psychclassics.yorku.ca/Fisher/Methods/>.
+
+### Addestramento, validazione e test
+Suddivisione dei dati in tre insiemi distinti: il training serve a stimare il modello, la validazione a calibrare soglie e percentili e a scegliere il punto operativo, il test a misurare una sola volta l'esito. Tenere il test fuori da ogni scelta evita il data leakage e rende la stima onesta.
+Fonti: Hastie, Tibshirani e Friedman (2009), *The Elements of Statistical Learning*, DOI <https://doi.org/10.1007/978-0-387-84858-7>; scikit-learn, *Train and evaluate* <https://scikit-learn.org/stable/modules/model_evaluation.html>.
+
+### Isolation Forest
+Metodo di rilevamento di anomalie non parametrico che costruisce un insieme di alberi decisionali casuali: le osservazioni rare sono isolate dopo pochi tagli, quindi hanno punteggio di anomalia più alto. Nel progetto è usato come controprova di un approccio opaco e con seed fisso e un solo processo per il determinismo.
+Fonti: Liu, Ting e Zhou (2008), *Isolation Forest*, ICDM, DOI <https://doi.org/10.1109/ICDM.2008.17>; documentazione scikit-learn <https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.IsolationForest.html>.
+
+### Metodo non parametrico
+Metodo statistico che non assume una forma fissa per la distribuzione dei dati e stima il comportamento direttamente dal campione. L'Isolation Forest e i percentili empirici sono non parametrici; la loro validità dipende dalla rappresentatività del campione normale, non da una legge gaussiana.
+Fonti: Wasserman (2004), *All of Statistics*, DOI <https://doi.org/10.1007/978-0-387-21736-9>; NIST/SEMATECH e-Handbook <https://www.itl.nist.gov/div898/handbook/>.
+
+### Feature (attributo)
+Variabile numerica o categoriale calcolata da un evento e usata dal modello. Nel progetto IP e user-agent non sono mai feature: l'IP è solo chiave di raggruppamento e lo user-agent serve unicamente alla valutazione per l'attribuzione degli episodi.
+Fonti: scikit-learn Glossary, *features* <https://scikit-learn.org/stable/glossary.html>; Kaufman et al. (2012), DOI <https://doi.org/10.1145/2382577.2382579>.
+
+### Finestra temporale
+Intervallo di tempo scorrevole o fisso in cui sono aggregati gli eventi di un IP per calcolare feature di tasso, conteggio o progressione. Un allarme emesso su una finestra copre un episodio se la finestra si sovrappone alle richieste dell'episodio.
+Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `PLAN.md` (D25–D28) e `src/dataset.py`.
+
+### Progressione (Tentativo C)
+Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint interni del traffico normale. Valori anomali di progressione o path mai visti segnalano una deviazione di sequenza.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/progressione.py` e `src/tentativo_c_sequenze.py`.
+
+### Payload
+Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei parametri, query o corpo della richiesta. Nel Tentativo A e nell'ibrido il payload è valutato tramite la distribuzione dei caratteri dei valori dei parametri.
+Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+
+### Tasso deviante della finestra
+Componente dell'ibrido che misura quanto il numero di richieste di un IP in una finestra si discosti dal comportamento normale, usando mediana e MAD del conteggio.
+Fonti: progetto, `src/tentativo_ibrido.py`; mediana e MAD come sopra.
+
+### Punteggio, soglia, percentile e calibrazione
+Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `PLAN.md` e `src/rilevatori_comuni.py`.
+
+### Punto operativo
+Coppia soglia-granularità con cui il rilevatore decide in esercizio. Nel progetto il punto operativo si sceglie sulla validazione entro il budget di falsi incidenti per ora; il test è usato una sola volta per misurarne l'esito.
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; `PLAN.md` (D28).
+
+### Warmup (riscaldamento iniziale)
+Fase iniziale di avvio in cui il sistema, il generatore di carico o le cache non sono ancora in regime stabile. Le richieste di questa fase vengono scartate dalla pipeline prima di addestrare o valutare i modelli, per evitare che un transitorio venga scambiato per anomalia.
+Fonti: Gregg (2013), *Systems Performance: Enterprise and the Cloud*, Prentice Hall; documentazione Locust <https://docs.locust.io/en/stable/>; implementazione in `src/dataset.py`.
+
+### Data leakage (fuga d'informazione)
+Uso in addestramento, selezione o calibrazione di informazioni provenienti dal test o dal futuro che il modello non avrebbe in esercizio; gonfia i risultati e rende la stima non riproducibile. Nel progetto soglie, percentili e scaler sono stimati solo su training o validazione, e il test non viene mai usato per ritoccare la soglia.
+Fonti: Kaufman et al. (2012), DOI <https://doi.org/10.1145/2382577.2382579>; scikit-learn, *Common pitfalls and recommended practices* <https://scikit-learn.org/stable/common_pitfalls.html>.
+
+### Seed, determinismo e arrotondamento coerente
+Il seed (seme) è il valore iniziale di un generatore pseudo-casuale: fissarlo rende ripetibile la sequenza di numeri estratti. Il determinismo garantisce che gli stessi dati e parametri producano sempre lo stesso risultato, indipendentemente dalla macchina. L'ordinamento esplicito degli eventi per istante e identificatore, il numero fisso di processi e l'arrotondamento a un numero fisso di decimali eliminano fonti di variabilità. Nel progetto i seed sono in `config.env` e il modello isolante usa un solo processo.
+Fonti: documentazione Python `random` <https://docs.python.org/3/library/random.html>; documentazione NumPy Random <https://numpy.org/doc/stable/reference/random/index.html>; documentazione scikit-learn su `random_state` <https://scikit-learn.org/stable/glossary.html>.
+
+### UTC
+Tempo universale coordinato, riferimento temporale privo di fuso e ora legale usato per confrontare istanti tra host e tra run. Nel log ogni richiesta porta l'istante in UTC.
+Fonti: RFC 3339, *Date and Time on the Internet: Timestamps*, DOI <https://doi.org/10.17487/RFC3339>.
+
+## Valutazione operativa
+
+### Richiesta
+Una singola riga HTTP registrata dal proxy per una transazione tra client e applicazione: metodo, URI, stato, byte, tempo, eventuale body troncato e metadati come IP e user-agent. È l'unità più fine del log, ma non coincide con l'unità di decisione dell'analista.
+Fonti: RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; documentazione Nginx, modulo di log <https://nginx.org/en/docs/http/ngx_http_log_module.html>.
+
+### Allarme
+Decisione del rilevatore su una richiesta o una finestra: il punteggio supera la soglia. Un allarme è l'unità tecnica emessa dal modello; è detto anche rilevamento.
+Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
+
+### Incidente
+Unità operativa che raggruppa un gruppo massimale di allarmi dello stesso IP i cui allarmi consecutivi distano non più di `INCIDENT_GAP_SEC` (definito in `config.env`). In pratica è ciò che un analista esamina come un singolo caso, non il singolo allarme.
+Fonti: NIST SP 800-61 Rev. 2, *Computer Security Incident Handling Guide*, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
+
+### Episodio d'attacco
+Una singola esecuzione di un attacco, con inizio, fine, famiglia, difficoltà e un identificatore univoco; nella campagna ogni episodio forza un user-agent distinto e viene registrato nel registro degli attacchi. Il matching della valutazione è per singolo episodio.
+Fonti: `PLAN.md` (D25–D28); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*.
+
+### Ground truth (etichette)
+Verità di riferimento che stabilisce quali richieste appartengono a un attacco e quali sono traffico normale. Nel progetto deriva dalla campagna controllata e dal registro, mai dai rilevatori, che non leggono alcun registro.
+Fonti: scikit-learn Glossary, *ground truth* <https://scikit-learn.org/stable/glossary.html>; `PLAN.md` (D27).
+
+### Matching per singolo episodio
+Regola che decide se un allarme rileva un episodio d'attacco. Per i modelli per richiesta l'allarme copre l'episodio se cade su una richiesta dell'episodio; per i modelli a finestra se la finestra si sovrappone alle richieste dell'episodio. Ogni episodio viene considerato singolarmente, non come aggregato di attacchi.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `PLAN.md` (D27–D28).
+
+### Allarme o incidente vero, falso allarme, falso incidente
+Un allarme o un incidente è vero se intercetta almeno una richiesta d'attacco, falso altrimenti. Il falso allarme è un allarme su richieste normali; il falso incidente è un incidente che non contiene alcuna richiesta d'attacco. I falsi positivi sono conteggiati solo sul traffico normale, così un allarme su una richiesta d'attacco non viene mai classificato come rumore.
+Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
+
+### Recall (richiamo) per episodio
+Frazione degli episodi d'attacco rilevati da almeno un allarme: episodi rilevati diviso episodi totali. Nella tabella è affiancata la colonna dei mancati sul totale. Nel progetto è distinta dal recall a livello di richiesta, perché un episodio e una richiesta hanno significati operativi diversi.
+Fonti: Sokolova e Lapalme (2009), DOI <https://doi.org/10.1016/j.ipm.2009.03.002>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>.
+
+### Precision (precisione) a livello di allarme
+Quota di allarmi che sono veri: allarmi veri diviso allarmi totali. Misura quanto rumore contiene la lista di allarmi che un analista dovrebbe esaminare.
+Fonti: Sokolova e Lapalme (2009), DOI <https://doi.org/10.1016/j.ipm.2009.03.002>; scikit-learn, metriche di classificazione <https://scikit-learn.org/stable/modules/model_evaluation.html>.
+
+### Precision (precisione) a livello di incidente
+Quota di incidenti che sono veri: incidenti veri diviso incidenti totali. È la precisione pertinente all'unità operativa, perché un incidente falso costa tempo di triage quanto un incidente vero.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
+
+### Falsi incidenti per ora
+Numero di incidenti falsi diviso le ore di traffico normale osservate; esprime il rumore operativo nell'unità di tempo in cui gli analisti lavorano. È una metrica secondaria rispetto al recall a budget, perché dipende dalla durata e dal volume del traffico.
+Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `PLAN.md` (D28).
+
+### Budget di falsi incidenti per ora
+Tetto massimo di falsi incidenti per ora di traffico normale che un punto operativo può produrre per essere accettabile. Il valore è in `config.env` (`MAX_FALSE_INCIDENTS_PER_HOUR`); il punto operativo si sceglie sulla validazione solo tra quelli entro il tetto.
+Fonti: `PLAN.md` (D28); impostazione in `config.env` e `src/impostazioni.py`.
+
+### Intervallo «un falso incidente ogni N minuti»
+Lettura umana del tasso di falsi incidenti: se il tasso è $R$ falsi incidenti per ora, l'intervallo medio tra falsi incidenti è $60/R$ minuti. Affianca il tasso in tabella per rendere immediata la frequenza attesa del rumore.
+Fonti: `src/valutazione/metriche.py` e `src/valutazione/tabelle.py`; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
+
+### Falsi allarmi per 1000 richieste normali
+Numero di allarmi emessi su richieste normali ogni 1000 richieste normali. Normalizza il rumore sul volume di traffico benigno e permette di confrontare rilevatori che decidono a granularità diversa; è distinta dalla precisione a livello di allarme, che rapporta gli allarmi veri al totale degli allarmi.
+Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `PLAN.md` (D28); implementazione in `src/valutazione`.
+
+### Falsi allarmi per ora (colonna D22)
+Metrica storica dei falsi allarmi per ora di traffico normale: $\text{allarmi\_falsi}/\text{ore normali}$, cioè il numero di allarmi emessi su richieste normali diviso le ore di traffico normale. Nasce dalla decisione D22 ed è mantenuta come colonna secondaria di continuità; la metrica primaria è invece definita a livello di incidente da D28.
+Fonti: `PLAN.md` (D22 e D28); `src/valutazione/metriche.py` (`falsi_allarmi_ora = allarmi_falsi / ore`).
+
+### Ritardo medio
+Tempo medio che intercorre tra l'inizio dell'episodio d'attacco e il primo allarme che lo copre. Misura la prontezza del rilevamento; un allarme tardivo riduce il tempo di reazione dell'operatore.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; implementazione in `src/valutazione/metriche.py` e `src/valutazione/incidenti.py`.
+
+### Curva recall–falsi incidenti per ora
+Curva che riporta il recall per episodio al variare del punto operativo (percentile di soglia) e del corrispondente tasso di falsi incidenti per ora. Mostra il compromesso tra copertura degli attacchi e rumore e permette di leggere il punto scelto sulla validazione rispetto ai punti vicini.
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>; `PLAN.md` (D28).
+
+### Ablazione
+Prova che rimuove o isola un componente di un sistema per misurarne il contributo. Nel progetto B e C sono componenti e ablazioni: mostrano quali segnali servono e quanto costa in spiegabilità un modello opaco.
+Fonti: scikit-learn, documentazione e linee guida sulla valutazione dei modelli <https://scikit-learn.org/stable/modules/model_evaluation.html>; `PLAN.md` (D25).
+
+## Infrastruttura e traffico
+
+### Laboratorio chiuso e isolato
+Ambiente sperimentale autonomo in cui applicazione, proxy, generatore di traffico e strumenti d'attacco girano su reti interne; l'applicazione non è raggiungibile dall'esterno e nessun attacco esce verso Internet. Serve a rendere l'esperimento innocuo e ripetibile, non a riprodurre una rete aziendale.
+Fonti: `PLAN.md`; Docker Docs, *What is a container* <https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/>; Docker Compose <https://docs.docker.com/compose/>.
+
+### HTTP (Hypertext Transfer Protocol)
+Protocollo applicativo con cui client e server web si scambiano richieste e risposte: la richiesta contiene metodo, URI, intestazioni (tra cui user-agent), eventuale corpo e metadati di tempo e dimensione. Nel progetto il proxy registra ogni richiesta HTTP in una riga di log.
+Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; RFC 9112, *HTTP/1.1*, DOI <https://doi.org/10.17487/RFC9112>.
+
+### URI (Uniform Resource Identifier)
+Sequenza che identifica una risorsa: schema, autorità (host e porta), percorso, query e frammento. Nel log del proxy l'URI comprende percorso e query della richiesta; la sua lunghezza è la feature del Tentativo 0.
+Fonti: RFC 3986, *Uniform Resource Identifier (URI): Generic Syntax*, DOI <https://doi.org/10.17487/RFC3986>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
+
+### Endpoint, path, query e parametri
+Un endpoint è una destinazione dell'applicazione (metodo e percorso) che tratta una richiesta; il path è il percorso della risorsa nell'URI, la query è la parte dopo il punto interrogativo e i parametri sono le coppie nome-valore in query o nel corpo. Sono i luoghi in cui compaiono i valori osservati dai rilevatori per caratteri, lunghezza o sequenze.
+Fonti: RFC 3986, DOI <https://doi.org/10.17487/RFC3986>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+
+### Indirizzo IP
+Numero che identifica un'interfaccia di rete in un protocollo internet; il progetto usa indirizzi IPv4. Nel log l'IP è un metadato e una chiave di raggruppamento per incidenti e finestre, mai una feature del modello: normali e attaccanti provengono dallo stesso pool e gli IP d'attacco hanno storia benigna.
+Fonti: RFC 791, *Internet Protocol*, DOI <https://doi.org/10.17487/RFC0791>; RFC 8200, *IPv6*, DOI <https://doi.org/10.17487/RFC8200>; `PLAN.md` (D26).
+
+### User-agent
+Intestazione HTTP che descrive il client o lo strumento che invia la richiesta. Nel progetto non è mai feature; ogni episodio forza un user-agent univoco e solo la valutazione lo usa per attribuire le richieste agli episodi.
+Fonti: RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; MDN Web Docs, *User-Agent* <https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/User-Agent>.
+
+### Metodo HTTP, codice di stato, tempo di risposta e byte
+Il metodo (es. GET o POST) indica l'operazione richiesta; il codice di stato è il numero a tre cifre della risposta (es. 200 o 404); il tempo è la durata della richiesta in secondi o millisecondi; i byte sono la dimensione trasferita. Sono campi del log del proxy usati per descrivere la richiesta, non feature dirette dei rilevatori.
+Fonti: RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; documentazione Nginx, modulo di log <https://nginx.org/en/docs/http/ngx_http_log_module.html>.
+
+### Identificatore della richiesta
+Campo che assegna a ogni richiesta un valore univoco, usato per deduplicare il log e ordinare gli eventi in modo deterministico. Nel progetto è parte della chiave di ordinamento insieme all'istante UTC.
+Fonti: documentazione Nginx, variabili di log <https://nginx.org/en/docs/http/ngx_http_log_module.html>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
+
+### Corpo della richiesta (body) e troncamento
+Il body è la parte della richiesta che trasporta dati, ad esempio un modulo o un payload JSON. Per limitare spazio e rischio il proxy registra solo una porzione del body oltre una soglia, detta troncamento; questa perdita è dichiarata tra i limiti del laboratorio.
+Fonti: RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; documentazione Nginx, log e limiti di dimensione <https://nginx.org/en/docs/http/ngx_http_log_module.html>.
+
+### Proxy inverso
+Server che riceve le richieste dei client per conto delle applicazioni interne, inoltrandole e restituendone le risposte; nel progetto è Nginx, che custodisce il log delle richieste e separa il traffico dall'applicazione Juice Shop. La scelta rende il punto di osservazione unico e non modificabile dai client.
+Fonti: documentazione Nginx, *NGINX Reverse Proxy* <https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
+
+### Log e log di accesso
+Registro testuale degli eventi osservati dal proxy: nel progetto una riga per richiesta con istante, IP, metodo, URI, stato, byte, user-agent, tempo, identificatore e body troncato. È l'unica sorgente di traffico per i rilevatori.
+Fonti: documentazione Nginx, `ngx_http_log_module` <https://nginx.org/en/docs/http/ngx_http_log_module.html>; NIST SP 800-92, *Guide to Computer Security Log Management*, DOI <https://doi.org/10.6028/NIST.SP.800-92>.
+
+### Pipeline di preparazione, normalizzazione, deduplica e righe malformate
+La pipeline è la sequenza unica di passaggi che prepara il log prima dell'uso: normalizza le stringhe, scarta il riscaldamento iniziale, elimina le richieste duplicate per identificatore, ordina gli eventi per istante e identificatore e segnala come malformate le righe che non rispettano il formato. La stessa pipeline vale per tutti i tentativi, così i confronti restano equi.
+Fonti: scikit-learn, *Pipeline* <https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; `src/dataset.py`.
+
+### Traffico normale e rumore
+Il traffico normale è l'insieme delle richieste legittime generate dai profili di utenti virtuali, usate per addestrare i modelli e per contare i falsi allarmi. Il rumore è l'insieme di richieste legittime ma irrilevanti o di errore che rendono il normale meno uniforme; non va confuso con un attacco.
+Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `PLAN.md`.
+
+### Dati sintetici
+Dati generati da un modello o da un simulatore invece che osservati in un ambiente reale. Il laboratorio è sintetico e controllato: offre etichette esatte e confronti equi, ma non misura la varietà di applicazioni e utenti di Internet.
+Fonti: Raghunathan (2021), *Synthetic Data*, DOI <https://doi.org/10.1146/annurev-statistics-040720-031848>.
+
+### Sessione
+Una sequenza di richieste correlate di un utente o di un attaccante nel tempo. Il Tentativo C usa la progressione nella sessione e la finestra temporale per aggregare richieste dello stesso IP.
+Fonti: OWASP Session Management Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html>; RFC 6265, *HTTP State Management Mechanism*, DOI <https://doi.org/10.17487/RFC6265>; `PLAN.md`.
+
+### OWASP Juice Shop
+Applicazione web volutamente vulnerabile usata come bersaglio, mantenuta dal progetto OWASP. Contiene falle di injection, controllo degli accessi, autenticazione e configurazione, adatte a una campagna controllata.
+Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; guida di gioco <https://pwning.owasp-juice.shop/>.
+
+### Nginx e proxy inverso
+Nginx è il server web e proxy inverso che riceve le richieste dei client e le inoltra a Juice Shop, registrando il log di accesso usato come unica sorgente di traffico. Il formato di log comprende istante, IP, metodo, URI, stato, byte, user-agent, tempo e identificatore della richiesta.
+Fonti: documentazione Nginx <https://nginx.org/en/docs/>; modulo di log <https://nginx.org/en/docs/http/ngx_http_log_module.html>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
+
+### Locust
+Generatore di carico distribuito usato per produrre il traffico virtuale degli utenti normali e per pilotare le richieste delle challenge. I profili di utenti virtuali si distribuiscono sul carico con ritmi, pause e percorsi variabili.
+Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; repository <https://github.com/locustio/locust>.
+
+### Utente virtuale, campagna di test e run
+Un utente virtuale è un profilo Locust che simula un utente del negozio. Una run è una singola esecuzione del laboratorio con seed e durata fissati. La campagna di test è l'insieme delle run e degli episodi d'attacco eseguiti per la valutazione; ogni run produce log, registro degli attacchi, registro delle richieste e manifest con impronte di integrità.
+Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; `PLAN.md` (D25–D29); `README.md`.
+
+### Pool IP unico
+Unico insieme di indirizzi da cui vengono scelti sia gli IP degli utenti normali sia quelli degli attaccanti, cosicché l'indirizzo IP non identifica di per sé un attacco. Gli IP d'attacco hanno una storia benigna sugli stessi endpoint del normale.
+Fonti: `PLAN.md` (D26); RFC 791, *Internet Protocol* <https://www.rfc-editor.org/rfc/rfc791>.
+
+### OWASP e OWASP Top 10
+OWASP (Open Worldwide Application Security Project) è una fondazione che pubblica risorse aperte sulla sicurezza delle applicazioni web. L'OWASP Top 10 è la lista delle dieci categorie di rischio più rilevanti per le applicazioni web, usata qui come riferimento per famiglie d'attacco e configurazioni errate.
+Fonti: OWASP <https://owasp.org/>; OWASP Top 10 <https://owasp.org/www-project-top-ten/>.
+
+### CWE (Common Weakness Enumeration)
+Catalogo pubblico di debolezze del software, ciascuna con un identificatore numerico (CWE-nnn) e una descrizione. È usato per collegare in modo univoco i tipi di vulnerabilità citati nella campagna, ad esempio CWE-89 per SQL injection, CWE-79 per XSS e CWE-639 per IDOR.
+Fonti: MITRE CWE <https://cwe.mitre.org/>; CWE-89 <https://cwe.mitre.org/data/definitions/89.html>; CWE-79 <https://cwe.mitre.org/data/definitions/79.html>; CWE-639 <https://cwe.mitre.org/data/definitions/639.html>.
+
+### Injection
+Famiglia di attacchi in cui un input malevolo viene interpretato come comando o dati di struttura da un interprete (database, browser, sistema). Comprende SQL injection, cross-site scripting e altre iniezioni; nel progetto è una delle famiglie della matrice degli attacchi.
+Fonti: OWASP Top 10, *A03:2021 Injection* <https://owasp.org/Top10/A03_2021-Injection/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+
+### SQL injection
+Iniezione di codice SQL attraverso dati non validati, che può alterare query, leggere o modificare dati del database (CWE-89). Nel progetto è un esempio di attacco della famiglia injection.
+Fonti: MITRE CWE-89 <https://cwe.mitre.org/data/definitions/89.html>; OWASP SQL Injection Prevention Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html>; OWASP Top 10 <https://owasp.org/Top10/A03_2021-Injection/>.
+
+### Cross-site scripting (XSS)
+Iniezione di script nel contenuto servito a un altro utente, eseguito nel suo browser (CWE-79). È un esempio della famiglia injection; gli attacchi XSS rientrano anche nelle challenge lato server descritte nel progetto.
+Fonti: MITRE CWE-79 <https://cwe.mitre.org/data/definitions/79.html>; OWASP Cross Site Scripting Prevention Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html>.
+
+### IDOR e controllo degli accessi
+IDOR (Insecure Direct Object Reference) è l'accesso a una risorsa altrui manipolando un identificatore esposto, dovuto a un controllo degli accessi mancante o debole (CWE-639). Nel progetto «accesso e IDOR» è una famiglia d'attacco.
+Fonti: MITRE CWE-639 <https://cwe.mitre.org/data/definitions/639.html>; OWASP Top 10, *A01:2021 Broken Access Control* <https://owasp.org/Top10/A01_2021-Broken-Access-Control/>; OWASP Insecure Direct Object Reference Prevention Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html>.
+
+### Autenticazione (attacchi)
+Famiglia di attacchi contro i meccanismi di identificazione e autenticazione, come tentativi di indovinare, riusare o falsificare credenziali e token. Corrisponde alla categoria OWASP delle identificazione e autenticazione compromesse.
+Fonti: OWASP Top 10, *A07:2021 Identification and Authentication Failures* <https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/>; NIST SP 800-63B, *Digital Identity Guidelines* <https://pages.nist.gov/800-63-3/sp800-63b.html>.
+
+### Scanning e abuso di tasso
+Il scanning è l'esplorazione automatizzata di percorsi, parametri e servizi per individuare superfici d'attacco; l'abuso di tasso è l'invio di richieste in volume o frequenza anomali per enumerare, forzare o esaurire risorse. Nel progetto formano una famiglia d'attacco distinta da injection, accesso e autenticazione.
+Fonti: NIST SP 800-115, *Technical Guide to Information Security Testing and Assessment*, DOI <https://doi.org/10.6028/NIST.SP.800-115>; OWASP Automated Threats to Web Applications <https://owasp.org/www-project-automated-threats-to-web-applications/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+
+### Scanner, fuzzer, tool di injection e script propri
+Uno scanner automatizza la ricerca di vulnerabilità; un fuzzer invia input variati o casuali per provocare comportamenti imprevisti; un tool di injection genera payload per classi specifiche di attacco; gli script propri sono programmi scritti per la campagna. Insieme sono gli strumenti reali, o sottoinsieme di essi, usati nel progetto.
+Fonti: OWASP ZAP <https://www.zaproxy.org/>; Miller et al. (1990), *An empirical study of the reliability of UNIX utilities*, DOI <https://doi.org/10.1145/96267.96279>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+
+### Famiglie d'attacco
+Classificazione dei tipi di attacco usati nella campagna: injection (es. SQL injection, XSS), accesso e IDOR (controllo degli accessi), autenticazione (es. frode di credenziali o token), scanning e abuso di tasso (enumerazione e richieste automatizzate). La tassonomia si ispira alle categorie OWASP.
+Fonti: OWASP Top 10 <https://owasp.org/www-project-top-ten/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; OWASP Automated Threats to Web Applications <https://owasp.org/www-project-automated-threats-to-web-applications/>; `PLAN.md` (D25).
+
+### Difficoltà (facile, media, difficile)
+Livello di mimetizzazione dell'episodio d'attacco rispetto al traffico normale: facile produce richieste evidenti, difficile costruisce l'attacco per assomigliare al comportamento legittimo e per superare i controlli di soglia. È un parametro di progetto definito nella campagna.
+Fonti: `PLAN.md` (D25); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `src/attacchi/`.
+
+### Analisi dell'attacco e attribuzione per richiesta
+Ogni episodio imposta un user-agent univoco sulle proprie richieste; una fase di valutazione, e solo essa, legge il registro degli attacchi e il registro delle richieste per attribuire ogni richiesta all'episodio che l'ha generata. I rilevatori non leggono mai questi registri e non usano lo user-agent come feature.
+Fonti: `PLAN.md` (D27); RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
+
+### Challenge e configurazioni errate
+Le challenge sono scenari d'attacco aggiuntivi lato server, separati dalla matrice principale perché non omogenei; le configurazioni errate sono esposizioni di impostazioni sbagliate, come permessi o servizi non sicuri, che i rilevatori non coprono. Restano fuori dal confronto principale o sono riportate solo come appendice.
+Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `PLAN.md`.
+
+### Spiegazione degli allarmi e triage
+La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `PLAN.md`; `src/spiegazione.py`.
+
+### Modello opaco (scatola nera) e spiegabilità
+Un modello opaco produce una decisione senza che l'osservatore possa ispezionarne direttamente il motivo; la spiegabilità è la capacità di ricondurre la decisione a dati e regole comprensibili. Nel progetto l'Isolation Forest è la controprova opaca, mentre l'ibrido e la spiegazione conservano i p-value e il componente che ha fatto scattare l'allarme.
+Fonti: Guidotti et al. (2018), *A Survey of Methods for Explaining Black Box Models*, DOI <https://doi.org/10.1145/3236009>; `PLAN.md`.
+
+### Audit
+Verifica documentata e ricostruibile che gli eventi e le decisioni di un sistema rispettino regole e criteri dichiarati. Gli esempi di allarme sono prodotti per triage e audit: mostrano la decisione e i valori che l'hanno determinata.
+Fonti: NIST SP 800-92, *Guide to Computer Security Log Management*, DOI <https://doi.org/10.6028/NIST.SP.800-92>; `PLAN.md`.
+
+### Avversario adattivo
+Attaccante che conosce i modelli o le difese e modifica il proprio comportamento per eluderli, diversamente da un attacco registrato una volta per tutte. Nel progetto non viene testato un avversario adattivo che conosca i modelli; questo limite è dichiarato.
+Fonti: Biggio e Roli (2018), *Wild patterns: Ten years after the rise of adversarial machine learning*, DOI <https://doi.org/10.1016/j.patcog.2018.07.023>; `PLAN.md`.
+
+### Varianti e mutazioni deterministiche
+Una variante è un episodio diverso per richieste, path, identificatori, payload e tempi pur restando nella stessa famiglia e difficoltà; le mutazioni sono i cambiamenti applicati con seed fissi, così le stesse varianti si riproducono a ogni rigenerazione.
+Fonti: `PLAN.md` (D25); `src/attacchi/`; documentazione Python `random` <https://docs.python.org/3/library/random.html>.
+
+### Container, host e architettura ARM
+Un container è un ambiente di esecuzione isolato che impacchetta applicazione e dipendenze; l'host è la macchina che lo esegue. ARM è una famiglia di architetture di processori; l'emulazione su host diversi influenza i tempi di calcolo, che per questo non vengono usati nei confronti tra macchine.
+Fonti: Docker Docs <https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/>; QEMU Docs <https://www.qemu.org/docs/master/>; Arm Developer Documentation <https://developer.arm.com/documentation>.
+
+## Decisioni e parametri del progetto
+
+### D22 e D28
+D22 e D28 sono identificatori delle decisioni fissate in `PLAN.md`. D22 riguarda la scelta del modello e mantiene la metrica storica di falsi allarmi per ora; D28 definisce la metrica primaria a incidenti: recall per episodio a un budget comune di falsi incidenti per ora, con curva e metriche secondarie. Dove la relazione cita «criterio del budget D28» o «colonna secondaria D22» si riferisce a queste due convenzioni.
+Fonti: `PLAN.md`, sezione decisioni chiuse (D22 e D28).
+
+### D25–D29
+Identificatori dei vincoli dell'esperimento finale in `PLAN.md`: D25 fissa matrice e componenti del confronto, D26 il pool IP unico, D27 l'attribuzione per richiesta tramite user-agent univoco, D28 la metrica a incidenti, D29 le run definitive e il congelamento del dataset.
+Fonti: `PLAN.md` (D25–D29).
+
+### `INCIDENT_GAP_SEC`
+Distanza massima, in secondi, tra allarmi consecutivi dello stesso IP perché appartengano allo stesso incidente. Il valore è un parametro di `config.env`; cambiarlo cambia il raggruppamento e quindi il tasso di falsi incidenti.
+Fonti: `PLAN.md` (D28) e `config.env`.
+
+### `WARMUP_DURATION`, `MAX_FALSE_INCIDENTS_PER_HOUR`, `MAX_FA_PER_HOUR`, `SCORE_DECIMAL_PLACES`
+Parametri di configurazione: durata del riscaldamento iniziale da scartare; tetto del budget di falsi incidenti per ora; tetto storico dei falsi allarmi per ora di D22; numero di decimali a cui si arrotondano punteggi e soglie per rendere coerenti i confronti interni. I valori stanno in `config.env` e nei default di `src/impostazioni.py`.
+Fonti: `config.env`; `src/impostazioni.py`; `README.md`.
+
+### Precisione di visualizzazione
+Regola unica condivisa in `src/formattazione.py`: metriche, tassi, punteggi e soglie normali con 2 decimali; p-value, probabilità e smoothing con 4 decimali, oppure `<0.0001` per i valori sotto la precisione di visualizzazione (compreso lo zero esatto di un bootstrap finito). La precisione interna dei punteggi e degli arrotondamenti resta `SCORE_DECIMAL_PLACES` e non cambia con la resa per il lettore.
+Fonti: `src/formattazione.py`; `src/impostazioni.py`; NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>.
+
+### Release, manifest e impronte di integrità
+La release è il pacchetto pubblicato con log, manifest delle run, registri e impronte di integrità dei dati. Un manifest elenca file e parametri di una run; un'impronta (hash) permette di verificare che il contenuto scaricato sia identico a quello pubblicato. La rigenerazione scarica i dati, verifica le impronte e riesegue rilevatori, valutazione, tabelle, spiegazioni e compilazione.
+Fonti: documentazione GitHub Releases <https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases>; NIST FIPS 180-4, *Secure Hash Standard*, DOI <https://doi.org/10.6028/NIST.FIPS.180-4>.
+
+### Registri di campagna
+File prodotti dalla campagna: il registro degli attacchi elenca gli episodi con inizio, fine, famiglia, difficoltà e user-agent; il registro delle richieste elenca istante, IP, metodo, path e user-agent. Solo la valutazione legge entrambi i registri per il matching; i rilevatori restano ciechi agli attacchi.
+Fonti: `PLAN.md` (D27); `src/attacchi/campagna.py`; `src/valutazione/caricamento.py`.
+
+### Riproducibilità
+Capacità di ottenere gli stessi risultati, o risultati compatibili entro l'incertezza dichiarata, a partire dagli stessi dati, configurazione e codice su macchine diverse. Nel progetto vi contribuiscono la release con impronte, i seed fissi, l'ordinamento deterministico, il singolo processo del modello isolante e l'arrotondamento coerente; l'emulazione e i container restano limiti dichiarati.
+Fonti: Association for Computing Machinery, *Artifact Review and Badging* <https://www.acm.org/publications/policies/artifact-review-and-badging-current>; NIST FIPS 180-4, DOI <https://doi.org/10.6028/NIST.FIPS.180-4>; `PLAN.md`.
+
+### README e repository Git
+Il README è il file di presentazione del repository che riporta comandi di rigenerazione, parametri e dettagli operativi; il repository Git è il contenitore versionato di codice, configurazione e documentazione del progetto, da cui si rigenerano dati e risultati pubblicati in release.
+Fonti: GitHub Docs, *About READMEs* <https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes>; Git Documentation <https://git-scm.com/docs>; `README.md`.
+
+## Fonti esterne principali
+
+Le fonti citate nelle singole voci sono verificabili ai collegamenti indicati; si riportano qui gli estremi completi delle opere principali.
+
+- Axelsson, S. (2000). The Base-Rate Fallacy and the Difficulty of Intrusion Detection. *ACM Transactions on Information and System Security* 3(3). DOI <https://doi.org/10.1145/357830.357849>.
+- Chandola, V., Banerjee, A., Kumar, V. (2009). Anomaly Detection: A Survey. *ACM Computing Surveys* 41(3). DOI <https://doi.org/10.1145/1541880.1541882>.
+- Davison, A. C., Hinkley, D. V. (1997). *Bootstrap Methods and their Application*. Cambridge University Press. DOI <https://doi.org/10.1017/CBO9780511802843>.
+- Efron, B. (1979). Bootstrap Methods: Another Look at the Jackknife. *The Annals of Statistics* 7(1). DOI <https://doi.org/10.1214/aos/1176344552>.
+- Fawcett, T. (2006). An introduction to ROC analysis. *Pattern Recognition Letters* 27(8). DOI <https://doi.org/10.1016/j.patrec.2005.10.010>.
+- Fisher, R. A. (1932). *Statistical Methods for Research Workers*. Oliver & Boyd. <https://psychclassics.yorku.ca/Fisher/Methods/>.
+- Kaufman, S., Rosset, S., Perlich, C., Stitelman, O. (2012). Leakage in Data Mining: Formulation, Detection, and Avoidance. *ACM Transactions on Knowledge Discovery from Data* 6(4). DOI <https://doi.org/10.1145/2382577.2382579>.
+- Leys, C., Ley, C., Klein, O., Bernard, P., Licata, L. (2013). Detecting outliers: Do not use standard deviation around the mean, use absolute deviation around the median. *Journal of Experimental Social Psychology* 49(4). DOI <https://doi.org/10.1016/j.jesp.2013.03.013>.
+- Liu, F. T., Ting, K. M., Zhou, Z.-H. (2008). Isolation Forest. *IEEE ICDM*. DOI <https://doi.org/10.1109/ICDM.2008.17>.
+- North, B. V., Curtis, D., Sham, P. C. (2002). A note on the calculation of empirical P values from Monte Carlo procedures. *American Journal of Human Genetics* 71(2). DOI <https://doi.org/10.1086/341527>.
+- Phipson, B., Smyth, G. K. (2010). Permutation P-values should never be zero. *Statistical Applications in Genetics and Molecular Biology* 9(1). DOI <https://doi.org/10.2202/1544-6115.1585>.
+- Šidák, Z. (1967). Rectangular Confidence Regions for the Means of Multivariate Normal Distributions. *Journal of the American Statistical Association* 62(318). DOI <https://doi.org/10.1080/01621459.1967.10482935>.
+- Sokolova, M., Lapalme, G. (2009). A systematic analysis of performance measures for classification tasks. *Information Processing & Management* 45(4). DOI <https://doi.org/10.1016/j.ipm.2009.03.002>.
+- Valeur, F., Vigna, G., Kruegel, C., Kemmerer, R. A. (2004). A Comprehensive Approach to Intrusion Detection Alert Correlation. *IEEE Transactions on Dependable and Secure Computing* 1(2). DOI <https://doi.org/10.1109/TDSC.2004.21>.
+- NIST SP 800-61 Rev. 2 (2012). *Computer Security Incident Handling Guide*. DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
+- RFC 9110 (2022). *HTTP Semantics*. DOI <https://doi.org/10.17487/RFC9110>.
+- RFC 3339 (2002). *Date and Time on the Internet: Timestamps*. DOI <https://doi.org/10.17487/RFC3339>.
+- OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10 <https://owasp.org/www-project-top-ten/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+- Nginx documentation <https://nginx.org/en/docs/>; Locust documentation <https://docs.locust.io/en/stable/>; scikit-learn documentation <https://scikit-learn.org/stable/>.

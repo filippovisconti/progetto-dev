@@ -1,0 +1,33 @@
+% Impaginazione della relazione: frontespizio, indice e corpo separati.
+% Caricato da Pandoc con --include-in-header=docs/relazione_stile.tex.
+\usepackage{pdflscape}
+% Consente di spezzare o rientrare righe lunghe senza sforare il margine.
+\setlength{\emergencystretch}{3em}
+\sloppy
+
+\makeatletter
+% Frontespizio su pagina dedicata, senza numero di pagina.
+\renewcommand{\maketitle}{%
+  \clearpage
+  \thispagestyle{empty}%
+  \begin{center}
+    \vspace*{\fill}
+    {\Huge\bfseries \@title\par}
+    \vspace{2em}
+    {\Large \@author\par}
+    \vspace*{\fill}
+  \end{center}
+  \clearpage
+}
+% Indice su pagina dedicata in numeri romani; il corpo riparte da 1 in arabi.
+\let\relazioneorigineindice\tableofcontents
+\renewcommand{\tableofcontents}{%
+  \clearpage
+  \pagenumbering{roman}%
+  \relazioneorigineindice
+  \clearpage
+  \pagenumbering{arabic}%
+}
+\makeatother
+
+\renewcommand{\contentsname}{Indice}

@@ -16,7 +16,8 @@ from unittest.mock import patch
 
 from src import tentativo_ibrido
 from src.dataset import load_config
-from src.rilevatori_comuni import Allarme
+from src.formattazione import formatta_metrica, formatta_probabilita
+from src.rilevatori_comuni import Allarme, arrotonda_score
 from src.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
 from src.valutazione.caricamento import carica_contesto
 from src.valutazione.dati import (
@@ -321,21 +322,29 @@ class TestMetricheAllarmi(unittest.TestCase):
         self.assertAlmostEqual(metriche["recall_episodio"], 1 / 3)
 
     def test_lettura_umana_falsi_incidenti(self) -> None:
-        config = dict(CONFIG_MIN)
         self.assertEqual(
             _leggi_falsi_incidenti(
                 {"falsi_incidenti_ora": 4.0533, "minuti_per_falso_incidente": 14.8},
-                config,
             ),
-            "4.0533 (1 ogni 14.8 min)",
+            "4.05 (1 ogni 14.8 min)",
         )
         self.assertEqual(
             _leggi_falsi_incidenti(
                 {"falsi_incidenti_ora": 0.0, "minuti_per_falso_incidente": None},
-                config,
             ),
-            "0.0000 (nessuno)",
+            "0.00 (nessuno)",
         )
+
+    def test_formattazione_due_decimali_non_cambia_precisione_interna(self) -> None:
+        config = dict(CONFIG_MIN)
+        self.assertEqual(formatta_metrica(27.4777), "27.48")
+        self.assertEqual(formatta_metrica(520.9844), "520.98")
+        self.assertEqual(formatta_metrica(0.0), "0.00")
+        self.assertEqual(formatta_probabilita(0.5), "0.5000")
+        self.assertEqual(formatta_probabilita(0.0085), "0.0085")
+        self.assertEqual(formatta_probabilita(0.0001), "0.0001")
+        self.assertEqual(formatta_probabilita(0.0), "<0.0001")
+        self.assertEqual(arrotonda_score(27.47774, config), 27.4777)
 
 
 class TestPuntoOperativo(unittest.TestCase):
@@ -741,14 +750,18 @@ class TestIntegrazioneD28(unittest.TestCase):
             self.assertIn("episodi_totali", metriche)
             self.assertIn("episodi_non_rilevati", metriche)
             self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
-        self.assertIn("## Criteri D28", testo_val)
-        self.assertIn("## Bootstrap appaiato", testo_val)
+        self.assertIn("calibrato su validazione", testo_val)
+        self.assertNotIn("calibrato_su_val", testo_val)
+        for nome in ("T0", "A"):
+            self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
+        self.assertIn("### Criteri D28", testo_val)
+        self.assertIn("### Bootstrap appaiato", testo_val)
         testo_conf = Path(risultati["tabella_confronto"]).read_text(encoding="utf-8")
         for sezione in (
-            "## Matrice principale",
-            "## Per famiglia",
-            "## Challenge (appendice)",
-            "## Curva recall–falsi incidenti/ora per tier",
+            "### Matrice principale",
+            "### Per famiglia",
+            "### Challenge (appendice)",
+            "### Curva recall–falsi incidenti/ora per tier",
             "D22",
         ):
             self.assertIn(sezione, testo_conf)
@@ -763,7 +776,7 @@ class TestIntegrazioneD28(unittest.TestCase):
         )
         output = io.StringIO()
         with redirect_stdout(output):
-            stampa_criteri(risultati, self.config)
+            stampa_criteri(risultati)
         self.assertIn("| hard |", output.getvalue())
         self.assertIn("| macro |", output.getvalue())
 

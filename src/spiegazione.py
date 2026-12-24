@@ -10,10 +10,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from src.formattazione import formatta_metrica, formatta_probabilita
 from src.rilevatori_comuni import Allarme
 
 NOME_FILE_ESEMPI = "allarmi_esempi.md"
 N_FALSI_ESEMPI = 2
+# Chiavi che rappresentano p-value, probabilità o smoothing: 4 decimali o
+# «<0.0001», diversamente da metriche e soglie normali a 2 decimali.
+_PROBABILITA = {"p_payload", "p_progressione", "p_rate", "p_fuso", "alpha", "alfa_smoothing"}
 
 # Accoppiamento feature osservata -> (chiave in valori_normali, verso).
 # È solo metadato di presentazione: i valori arrivano già calcolati dai
@@ -59,21 +63,18 @@ def _etichetta(chiave: str) -> str:
     return _ETICHETTE.get(chiave, chiave.replace("_", " "))
 
 
-def _fmt(valore: Any, config: dict[str, str]) -> str:
-    if isinstance(valore, bool):
-        return "sì" if valore else "no"
-    if valore is None:
-        return "—"
-    if isinstance(valore, float):
-        decimali = int(config.get("SCORE_DECIMAL_PLACES", "4"))
-        return f"{valore:.{decimali}f}"
+def formatta_campo(chiave: str, valore: Any) -> str:
+    """Formatta un campo con la regola adatta alla sua natura."""
     if isinstance(valore, (list, tuple)):
-        return ", ".join(_fmt(voce, config) for voce in valore) or "nessuno"
+        return ", ".join(formatta_campo(chiave, voce) for voce in valore) or "nessuno"
     if isinstance(valore, dict):
         return "; ".join(
-            f"{chiave}={_fmt(voce, config)}" for chiave, voce in sorted(valore.items())
+            f"{nome}={formatta_campo(nome, voce)}"
+            for nome, voce in sorted(valore.items())
         )
-    return str(valore)
+    if chiave in _PROBABILITA:
+        return formatta_probabilita(valore)
+    return formatta_metrica(valore)
 
 
 def _confronta(osservato: Any, riferimento: Any, verso: str) -> bool:
@@ -148,7 +149,6 @@ def _frase(
     allarme: Allarme,
     richiesta: str,
     contributi: list[tuple[str, Any, tuple[str, Any, str] | None]],
-    config: dict[str, str],
 ) -> str:
     if allarme.granularita == "richiesta":
         oggetto = f"la richiesta «{richiesta}»"
@@ -158,20 +158,21 @@ def _frase(
     for chiave, valore, riferimento in contributi:
         etichetta = _etichetta(chiave)
         if riferimento is None:
-            pezzi.append(f"{etichetta} vale {_fmt(valore, config)}")
+            pezzi.append(f"{etichetta} vale {formatta_campo(chiave, valore)}")
             continue
         nome_riferimento, valore_riferimento, verso = riferimento
         verbo = _verbo(valore, valore_riferimento, verso)
         pezzi.append(
-            f"{etichetta} vale {_fmt(valore, config)} e {verbo} "
-            f"{_etichetta(nome_riferimento)} ({_fmt(valore_riferimento, config)})"
+            f"{etichetta} vale {formatta_campo(chiave, valore)} e {verbo} "
+            f"{_etichetta(nome_riferimento)} "
+            f"({formatta_campo(nome_riferimento, valore_riferimento)})"
         )
     if not pezzi:
         pezzi.append("non sono registrate feature da confrontare")
-    punteggio = f"punteggio {_fmt(allarme.score, config)}"
+    punteggio = f"punteggio {formatta_metrica(allarme.score)}"
     soglia = allarme.valori_normali.get("soglia")
     if soglia is not None:
-        punteggio += f" rispetto alla soglia {_fmt(soglia, config)}"
+        punteggio += f" rispetto alla soglia {formatta_metrica(soglia)}"
     return (
         f"Il rilevatore {allarme.tentativo} ha segnalato {oggetto} perché "
         + "; ".join(pezzi)
@@ -181,7 +182,6 @@ def _frase(
 
 def spiega_allarme(
     allarme: Allarme,
-    config: dict[str, str],
     richiesta: str | None = None,
 ) -> dict[str, str]:
     """Campi leggibili di un singolo allarme, pronti per il file di esempi."""
@@ -189,21 +189,22 @@ def spiega_allarme(
     testo_richiesta = richiesta or _richiesta_predefinita(allarme)
     feature_testo = (
         "; ".join(
-            f"{chiave}={_fmt(valore, config)}" for chiave, valore, _ in contributi
+            f"{chiave}={formatta_campo(chiave, valore)}"
+            for chiave, valore, _ in contributi
         )
         or "nessuna"
     )
     riferimenti_testo = (
         "; ".join(
-            f"{chiave}={_fmt(valore, config)}"
+            f"{chiave}={formatta_campo(chiave, valore)}"
             for chiave, valore in sorted(allarme.valori_normali.items())
         )
         or "nessuno"
     )
     soglia = allarme.valori_normali.get("soglia")
-    punteggio = _fmt(allarme.score, config)
+    punteggio = formatta_metrica(allarme.score)
     if soglia is not None:
-        punteggio += f" (soglia {_fmt(soglia, config)})"
+        punteggio += f" (soglia {formatta_metrica(soglia)})"
     return {
         "timestamp_utc": allarme.timestamp_utc.isoformat(),
         "ip": allarme.ip,
@@ -211,7 +212,7 @@ def spiega_allarme(
         "feature": feature_testo,
         "riferimento_normale": riferimenti_testo,
         "punteggio": punteggio,
-        "frase": _frase(allarme, testo_richiesta, contributi, config),
+        "frase": _frase(allarme, testo_richiesta, contributi),
     }
 
 
@@ -259,9 +260,9 @@ def seleziona_esempi(
     return attacchi, falsi, mancanti
 
 
-def _blocco(titolo: str, esempio: dict[str, Any], config: dict[str, str]) -> list[str]:
+def _blocco(titolo: str, esempio: dict[str, Any]) -> list[str]:
     allarme: Allarme = esempio["allarme"]
-    campi = spiega_allarme(allarme, config, str(esempio.get("richiesta", "")) or None)
+    campi = spiega_allarme(allarme, str(esempio.get("richiesta", "")) or None)
     return [
         f"### {titolo}",
         "",
@@ -282,7 +283,6 @@ def scrivi_esempi_allarmi(
     percorso: Path,
     esempi: list[dict[str, Any]],
     tipi_attacco: list[str],
-    config: dict[str, str],
 ) -> Path:
     """Scrive il file Markdown degli esempi di allarmi spiegati."""
     attacchi, falsi, mancanti = seleziona_esempi(esempi, tipi_attacco)
@@ -300,7 +300,7 @@ def scrivi_esempi_allarmi(
         for esempio in attacchi:
             tipo = str(esempio.get("tipo") or "non classificato")
             righe.extend(
-                _blocco(f"Tipo `{tipo}`", esempio, config)
+                _blocco(f"Tipo `{tipo}`", esempio)
             )
     else:
         righe.extend(["Nessun allarme classificato come attacco nei test.", ""])
@@ -308,7 +308,7 @@ def scrivi_esempi_allarmi(
     righe.extend(["## Falsi allarmi", ""])
     if falsi:
         for esempio in falsi:
-            righe.extend(_blocco("Falso allarme", esempio, config))
+            righe.extend(_blocco("Falso allarme", esempio))
         if len(falsi) < N_FALSI_ESEMPI:
             righe.append(
                 f"Trovati {len(falsi)} falsi allarmi su {N_FALSI_ESEMPI} richiesti."

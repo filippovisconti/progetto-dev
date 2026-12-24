@@ -24,13 +24,15 @@ scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
   confronto Nginx, configurazione).
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`,
   `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
-- `tests/` — suite `unittest` (100 test definiti, skip condizionali se mancano
+- `tests/` — suite `unittest` (108 test definiti, skip condizionali se mancano
   `scikit-learn`, `matplotlib` o il dataset locale).
 - `config.env`/`config.esperimento.env`/`src/impostazioni.py`: vedi «Configurazione».
 - `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`,
   `docker-compose.yml`, `nginx/`, `rigenera.sh`, `dati.sha256`, `requirements.txt`.
 - `relazione.md` — relazione scientifica; `relazione_compilata.md` e
   `results/relazione.pdf` sono generati e non versionati.
+- `DEFINIZIONI.md` — glossario in italiano dei termini tecnici con fonti esterne;
+  `docs/relazione_stile.tex` — stile LaTeX del PDF (frontespizio, indice, A4).
 
 ## Configurazione
 
@@ -150,7 +152,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ruff check .
 ```
 
-Sono definiti 100 test; gli skip condizionali coprono librerie locali assenti o dataset
+Sono definiti 108 test; gli skip condizionali coprono librerie locali assenti o dataset
 per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
 ### 8. Relazione e PDF
@@ -159,11 +161,14 @@ per la verifica di integrità. `ruff` non è una dipendenza runtime.
 python3 src/compila_relazione.py
 python3 src/conteggio.py
 pandoc relazione_compilata.md -o results/relazione.pdf \
-  --pdf-engine=xelatex -V lang=it -V geometry:margin=2cm --toc --number-sections
+  --pdf-engine=xelatex -V lang=it -V papersize:a4 -V geometry:margin=2cm \
+  --include-in-header=docs/relazione_stile.tex --toc --number-sections
 ```
 
 `compila_relazione.py` inserisce nelle tabelle generate i marcatori di `relazione.md`;
 `conteggio.py` verifica `MAX_REPORT_WORDS`. Nessun numero di risultato è scritto a mano.
+Tabelle ed esempi mostrano i numeri a 2 decimali; punteggi e soglie interne restano a
+4 decimali (`SCORE_DECIMAL_PLACES`) per non alterare calcoli e riproducibilità.
 
 ## Riproducibilità e consegna (Fase 8/D30)
 

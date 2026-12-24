@@ -116,6 +116,4 @@ def scrivi_esempi_allarmi(
                     }
                 )
     percorso = base / config["RESULTS_DIR"] / spiegazione.NOME_FILE_ESEMPI
-    return spiegazione.scrivi_esempi_allarmi(
-        percorso, esempi, sorted(tipi), config
-    )
+    return spiegazione.scrivi_esempi_allarmi(percorso, esempi, sorted(tipi))
