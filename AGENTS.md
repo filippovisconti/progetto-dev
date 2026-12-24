@@ -33,6 +33,8 @@ L'agente principale **non esegue direttamente** modifiche di implementazione qua
 
 **Eccezioni (nessuna delega necessaria):** domande di sola lettura, spiegazioni rapide, o correzioni di typo su un singolo file di documentazione.
 
+**Regola per ogni delega:** il prompt al subagente ricorda esplicitamente di usare solo i tool `read`/`grep`/`edit`/`write` e mai `cat`/`sed`/`grep` tramite shell. I profili in `.opencode/agents/*.md` devono restare allineati a questa regola.
+
 ## Stile operativo (ponytail)
 
 - **Minimo necessario:** leggi solo i file utili al task (ricerche mirate, niente scansioni complete); riusa helper e strutture esistenti; la modifica più piccola che risolve, senza refactoring o astrazioni non richieste.
