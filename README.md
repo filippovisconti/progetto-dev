@@ -5,7 +5,7 @@ campagna di attacco dal container `attacker`. Il dataset deterministico alimenta
 rilevatori `T0`, `A` e `ibrido` valutati con la metrica a incidenti
 D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
 scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
-[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-24): sanity `dev` da 5 minuti superate su `test1` e `challenge`; codice pronto per le run ufficiali v5, dai cui dati dipendono tabelle, impronte e PDF finali. Dati e risultati v4 provvisori e non validi dopo P0/P1.
+[`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-25): run ufficiali v5 concluse su `train`, `val`, `test1..3` e `challenge`; tabelle, impronte, esempi, relazione compilata e PDF rigenerati dai dati v5.
 
 ## Requisiti e ambiente
 
