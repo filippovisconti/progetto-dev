@@ -7,6 +7,14 @@ D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risul
 scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
 [`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-25): run ufficiali v5 concluse su `train`, `val`, `test1..3` e `challenge`; tabelle, impronte, esempi, relazione compilata e PDF rigenerati dai dati v5.
 
+## Inizia qui
+
+- `relazione.md` è il documento da leggere per primo: domanda, metodo, risultati v5, interpretazione e limiti.
+- `README.md` (questo file) contiene la mappa del repository, i comandi e le note operative.
+- `docs/DEFINIZIONI.md` spiega i termini tecnici; `docs/PLAN.md` raccoglie decisioni, fasi e controlli.
+- Per il codice bastano `src/rilevatori/` (T0, A, ibrido e componenti) e `src/valutazione/`; gli altri sottopacchetti sono infrastruttura e supporto.
+- Per eseguire: `scripts/00_prepara.sh`, `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh` e `rigenera.sh`.
+
 ## Requisiti e ambiente
 
 - Docker Engine/Desktop con Compose v2; piattaforma unica `linux/amd64` (`PLATFORM` in
@@ -16,24 +24,14 @@ scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
 
 ## Struttura del repository
 
-- `src/` — unico package Python: `dataset.py`, `impostazioni.py`, `progressione.py`,
-  `spiegazione.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`,
-  `scarica_dati.py`; sottopacchetti `valutazione/` (metriche D28/D22, incidenti,
-  bootstrap, tabelle), `attacchi/` (campagna, varianti, challenge, strumenti),
-  `traffico/` (profili Locust), `strumenti/` (verifica log, readiness, manifest,
-  confronto Nginx, configurazione).
-- `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`,
-  `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
-- `tests/` — suite `unittest` (154 test definiti, skip condizionali se mancano
-  `matplotlib` o il dataset locale).
-- `config.env`/`config.esperimento.env`/`src/impostazioni.py`: vedi «Configurazione».
-- `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`,
-  `docker-compose.yml`, `nginx/`, `rigenera.sh`, `dati.sha256`, `requirements.txt`.
-- `relazione.md` — relazione scientifica; `relazione_compilata.md` e
-  `results/relazione.pdf` sono generati e non versionati.
-- `DEFINIZIONI.md` — glossario in italiano dei termini tecnici con fonti esterne;
-  `docs/relazione_stile.tex` — stile LaTeX del PDF (frontespizio, indice, A4).
-- `backup_b_c.md` — archivio storico dei Tentativi B e C rimossi dal progetto attivo.
+- `README.md` — mappa e comandi; `relazione.md` — relazione scientifica; `AGENTS.md` — regole degli agenti.
+- `docs/` — documentazione: `PLAN.md` (decisioni e fasi), `DEFINIZIONI.md` (glossario con fonti), `log_fasi.md`, `domande_aperte.md`, `pulizia.md`, `relazione_stile.tex`; `docs/archivio/` conserva `backup_b_c.md` e `note_anomaly_detection.md`.
+- `src/` — pacchetto Python: nucleo (`dataset.py`, `impostazioni.py`, `formattazione.py`, `spiegazione.py`, `elusione.py`), entrypoint (`scarica_dati.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`), package `rilevatori/` (`comuni.py`, `lunghezza.py`, `caratteri.py`, `progressione.py`, `ibrido.py`) e sottopacchetti `valutazione/`, `attacchi/`, `traffico/`, `strumenti/`.
+- `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
+- `tests/` — suite `unittest` (154 test definiti, skip condizionali se mancano `matplotlib` o il dataset locale).
+- `config.env` / `config.esperimento.env` / `src/impostazioni.py`: vedi «Configurazione».
+- Infrastruttura: `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`, `rigenera.sh`, `dati.sha256`, `requirements.txt`.
+- `data/` e `results/` — generati e non versionati; `relazione_compilata.md` e `results/relazione.pdf` sono prodotti di `rigenera.sh`.
 
 ## Configurazione
 

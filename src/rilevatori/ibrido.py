@@ -22,10 +22,9 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from src import tentativo_a_caratteri
 from src.impostazioni import DEFAULTS
-from src.progressione import apprendi_flusso, punteggi_progressione
-from src.rilevatori_comuni import (
+from src.rilevatori import caratteri
+from src.rilevatori.comuni import (
     Allarme,
     arrotonda_score,
     finestre_per_ip,
@@ -33,6 +32,7 @@ from src.rilevatori_comuni import (
     p_value_empirico,
     tasso_deviante,
 )
+from src.rilevatori.progressione import apprendi_flusso, punteggi_progressione
 
 COMPONENTI = ("payload", "progressione", "rate")
 
@@ -322,8 +322,8 @@ def punteggi(
 ) -> tuple[list[Allarme], list[Allarme]]:
     """Score fusi (non filtrati) di val e test; base per punto operativo e curva."""
     if not val:
-        raise ValueError("tentativo_ibrido: val vuoto, impossibile calibrare i p-value")
-    payload_val, payload_test = tentativo_a_caratteri.punteggi(train, val, test, config)
+        raise ValueError("ibrido: val vuoto, impossibile calibrare i p-value")
+    payload_val, payload_test = caratteri.punteggi(train, val, test, config)
     ingressi, normali = apprendi_flusso(train)
     interni = set(normali) - set(ingressi)
     componenti_val = _componenti_eventi(val, payload_val, interni, config)
@@ -345,7 +345,7 @@ def rileva(
     """Allarma quando p_fuso (min-p corretto Bonferroni) scende sotto q."""
     percentile = float(config["TA_VAL_PERCENTILE"])
     if not 0.0 < percentile < 100.0:
-        raise ValueError(f"tentativo_ibrido: percentile non valido {percentile!r}")
+        raise ValueError(f"ibrido: percentile non valido {percentile!r}")
     # p_fuso = min(1, m * p_min) corretto con Bonferroni; q è il livello
     # nominale 1 - percentile/100 sul p-value corretto.
     alpha = 1.0 - percentile / 100.0

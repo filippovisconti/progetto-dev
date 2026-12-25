@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from src import spiegazione
-from src.rilevatori_comuni import Allarme, ordina_eventi
+from src.rilevatori.comuni import Allarme, ordina_eventi
 
 from .caricamento import (
     ContestoRun,

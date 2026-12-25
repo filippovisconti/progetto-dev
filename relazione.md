@@ -11,7 +11,7 @@ Kruegel e Vigna (*Anomaly Detection of Web-based Attacks*) modellano lunghezza, 
 
 # Ambiente
 
-I termini tecnici ricorrenti sono definiti con fonti verificabili nel glossario `DEFINIZIONI.md` e qui si usano in quel senso.
+I termini tecnici ricorrenti sono definiti con fonti verificabili nel glossario `docs/DEFINIZIONI.md` e qui si usano in quel senso.
 
 Il laboratorio è chiuso e isolato: ospita un'applicazione volutamente vulnerabile (OWASP Juice Shop), un proxy inverso che custodisce il log, un generatore di utenti virtuali e gli strumenti di attacco. Il traffico resta su reti interne, l'applicazione non è raggiungibile dall'esterno e nessun attacco esce verso Internet: la scelta rende l'esperimento innocuo e ripetibile anziché riprodurre una rete aziendale.
 
@@ -73,5 +73,5 @@ Comandi di rigenerazione, parametri di configurazione e dettagli operativi sono 
 
 - Kruegel e Vigna, *Anomaly Detection of Web-based Attacks*, 2003.
 - Chio e Freeman, *Machine Learning and Security*, O'Reilly, 2018 (cap. 3) e materiale `ch03-lab`.
-- Glossario dei termini tecnici e fonti: `DEFINIZIONI.md`.
-- Repository del progetto: `PLAN.md`, `config.env`, `docs/log_fasi.md`.
+- Glossario dei termini tecnici e fonti: `docs/DEFINIZIONI.md`.
+- Repository del progetto: `docs/PLAN.md`, `config.env`, `docs/log_fasi.md`.

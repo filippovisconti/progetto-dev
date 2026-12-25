@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.rilevatori_comuni import Allarme
+from src.rilevatori.comuni import Allarme
 
 from .caricamento import (
     ContestoRun,

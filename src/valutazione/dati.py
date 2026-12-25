@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from src import tentativo0_soglia, tentativo_a_caratteri, tentativo_ibrido
+from src.rilevatori import caratteri, ibrido, lunghezza
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,9 +31,9 @@ ORDINE_DIFFICOLTA = ("facile", "media", "difficile")
 
 # Motivazioni di spiegabilità: costanti testuali, nessun parametro di config.env.
 _SPIEGABILITA: dict[str, tuple[bool, str]] = {
-    "tentativo0_soglia": (True, "soglia MAD sulla lunghezza URI"),
-    "tentativo_a_caratteri": (True, "contributo dei caratteri per parametro"),
-    "tentativo_ibrido": (
+    "lunghezza": (True, "soglia MAD sulla lunghezza URI"),
+    "caratteri": (True, "contributo dei caratteri per parametro"),
+    "ibrido": (
         True,
         "min-p con correzione Bonferroni di payload (A), progressione e rate",
     ),
@@ -41,9 +41,9 @@ _SPIEGABILITA: dict[str, tuple[bool, str]] = {
 
 # Ordine fisso dei tre rilevatori della matrice D25 (niente set iterati).
 RILEVATORI_MATRICE: tuple[tuple[str, str, Any], ...] = (
-    ("T0", "tentativo0_soglia", tentativo0_soglia),
-    ("A", "tentativo_a_caratteri", tentativo_a_caratteri),
-    ("ibrido", "tentativo_ibrido", tentativo_ibrido),
+    ("T0", "lunghezza", lunghezza),
+    ("A", "caratteri", caratteri),
+    ("ibrido", "ibrido", ibrido),
 )
 
 

@@ -1,4 +1,4 @@
-# PLAN.md
+# Piano di lavoro
 
 Piano di lavoro per il progetto «Attacco e difesa di un'applicazione web».
 
@@ -192,56 +192,61 @@ Un agente non risolve una decisione aperta da solo. Se serve per andare avanti, 
 
 ## 4. Dettaglio dei file che vorrei avesse il repository
 
-```bash
+```text
 progetto/
-├── dati.sha256                impronte SHA-256 dei dataset pubblicati
-├── config.env                 unica sorgente di parametri, seed, digest e percorsi (D6)
-├── requirements.txt           dipendenze Python con versioni fisse (T8.1)
-├── README.md                  istruzioni, note di rete e limiti noti
+├── README.md                  punto di ingresso: mappa, comandi e limiti noti
+├── relazione.md               relazione scientifica con marcatori delle tabelle
+├── AGENTS.md                  regole operative degli agenti
+├── config.env                 configurazione condivisa, percorsi, immagini e release
+├── config.esperimento.env     durate, seed, traffico Locust e campagna
+├── requirements.txt           dipendenze Python con versioni fisse
+├── dati.sha256                impronte SHA-256 dei 20 asset delle run
 ├── docker-compose.yml         stack: juice-shop, nginx, locust, attacker
-├── Dockerfile                 immagine di valutazione (sviluppo, COPY del contesto)
-├── Dockerfile.consegna        artefatto di consegna: clona `consegna` all'avvio (D19)
-├── Dockerfile.attacker        immagine unica di attacco (sqlmap, ffuf, Nikto, campagna Python)
-├── scarica_dati.py            scarica i dataset dalla release, verifica le impronte
-├── rigenera.sh                rigenera tabelle e figure dentro il container
-├── nginx/
-│   ├── nginx.conf
-│   ├── log_format.conf        log_format fisso (vedi T1.2)
-│   └── body_logger.js         script njs opzionale, usato solo se T1.4 richiede njs
-├── locust/
-│   └── locustfile.py          tre profili: navigatore, acquirente, utente distratto
-├── attacchi/
-│   ├── campagna.py            orchestratore realistico a fasi (ricognizione, sondaggio, sfruttamento)
-│   ├── varianti.py            episodi facili/medi/difficili per famiglia (D25)
-│   ├── wordlist.txt           wordlist ridotta e versionata per ffuf
-│   ├── sqlmap.s
-│   ├── ffuf.sh
-│   └── nikto.sh
+├── Dockerfile                 immagine di valutazione
+├── Dockerfile.attacker        immagine di attacco (sqlmap, ffuf, Nikto, campagna)
+├── Dockerfile.consegna        artefatto di consegna
+├── Dockerfile.grafici         immagine opzionale per sweep e figure
+├── rigenera.sh                download, valutazione, tabelle, relazione e PDF
+├── nginx/                     configurazione e log_format del proxy
 ├── scripts/
-│   ├── 00_prepara.sh          build (valutazione e attacker), controllo digest, controllo modulo njs
-│   ├── 01_genera_traffico.sh  avvia lo stack, Locust headless, ferma lo stack
-│   ├── 02_attacchi.sh         lancia il container attacker (campagna.py) e raccoglie il registro
-│   ├── 03_pubblica.sh         raccoglie log e registro, calcola SHA-256, crea la release
-│   └── run_tutto.sh           sequenza completa: addestramento, validazione, test
-├── src/
-│   ├── dataset.py             lettura dei log, finestre temporali, feature
-│   ├── tentativo0_soglia.py   base: soglia MAD sulla lunghezza della URI
-│   ├── tentativo_a_caratteri.py   modello di caratteri per parametro
-│   ├── progressione.py            progressione delle sessioni (componente ibrido)
-│   ├── tentativo_ibrido.py        payload + progressione + rate, fusione min-p con Bonferroni (D25)
-│   ├── elusione.py            esperimento: aumento lento del traffico normale
-│   ├── valutazione.py         tabelle e figure
-│   ├── spiegazione.py         allarmi in linguaggio semplice
-│   ├── compila_relazione.py   sostituisce i marcatori nella relazione
-│   └── conteggio.py           verifica il limite di parole della relazione (T9.5)
-├── results/                   output generati (non versionato)
-├── data/                      dataset scaricati (non versionato)
+│   ├── 00_prepara.sh          build immagini e verifica ambiente
+│   ├── 01_genera_traffico.sh  run Locust, log e manifest
+│   ├── 02_attacchi.sh         campagna d'attacco manuale
+│   ├── 03_pubblica.sh         raccolta asset e release
+│   └── lib.sh                 helper bash condiviso
 ├── docs/
-│   ├── log_fasi.md            registro delle fasi completate
-│   ├── domande_aperte.md      domande per il gruppo
-│   └── tentativi.md           scelte e confronto dei tentativi
-├── relazione.md               testo della relazione con marcatori
-└── tests/                     test minimi per le funzioni di parsing e soglia
+│   ├── PLAN.md                decisioni, fasi e controlli
+│   ├── DEFINIZIONI.md         glossario tecnico con fonti
+│   ├── log_fasi.md            registro delle fasi e delle run
+│   ├── domande_aperte.md      decisioni sospese e storico
+│   ├── pulizia.md             note di pulizia storiche
+│   ├── relazione_stile.tex    stile LaTeX del PDF
+│   └── archivio/
+│       ├── backup_b_c.md      archivio dei Tentativi B e C rimossi
+│       └── note_anomaly_detection.md
+├── src/
+│   ├── dataset.py             pipeline log, finestre e feature
+│   ├── impostazioni.py        default Python dei moduli
+│   ├── formattazione.py       formato numerico condiviso
+│   ├── spiegazione.py         spiegazioni leggibili degli allarmi
+│   ├── elusione.py            estensione sperimentale di elusione
+│   ├── scarica_dati.py        download e verifica impronte
+│   ├── sweep_parametri.py     sweep opzionale dei parametri
+│   ├── compila_relazione.py   sostituzione dei marcatori nella relazione
+│   ├── conteggio.py           limite parole della relazione
+│   ├── rilevatori/
+│   │   ├── comuni.py          Allarme, calibrazione, p-value, tasso deviante
+│   │   ├── lunghezza.py       T0: lunghezza URI con mediana/MAD
+│   │   ├── caratteri.py       A: distribuzione dei caratteri per parametro
+│   │   ├── progressione.py    progressione delle sessioni
+│   │   └── ibrido.py          payload + progressione + rate, fusione min-p
+│   ├── valutazione/           caricamento, incidenti, metriche, bootstrap, tabelle
+│   ├── attacchi/              campagna, varianti, challenge, strumenti CLI
+│   ├── traffico/              profili Locust e traffico normale
+│   └── strumenti/             readiness, manifest, verifica log, confronto Nginx
+├── tests/                     suite unittest
+├── data/                      dataset generati (non versionati)
+└── results/                   tabelle, esempi, figure e PDF (non versionati)
 ```
 
 ---

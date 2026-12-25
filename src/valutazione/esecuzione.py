@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from src.dataset import lista_run, load_config, load_events, load_manifest, ore_normali
-from src.rilevatori_comuni import Allarme
+from src.rilevatori.comuni import Allarme
 
 from .bootstrap import (
     _episodi_appaiati,

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from src.rilevatori_comuni import (
+from src.rilevatori.comuni import (
     Allarme,
     arrotonda_score,
     calibra_soglia,

@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from src.dataset import load_manifest, ore_normali
-from src.rilevatori_comuni import Allarme
+from src.rilevatori.comuni import Allarme
 
 from .caricamento import (
     RichiestaAttacco,

@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from typing import Any
 
-from src.rilevatori_comuni import (
+from src.rilevatori.comuni import (
     Allarme,
     arrotonda_score,
     calibra_soglia,

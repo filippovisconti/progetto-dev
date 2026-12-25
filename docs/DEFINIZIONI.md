@@ -58,11 +58,11 @@ Fonti: Sokolova e Lapalme (2009), DOI <https://doi.org/10.1016/j.ipm.2009.03.002
 
 ### Tier (livello di difficoltà)
 Ciascuno dei livelli facile, media e difficile in cui sono organizzati gli episodi e lungo cui si leggono recall, falsi incidenti e curva operativa.
-Fonti: `PLAN.md` (D25); OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
+Fonti: `docs/PLAN.md` (D25); OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
 ### Criteri globali
 Insieme di condizioni di accettazione del progetto che combinano il rispetto del budget di falsi incidenti per ora con il comportamento del rilevatore sui livelli difficile e macro. Nel progetto il fallimento del budget implica il fallimento dei criteri globali anche se il recall è alto.
-Fonti: `PLAN.md` (D28); `src/valutazione/bootstrap.py`.
+Fonti: `docs/PLAN.md` (D28); `src/valutazione/bootstrap.py`.
 
 ### Intervallo di confidenza bootstrap
 Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori e non sostituisce i criteri di budget.
@@ -76,11 +76,11 @@ Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <ht
 
 ### Rilevatori 0, A e ibrido
 Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. L'ibrido combina payload di A, progressione delle sessioni e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, mediante p-value empirici e correzione di Bonferroni; payload allarma per richiesta, progressione e rate una volta per finestra/IP.
-Fonti: progetto, `PLAN.md` (D25) e moduli `src/tentativo0_soglia.py`, `src/tentativo_a_caratteri.py`, `src/progressione.py`, `src/tentativo_ibrido.py`.
+Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/rilevatori/lunghezza.py`, `src/rilevatori/caratteri.py`, `src/rilevatori/progressione.py`, `src/rilevatori/ibrido.py`.
 
 ### Distribuzione dei caratteri (Tentativo A)
 Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il Tentativo A apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/tentativo_a_caratteri.py`.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/rilevatori/caratteri.py`.
 
 ### Modelli eterogenei e loro combinazione
 Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure usare regole correttive, come il minimo dei p-value con correzione di Bonferroni adottato dall'ibrido.
@@ -100,11 +100,11 @@ Fonti: scikit-learn Glossary, *features* <https://scikit-learn.org/stable/glossa
 
 ### Finestra temporale
 Intervallo di tempo scorrevole o fisso in cui sono aggregati gli eventi di un IP per calcolare feature di tasso, conteggio o progressione. Un allarme emesso su una finestra copre un episodio se la finestra si sovrappone alle richieste dell'episodio.
-Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `PLAN.md` (D25–D28) e `src/dataset.py`.
+Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `docs/PLAN.md` (D25–D28) e `src/dataset.py`.
 
 ### Progressione (componente dell'ibrido)
 Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint interni del traffico normale. La sessione esce dall'ingresso dopo `PROGRESSIONE_MIN_INTERIOR` path interni distinti; secondi trascorsi in ingresso e numero di path interni distinti sono le feature confrontate con la soglia di validazione e il minimo richiesto.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/progressione.py`.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/rilevatori/progressione.py`.
 
 ### Payload
 Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei parametri, query o corpo della richiesta. Nel Tentativo A e nell'ibrido il payload è valutato tramite la distribuzione dei caratteri dei valori dei parametri.
@@ -112,15 +112,15 @@ Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP
 
 ### Tasso deviante della finestra
 Componente dell'ibrido che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza pre-registrata `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3): un p-value del rate è considerato solo se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, hanno p-value del rate sotto il livello di significatività; altrimenti il rate non contribuisce alla fusione min-p.
-Fonti: progetto, `src/tentativo_ibrido.py` e `src/rilevatori_comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
+Fonti: progetto, `src/rilevatori/ibrido.py` e `src/rilevatori/comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
 
 ### Punteggio, soglia, percentile e calibrazione
 Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
-Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `PLAN.md` e `src/rilevatori_comuni.py`.
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `docs/PLAN.md` e `src/rilevatori/comuni.py`.
 
 ### Punto operativo
 Coppia soglia-granularità con cui il rilevatore decide in esercizio. Nel progetto il punto operativo si sceglie sulla validazione entro il budget di falsi incidenti per ora; il test è usato una sola volta per misurarne l'esito.
-Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; `PLAN.md` (D28).
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; `docs/PLAN.md` (D28).
 
 ### Warmup (riscaldamento iniziale)
 Fase iniziale di avvio in cui il sistema, il generatore di carico o le cache non sono ancora in regime stabile. Le richieste di questa fase vengono scartate dalla pipeline prima di addestrare o valutare i modelli, per evitare che un transitorio venga scambiato per anomalia.
@@ -154,15 +154,15 @@ Fonti: NIST SP 800-61 Rev. 2, *Computer Security Incident Handling Guide*, DOI <
 
 ### Episodio d'attacco
 Una singola esecuzione di un attacco, con inizio, fine, famiglia, difficoltà e un identificatore univoco; nella campagna ogni episodio forza un user-agent distinto e viene registrato nel registro degli attacchi. Il matching della valutazione è per singolo episodio.
-Fonti: `PLAN.md` (D25–D28); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*.
+Fonti: `docs/PLAN.md` (D25–D28); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*.
 
 ### Ground truth (etichette)
 Verità di riferimento che stabilisce quali richieste appartengono a un attacco e quali sono traffico normale. Nel progetto deriva dalla campagna controllata e dal registro, mai dai rilevatori, che non leggono alcun registro.
-Fonti: scikit-learn Glossary, *ground truth* <https://scikit-learn.org/stable/glossary.html>; `PLAN.md` (D27).
+Fonti: scikit-learn Glossary, *ground truth* <https://scikit-learn.org/stable/glossary.html>; `docs/PLAN.md` (D27).
 
 ### Matching per singolo episodio
 Regola che decide se un allarme rileva un episodio d'attacco. Per i modelli per richiesta l'allarme copre l'episodio se cade su una richiesta dell'episodio; per i modelli a finestra se la finestra si sovrappone alle richieste dell'episodio. Ogni episodio viene considerato singolarmente, non come aggregato di attacchi.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `PLAN.md` (D27–D28).
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `docs/PLAN.md` (D27–D28).
 
 ### Allarme o incidente vero, falso allarme, falso incidente
 Un allarme o un incidente è vero se intercetta almeno una richiesta d'attacco, falso altrimenti. Il falso allarme è un allarme su richieste normali; il falso incidente è un incidente che non contiene alcuna richiesta d'attacco. I falsi positivi sono conteggiati solo sul traffico normale, così un allarme su una richiesta d'attacco non viene mai classificato come rumore.
@@ -182,11 +182,11 @@ Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; Va
 
 ### Falsi incidenti per ora
 Numero di incidenti falsi diviso le ore di traffico normale osservate; esprime il rumore operativo nell'unità di tempo in cui gli analisti lavorano. È una metrica secondaria rispetto al recall a budget, perché dipende dalla durata e dal volume del traffico.
-Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `PLAN.md` (D28).
+Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md` (D28).
 
 ### Budget di falsi incidenti per ora
 Tetto massimo di falsi incidenti per ora di traffico normale che un punto operativo può produrre per essere accettabile. Il valore è in `config.env` (`MAX_FALSE_INCIDENTS_PER_HOUR`); il punto operativo si sceglie sulla validazione solo tra quelli entro il tetto.
-Fonti: `PLAN.md` (D28); impostazione in `config.env` e `src/impostazioni.py`.
+Fonti: `docs/PLAN.md` (D28); impostazione in `config.env` e `src/impostazioni.py`.
 
 ### Intervallo «un falso incidente ogni N minuti»
 Lettura umana del tasso di falsi incidenti: se il tasso è $R$ falsi incidenti per ora, l'intervallo medio tra falsi incidenti è $60/R$ minuti. Affianca il tasso in tabella per rendere immediata la frequenza attesa del rumore.
@@ -194,11 +194,11 @@ Fonti: `src/valutazione/metriche.py` e `src/valutazione/tabelle.py`; NIST SP 800
 
 ### Falsi allarmi per 1000 richieste normali
 Numero di allarmi emessi su richieste normali ogni 1000 richieste normali. Normalizza il rumore sul volume di traffico benigno e permette di confrontare rilevatori che decidono a granularità diversa; è distinta dalla precisione a livello di allarme, che rapporta gli allarmi veri al totale degli allarmi.
-Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `PLAN.md` (D28); implementazione in `src/valutazione`.
+Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `docs/PLAN.md` (D28); implementazione in `src/valutazione`.
 
 ### Falsi allarmi per ora (colonna D22)
 Metrica storica dei falsi allarmi per ora di traffico normale: $\text{allarmi\_falsi}/\text{ore normali}$, cioè il numero di allarmi emessi su richieste normali diviso le ore di traffico normale. Nasce dalla decisione D22 ed è mantenuta come colonna secondaria di continuità; la metrica primaria è invece definita a livello di incidente da D28.
-Fonti: `PLAN.md` (D22 e D28); `src/valutazione/metriche.py` (`falsi_allarmi_ora = allarmi_falsi / ore`).
+Fonti: `docs/PLAN.md` (D22 e D28); `src/valutazione/metriche.py` (`falsi_allarmi_ora = allarmi_falsi / ore`).
 
 ### Ritardo medio
 Tempo medio che intercorre tra l'inizio dell'episodio d'attacco e il primo allarme che lo copre. Misura la prontezza del rilevamento; un allarme tardivo riduce il tempo di reazione dell'operatore.
@@ -206,13 +206,13 @@ Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; im
 
 ### Curva recall–falsi incidenti per ora
 Curva che riporta il recall per episodio al variare del punto operativo (percentile di soglia) e del corrispondente tasso di falsi incidenti per ora. Mostra il compromesso tra copertura degli attacchi e rumore e permette di leggere il punto scelto sulla validazione rispetto ai punti vicini.
-Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>; `PLAN.md` (D28).
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>; `docs/PLAN.md` (D28).
 
 ## Infrastruttura e traffico
 
 ### Laboratorio chiuso e isolato
 Ambiente sperimentale autonomo in cui applicazione, proxy, generatore di traffico e strumenti d'attacco girano su reti interne; l'applicazione non è raggiungibile dall'esterno e nessun attacco esce verso Internet. Serve a rendere l'esperimento innocuo e ripetibile, non a riprodurre una rete aziendale.
-Fonti: `PLAN.md`; Docker Docs, *What is a container* <https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/>; Docker Compose <https://docs.docker.com/compose/>.
+Fonti: `docs/PLAN.md`; Docker Docs, *What is a container* <https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-a-container/>; Docker Compose <https://docs.docker.com/compose/>.
 
 ### HTTP (Hypertext Transfer Protocol)
 Protocollo applicativo con cui client e server web si scambiano richieste e risposte: la richiesta contiene metodo, URI, intestazioni (tra cui user-agent), eventuale corpo e metadati di tempo e dimensione. Nel progetto il proxy registra ogni richiesta HTTP in una riga di log.
@@ -228,7 +228,7 @@ Fonti: RFC 3986, DOI <https://doi.org/10.17487/RFC3986>; RFC 9110, DOI <https://
 
 ### Indirizzo IP
 Numero che identifica un'interfaccia di rete in un protocollo internet; il progetto usa indirizzi IPv4. Nel log l'IP è un metadato e una chiave di raggruppamento per incidenti e finestre, mai una feature del modello: normali e attaccanti provengono dallo stesso pool e gli IP d'attacco hanno storia benigna.
-Fonti: RFC 791, *Internet Protocol*, DOI <https://doi.org/10.17487/RFC0791>; RFC 8200, *IPv6*, DOI <https://doi.org/10.17487/RFC8200>; `PLAN.md` (D26).
+Fonti: RFC 791, *Internet Protocol*, DOI <https://doi.org/10.17487/RFC0791>; RFC 8200, *IPv6*, DOI <https://doi.org/10.17487/RFC8200>; `docs/PLAN.md` (D26).
 
 ### User-agent
 Intestazione HTTP che descrive il client o lo strumento che invia la richiesta. Nel progetto non è mai feature; ogni episodio forza un user-agent univoco e solo la valutazione lo usa per attribuire le richieste agli episodi.
@@ -260,7 +260,7 @@ Fonti: scikit-learn, *Pipeline* <https://scikit-learn.org/stable/modules/generat
 
 ### Traffico normale e rumore
 Il traffico normale è l'insieme delle richieste legittime generate dai profili di utenti virtuali, usate per addestrare i modelli e per contare i falsi allarmi. Il rumore è l'insieme di richieste legittime ma irrilevanti o di errore che rendono il normale meno uniforme; non va confuso con un attacco.
-Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `PLAN.md`.
+Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `docs/PLAN.md`.
 
 ### Dati sintetici
 Dati generati da un modello o da un simulatore invece che osservati in un ambiente reale. Il laboratorio è sintetico e controllato: offre etichette esatte e confronti equi, ma non misura la varietà di applicazioni e utenti di Internet.
@@ -268,7 +268,7 @@ Fonti: Raghunathan (2021), *Synthetic Data*, DOI <https://doi.org/10.1146/annure
 
 ### Sessione
 Una sequenza di richieste correlate di un utente o di un attaccante nel tempo. Il componente di progressione usa la sequenza nella sessione e la finestra temporale per aggregare richieste dello stesso IP.
-Fonti: OWASP Session Management Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html>; RFC 6265, *HTTP State Management Mechanism*, DOI <https://doi.org/10.17487/RFC6265>; `PLAN.md`.
+Fonti: OWASP Session Management Cheat Sheet <https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html>; RFC 6265, *HTTP State Management Mechanism*, DOI <https://doi.org/10.17487/RFC6265>; `docs/PLAN.md`.
 
 ### OWASP Juice Shop
 Applicazione web volutamente vulnerabile usata come bersaglio, mantenuta dal progetto OWASP. Contiene falle di injection, controllo degli accessi, autenticazione e configurazione, adatte a una campagna controllata.
@@ -284,11 +284,11 @@ Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; repository <ht
 
 ### Utente virtuale, campagna di test e run
 Un utente virtuale è un profilo Locust che simula un utente del negozio. Una run è una singola esecuzione del laboratorio con seed e durata fissati. La campagna di test è l'insieme delle run e degli episodi d'attacco eseguiti per la valutazione; ogni run produce log, registro degli attacchi, registro delle richieste e manifest con impronte di integrità.
-Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; `PLAN.md` (D25–D29); `README.md`.
+Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; `docs/PLAN.md` (D25–D29); `README.md`.
 
 ### Pool IP unico
 Unico insieme di indirizzi da cui vengono scelti sia gli IP degli utenti normali sia quelli degli attaccanti, cosicché l'indirizzo IP non identifica di per sé un attacco. Gli IP d'attacco hanno una storia benigna sugli stessi endpoint del normale.
-Fonti: `PLAN.md` (D26); RFC 791, *Internet Protocol* <https://www.rfc-editor.org/rfc/rfc791>.
+Fonti: `docs/PLAN.md` (D26); RFC 791, *Internet Protocol* <https://www.rfc-editor.org/rfc/rfc791>.
 
 ### OWASP e OWASP Top 10
 OWASP (Open Worldwide Application Security Project) è una fondazione che pubblica risorse aperte sulla sicurezza delle applicazioni web. L'OWASP Top 10 è la lista delle dieci categorie di rischio più rilevanti per le applicazioni web, usata qui come riferimento per famiglie d'attacco e configurazioni errate.
@@ -328,35 +328,35 @@ Fonti: OWASP ZAP <https://www.zaproxy.org/>; Miller et al. (1990), *An empirical
 
 ### Famiglie d'attacco
 Classificazione dei tipi di attacco usati nella campagna: injection (es. SQL injection, XSS), accesso e IDOR (controllo degli accessi), autenticazione (es. frode di credenziali o token), scanning e abuso di tasso (enumerazione e richieste automatizzate). La tassonomia si ispira alle categorie OWASP.
-Fonti: OWASP Top 10 <https://owasp.org/www-project-top-ten/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; OWASP Automated Threats to Web Applications <https://owasp.org/www-project-automated-threats-to-web-applications/>; `PLAN.md` (D25).
+Fonti: OWASP Top 10 <https://owasp.org/www-project-top-ten/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; OWASP Automated Threats to Web Applications <https://owasp.org/www-project-automated-threats-to-web-applications/>; `docs/PLAN.md` (D25).
 
 ### Difficoltà (facile, media, difficile)
 Livello di mimetizzazione dell'episodio d'attacco rispetto al traffico normale: facile produce richieste evidenti, difficile costruisce l'attacco per assomigliare al comportamento legittimo e per superare i controlli di soglia. È un parametro di progetto definito nella campagna.
-Fonti: `PLAN.md` (D25); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `src/attacchi/`.
+Fonti: `docs/PLAN.md` (D25); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `src/attacchi/`.
 
 ### Analisi dell'attacco e attribuzione per richiesta
 Ogni episodio imposta un user-agent univoco sulle proprie richieste; una fase di valutazione, e solo essa, legge il registro degli attacchi e il registro delle richieste per attribuire ogni richiesta all'episodio che l'ha generata. I rilevatori non leggono mai questi registri e non usano lo user-agent come feature.
-Fonti: `PLAN.md` (D27); RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
+Fonti: `docs/PLAN.md` (D27); RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
 
 ### Challenge e configurazioni errate
 Le challenge sono scenari d'attacco aggiuntivi lato server, separati dalla matrice principale perché non omogenei; le configurazioni errate sono esposizioni di impostazioni sbagliate, come permessi o servizi non sicuri, che i rilevatori non coprono. Restano fuori dal confronto principale o sono riportate solo come appendice.
-Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `PLAN.md`.
+Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `docs/PLAN.md`.
 
 ### Spiegazione degli allarmi e triage
 La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il Tentativo A individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
-Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `PLAN.md`; `src/spiegazione.py`.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/spiegazione.py`.
 
 ### Audit
 Verifica documentata e ricostruibile che gli eventi e le decisioni di un sistema rispettino regole e criteri dichiarati. Gli esempi di allarme sono prodotti per triage e audit: mostrano la decisione e i valori che l'hanno determinata.
-Fonti: NIST SP 800-92, *Guide to Computer Security Log Management*, DOI <https://doi.org/10.6028/NIST.SP.800-92>; `PLAN.md`.
+Fonti: NIST SP 800-92, *Guide to Computer Security Log Management*, DOI <https://doi.org/10.6028/NIST.SP.800-92>; `docs/PLAN.md`.
 
 ### Avversario adattivo
 Attaccante che conosce i modelli o le difese e modifica il proprio comportamento per eluderli, diversamente da un attacco registrato una volta per tutte. Nel progetto non viene testato un avversario adattivo che conosca i modelli; questo limite è dichiarato.
-Fonti: Biggio e Roli (2018), *Wild patterns: Ten years after the rise of adversarial machine learning*, DOI <https://doi.org/10.1016/j.patcog.2018.07.023>; `PLAN.md`.
+Fonti: Biggio e Roli (2018), *Wild patterns: Ten years after the rise of adversarial machine learning*, DOI <https://doi.org/10.1016/j.patcog.2018.07.023>; `docs/PLAN.md`.
 
 ### Varianti e mutazioni deterministiche
 Una variante è un episodio diverso per richieste, path, identificatori, payload e tempi pur restando nella stessa famiglia e difficoltà; le mutazioni sono i cambiamenti applicati con seed fissi, così le stesse varianti si riproducono a ogni rigenerazione.
-Fonti: `PLAN.md` (D25); `src/attacchi/`; documentazione Python `random` <https://docs.python.org/3/library/random.html>.
+Fonti: `docs/PLAN.md` (D25); `src/attacchi/`; documentazione Python `random` <https://docs.python.org/3/library/random.html>.
 
 ### Container, host e architettura ARM
 Un container è un ambiente di esecuzione isolato che impacchetta applicazione e dipendenze; l'host è la macchina che lo esegue. ARM è una famiglia di architetture di processori; l'emulazione su host diversi influenza i tempi di calcolo, che per questo non vengono usati nei confronti tra macchine.
@@ -365,16 +365,16 @@ Fonti: Docker Docs <https://docs.docker.com/get-started/docker-concepts/the-basi
 ## Decisioni e parametri del progetto
 
 ### D22 e D28
-D22 e D28 sono identificatori delle decisioni fissate in `PLAN.md`. D22 riguarda la scelta del modello e mantiene la metrica storica di falsi allarmi per ora; D28 definisce la metrica primaria a incidenti: recall per episodio a un budget comune di falsi incidenti per ora, con curva e metriche secondarie. Dove la relazione cita «criterio del budget D28» o «colonna secondaria D22» si riferisce a queste due convenzioni.
-Fonti: `PLAN.md`, sezione decisioni chiuse (D22 e D28).
+D22 e D28 sono identificatori delle decisioni fissate in `docs/PLAN.md`. D22 riguarda la scelta del modello e mantiene la metrica storica di falsi allarmi per ora; D28 definisce la metrica primaria a incidenti: recall per episodio a un budget comune di falsi incidenti per ora, con curva e metriche secondarie. Dove la relazione cita «criterio del budget D28» o «colonna secondaria D22» si riferisce a queste due convenzioni.
+Fonti: `docs/PLAN.md`, sezione decisioni chiuse (D22 e D28).
 
 ### D25–D29
-Identificatori dei vincoli dell'esperimento finale in `PLAN.md`: D25 fissa matrice e componenti del confronto, D26 il pool IP unico, D27 l'attribuzione per richiesta tramite user-agent univoco, D28 la metrica a incidenti, D29 le run definitive e il congelamento del dataset.
-Fonti: `PLAN.md` (D25–D29).
+Identificatori dei vincoli dell'esperimento finale in `docs/PLAN.md`: D25 fissa matrice e componenti del confronto, D26 il pool IP unico, D27 l'attribuzione per richiesta tramite user-agent univoco, D28 la metrica a incidenti, D29 le run definitive e il congelamento del dataset.
+Fonti: `docs/PLAN.md` (D25–D29).
 
 ### `INCIDENT_GAP_SEC`
 Distanza massima, in secondi, tra allarmi consecutivi dello stesso IP perché appartengano allo stesso incidente. Il valore è un parametro di `config.env`; cambiarlo cambia il raggruppamento e quindi il tasso di falsi incidenti.
-Fonti: `PLAN.md` (D28) e `config.env`.
+Fonti: `docs/PLAN.md` (D28) e `config.env`.
 
 ### `WARMUP_DURATION`, `MAX_FALSE_INCIDENTS_PER_HOUR`, `MAX_FA_PER_HOUR`, `SCORE_DECIMAL_PLACES`
 Parametri di configurazione: durata del riscaldamento iniziale da scartare; tetto del budget di falsi incidenti per ora; tetto storico dei falsi allarmi per ora di D22; numero di decimali a cui si arrotondano punteggi e soglie per rendere coerenti i confronti interni. I valori stanno in `config.env` e nei default di `src/impostazioni.py`.
@@ -390,11 +390,11 @@ Fonti: documentazione GitHub Releases <https://docs.github.com/en/repositories/r
 
 ### Registri di campagna
 File prodotti dalla campagna: il registro degli attacchi elenca gli episodi con inizio, fine, famiglia, difficoltà e user-agent; il registro delle richieste elenca istante, IP, metodo, path e user-agent. Solo la valutazione legge entrambi i registri per il matching; i rilevatori restano ciechi agli attacchi.
-Fonti: `PLAN.md` (D27); `src/attacchi/campagna.py`; `src/valutazione/caricamento.py`.
+Fonti: `docs/PLAN.md` (D27); `src/attacchi/campagna.py`; `src/valutazione/caricamento.py`.
 
 ### Riproducibilità
 Capacità di ottenere gli stessi risultati, o risultati compatibili entro l'incertezza dichiarata, a partire dagli stessi dati, configurazione e codice su macchine diverse. Nel progetto vi contribuiscono la release con impronte, i seed fissi, l'ordinamento deterministico e l'arrotondamento coerente; l'emulazione e i container restano limiti dichiarati.
-Fonti: Association for Computing Machinery, *Artifact Review and Badging* <https://www.acm.org/publications/policies/artifact-review-and-badging-current>; NIST FIPS 180-4, DOI <https://doi.org/10.6028/NIST.FIPS.180-4>; `PLAN.md`.
+Fonti: Association for Computing Machinery, *Artifact Review and Badging* <https://www.acm.org/publications/policies/artifact-review-and-badging-current>; NIST FIPS 180-4, DOI <https://doi.org/10.6028/NIST.FIPS.180-4>; `docs/PLAN.md`.
 
 ### README e repository Git
 Il README è il file di presentazione del repository che riporta comandi di rigenerazione, parametri e dettagli operativi; il repository Git è il contenitore versionato di codice, configurazione e documentazione del progetto, da cui si rigenerano dati e risultati pubblicati in release.

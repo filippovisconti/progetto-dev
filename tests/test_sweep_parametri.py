@@ -14,9 +14,9 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from src import sweep_parametri as sweep
-from src import tentativo0_soglia as t0
 from src.dataset import parse_duration
-from src.rilevatori_comuni import Allarme
+from src.rilevatori import lunghezza as t0
+from src.rilevatori.comuni import Allarme
 from src.valutazione.compatibilita import (
     carica_registro,
     falsi_allarmi_per_ora,
@@ -107,7 +107,7 @@ def allarme(
     finestra_start: datetime | None = None,
     finestra_end: datetime | None = None,
 ) -> Allarme:
-    """Allarme sintetico con il formato unico di `rilevatori_comuni.Allarme`."""
+    """Allarme sintetico con il formato unico di `rilevatori.comuni.Allarme`."""
     return Allarme(
         tentativo="0",
         granularita="finestra" if finestra_start else "richiesta",
@@ -380,7 +380,7 @@ class TestSweepParametri(unittest.TestCase):
                 sweep.esegui_sweep(
                     CONFIG_TEST, train, val, test, root, coppie=((t0, "T0_MAD_K"),)
                 )
-            nome = "sweep_tentativo0_soglia_T0_MAD_K"
+            nome = "sweep_lunghezza_T0_MAD_K"
             percorso = root / "results" / f"{nome}.csv"
             with percorso.open(encoding="utf-8", newline="") as handle:
                 righe = list(csv.reader(handle))

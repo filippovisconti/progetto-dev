@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from src.formattazione import formatta_metrica, formatta_probabilita
-from src.rilevatori_comuni import Allarme
+from src.rilevatori.comuni import Allarme
 
 NOME_FILE_ESEMPI = "allarmi_esempi.md"
 N_FALSI_ESEMPI = 2

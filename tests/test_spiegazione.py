@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import patch
 
 from src import spiegazione
-from src.rilevatori_comuni import Allarme
+from src.rilevatori.comuni import Allarme
 from src.valutazione.dati import ContestoRun
 from src.valutazione.esempi import scrivi_esempi_allarmi
 

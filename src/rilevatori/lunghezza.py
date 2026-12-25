@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 from typing import Any
 
-from src.rilevatori_comuni import (
+from src.rilevatori.comuni import (
     Allarme,
     arrotonda_score,
     ordina_eventi,
@@ -22,7 +22,7 @@ def rileva(
     k = float(config["T0_MAD_K"])
     lunghezze_train = [len(event["raw_uri"]) for event in ordina_eventi(train)]
     if not lunghezze_train:
-        raise ValueError("tentativo0_soglia: train vuoto, impossibile stimare mediana e MAD")
+        raise ValueError("lunghezza: train vuoto, impossibile stimare mediana e MAD")
 
     # Mediana e MAD invece di media/deviazione standard: un outlier non li sposta
     # per questo un attacco non allarga la banda che deve rilevarlo.

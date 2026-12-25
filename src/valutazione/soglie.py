@@ -5,7 +5,7 @@ from dataclasses import replace
 from typing import Any
 
 from src.impostazioni import DEFAULTS
-from src.rilevatori_comuni import Allarme, arrotonda_score, calibra_soglia
+from src.rilevatori.comuni import Allarme, arrotonda_score, calibra_soglia
 
 from .caricamento import ContestoRun
 from .incidenti import raggruppa_incidenti

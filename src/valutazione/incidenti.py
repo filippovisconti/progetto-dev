@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from src.dataset import parse_utc
-from src.rilevatori_comuni import Allarme
+from src.rilevatori.comuni import Allarme
 
 from .caricamento import RichiestaAttacco
 

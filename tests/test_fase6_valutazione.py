@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src import tentativo_ibrido
 from src.dataset import load_config
 from src.formattazione import formatta_metrica, formatta_probabilita
-from src.rilevatori_comuni import Allarme, arrotonda_score
+from src.rilevatori import ibrido
+from src.rilevatori.comuni import Allarme, arrotonda_score
 from src.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
 from src.valutazione.caricamento import carica_contesto
 from src.valutazione.dati import (
@@ -535,8 +535,8 @@ class TestHybrid(unittest.TestCase):
         ]
         config = dict(CONFIG_MIN)
         config["TA_SMOOTHING_ALPHA"] = "1e-3"
-        primo = tentativo_ibrido.punteggi(train, val, test, config)
-        secondo = tentativo_ibrido.punteggi(train, val, test, config)
+        primo = ibrido.punteggi(train, val, test, config)
+        secondo = ibrido.punteggi(train, val, test, config)
         self.assertEqual(primo, secondo)
         allarmi = primo[1]
         self.assertTrue(allarmi)
@@ -563,7 +563,7 @@ class TestHybrid(unittest.TestCase):
                 self.assertEqual(allarme_ibrido.timestamp_utc, allarme_ibrido.finestra_end)
             self.assertEqual(
                 f["p_fuso"],
-                min(1.0, len(tentativo_ibrido.COMPONENTI) * f["p_min"]),
+                min(1.0, len(ibrido.COMPONENTI) * f["p_min"]),
             )
 
     def test_bonferroni_sul_minimo_di_tre_p(self) -> None:
@@ -596,7 +596,7 @@ class TestHybrid(unittest.TestCase):
             "rate": 0.0,
             "finestra": (fine, "10.0.0.1"),
         }
-        allarmi = tentativo_ibrido._fonde_eventi([voce], campioni, config)
+        allarmi = ibrido._fonde_eventi([voce], campioni, config)
         self.assertEqual(len(allarmi), 1)
         f = allarmi[0].features
         self.assertAlmostEqual(f["p_payload"], 1.0 / 11.0)
@@ -623,9 +623,9 @@ class TestHybrid(unittest.TestCase):
             features={"p_fuso": 0.006},
         )
         with patch.object(
-            tentativo_ibrido, "punteggi", return_value=([], [dentro, fuori])
+            ibrido, "punteggi", return_value=([], [dentro, fuori])
         ):
-            allarmi = tentativo_ibrido.rileva([], [], [{}], config)
+            allarmi = ibrido.rileva([], [], [{}], config)
         self.assertEqual([a.request_id for a in allarmi], ["r1"])
         atteso_alpha = 1.0 - 99.5 / 100.0
         self.assertAlmostEqual(allarmi[0].valori_normali["alpha"], atteso_alpha)
@@ -655,8 +655,8 @@ class TestHybrid(unittest.TestCase):
                 for indice in range(n_eventi)
             ]
 
-        campioni_1 = tentativo_ibrido._campioni_val(val_componenti(1))
-        campioni_5 = tentativo_ibrido._campioni_val(val_componenti(5))
+        campioni_1 = ibrido._campioni_val(val_componenti(1))
+        campioni_5 = ibrido._campioni_val(val_componenti(5))
         self.assertEqual(len(campioni_1["payload"]), 1)
         self.assertEqual(len(campioni_5["payload"]), 5)
         self.assertEqual(campioni_1["progressione"], [5.0])
@@ -686,8 +686,8 @@ class TestHybrid(unittest.TestCase):
             "rate": 2.0,
             "finestra": (fine_test, "10.0.0.1"),
         }
-        con_1 = tentativo_ibrido._fonde_eventi([voce], campioni_1, config)[0]
-        con_5 = tentativo_ibrido._fonde_eventi([voce], campioni_5, config)[0]
+        con_1 = ibrido._fonde_eventi([voce], campioni_1, config)[0]
+        con_5 = ibrido._fonde_eventi([voce], campioni_5, config)[0]
         self.assertEqual(con_1.features, con_5.features)
         self.assertEqual(con_1.score, con_5.score)
         self.assertEqual(con_1.valori_normali, con_5.valori_normali)
@@ -736,7 +736,7 @@ class TestHybrid(unittest.TestCase):
             # Finestra 2: vince rate -> un allarme finestra.
             voce("e4", fine2, 0.0, 0.0, 10.0),
         ]
-        allarmi = tentativo_ibrido._fonde_eventi(componenti, campioni, config)
+        allarmi = ibrido._fonde_eventi(componenti, campioni, config)
         self.assertEqual(len(allarmi), 3)
         finestre = [a for a in allarmi if a.granularita == "finestra"]
         richieste = [a for a in allarmi if a.granularita == "richiesta"]
@@ -773,11 +773,11 @@ class TestHybrid(unittest.TestCase):
         }
         config = dict(CONFIG_MIN)
         with patch.object(
-            tentativo_ibrido,
+            ibrido,
             "punteggi_progressione",
-            wraps=tentativo_ibrido.punteggi_progressione,
+            wraps=ibrido.punteggi_progressione,
         ) as cattura:
-            tentativo_ibrido.punteggi([evento], [evento], [evento], config)
+            ibrido.punteggi([evento], [evento], [evento], config)
         self.assertTrue(cattura.called)
 
 

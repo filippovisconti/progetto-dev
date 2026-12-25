@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from src.rilevatori_comuni import calibra_soglia
+from src.rilevatori.comuni import calibra_soglia
 
 from .dati import ORDINE_DIFFICOLTA
 

@@ -11,10 +11,10 @@ from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from src import tentativo0_soglia as t0
-from src import tentativo_a_caratteri as ta
-from src import tentativo_ibrido as ti
-from src.rilevatori_comuni import (
+from src.rilevatori import caratteri as ta
+from src.rilevatori import ibrido as ti
+from src.rilevatori import lunghezza as t0
+from src.rilevatori.comuni import (
     Allarme,
     calibra_soglia,
 )
