@@ -223,10 +223,14 @@ def _parse_log(
             )
             timestamp = event["timestamp_utc"]
             if previous is not None and timestamp < previous:
-                raise ValueError(
-                    f"timestamp non monotonico a {path}:{lineno}: {timestamp} < {previous}"
+                # Con worker Nginx concorrenti possono esserci rarissime inversioni:
+                # l'evento resta valido e _filter_and_sort impone l'ordine deterministico.
+                print(
+                    f"timestamp fuori ordine a {path}:{lineno}: {timestamp} < {previous}",
+                    file=sys.stderr,
                 )
-            previous = timestamp
+            if previous is None or timestamp > previous:
+                previous = timestamp
             events.append(event)
     return events, malformed
 

@@ -104,6 +104,27 @@ def _allarme_evento(
     )
 
 
+def prepara_punteggi(
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    config: dict[str, str],
+) -> tuple[list[Allarme], dict[str, Any]]:
+    """Addestra una volta su train e score val; lo stato riusa il modello per i test."""
+    modello = addestra(train, config)
+    punteggi_val = [
+        _allarme_evento(modello, evento, config) for evento in ordina_eventi(val)
+    ]
+    return punteggi_val, {"modello": modello}
+
+
+def punteggi_test(
+    stato: dict[str, Any], test: list[dict[str, Any]], config: dict[str, str]
+) -> list[Allarme]:
+    """Score di test riusando il modello già addestrato da `prepara_punteggi`."""
+    modello = stato["modello"]
+    return [_allarme_evento(modello, evento, config) for evento in ordina_eventi(test)]
+
+
 def punteggi(
     train: list[dict[str, Any]],
     val: list[dict[str, Any]],
@@ -111,14 +132,8 @@ def punteggi(
     config: dict[str, str],
 ) -> tuple[list[Allarme], list[Allarme]]:
     """Score grezzi di val e test, senza applicare la soglia: base per punto operativo e curva."""
-    modello = addestra(train, config)
-    punteggi_val = [
-        _allarme_evento(modello, evento, config) for evento in ordina_eventi(val)
-    ]
-    punteggi_test = [
-        _allarme_evento(modello, evento, config) for evento in ordina_eventi(test)
-    ]
-    return punteggi_val, punteggi_test
+    punteggi_val, stato = prepara_punteggi(train, val, config)
+    return punteggi_val, punteggi_test(stato, test, config)
 
 
 def rileva(

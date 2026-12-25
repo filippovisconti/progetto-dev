@@ -150,17 +150,67 @@ run_locust() {
         locust "${LOCUST_ARGS[@]}"
 }
 
+# Attende la finestra di attacco controllando che Locust non sia già uscito:
+# il timer gira in background e viene interrotto appena Locust termina in anticipo.
+wait_for_attack_window() {
+    local timer_pid
+    sleep_until_attack &
+    timer_pid=$!
+    while kill -0 "$timer_pid" 2>/dev/null; do
+        if ! kill -0 "$LOCUST_PID" 2>/dev/null; then
+            kill "$timer_pid" 2>/dev/null || true
+            wait "$timer_pid" 2>/dev/null || true
+            return 1
+        fi
+        sleep 0.2
+    done
+    wait "$timer_pid"
+}
+
+# Attende Locust e la campagna in parallelo; il primo errore termina l'altro processo.
+wait_parallel_run() {
+    local locust_done=0
+    local attack_done=0
+    LOCUST_STATUS=0
+    ATTACK_STATUS=0
+    while [ "$locust_done" -eq 0 ] || [ "$attack_done" -eq 0 ]; do
+        if [ "$locust_done" -eq 0 ] && ! kill -0 "$LOCUST_PID" 2>/dev/null; then
+            wait "$LOCUST_PID" || LOCUST_STATUS=$?
+            locust_done=1
+            if [ "$LOCUST_STATUS" -ne 0 ] && [ "$attack_done" -eq 0 ]; then
+                kill "$ATTACK_PID" 2>/dev/null || true
+            fi
+        fi
+        if [ "$attack_done" -eq 0 ] && ! kill -0 "$ATTACK_PID" 2>/dev/null; then
+            wait "$ATTACK_PID" || ATTACK_STATUS=$?
+            attack_done=1
+            if [ "$ATTACK_STATUS" -ne 0 ] && [ "$locust_done" -eq 0 ]; then
+                kill "$LOCUST_PID" 2>/dev/null || true
+            fi
+        fi
+        if [ "$locust_done" -eq 0 ] || [ "$attack_done" -eq 0 ]; then
+            sleep 0.2
+        fi
+    done
+}
+
 if [ -n "$ATTACK_MODE" ]; then
     printf '[01_genera_traffico] Campagna in parallelo (%s): attesa di %ss da start_run_utc...\n' "$ATTACK_MODE" "$ATTACK_DELAY"
     run_locust &
     LOCUST_PID=$!
-    sleep_until_attack
+    if ! wait_for_attack_window; then
+        LOCUST_STATUS=0
+        if ! kill -0 "$LOCUST_PID" 2>/dev/null; then
+            wait "$LOCUST_PID" || LOCUST_STATUS=$?
+            printf 'ERRORE: run Locust=%s prima della campagna.\n' "$LOCUST_STATUS" >&2
+        else
+            printf 'ERRORE: attesa della finestra di attacco fallita.\n' >&2
+        fi
+        exit 1
+    fi
     RUN_PROFILE="$RUN_PROFILE" bash "$ATTACK_SCRIPT" "$RUN" &
     ATTACK_PID=$!
-    LOCUST_STATUS=0
-    wait "$LOCUST_PID" || LOCUST_STATUS=$?
-    ATTACK_STATUS=0
-    wait "$ATTACK_PID" || ATTACK_STATUS=$?
+    wait_parallel_run
     if [ "$LOCUST_STATUS" -ne 0 ] || [ "$ATTACK_STATUS" -ne 0 ]; then
         printf 'ERRORE: run Locust=%s, campagna=%s.\n' "$LOCUST_STATUS" "$ATTACK_STATUS" >&2
         exit 1

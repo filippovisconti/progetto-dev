@@ -8,5 +8,6 @@ RUN useradd -m lab
 WORKDIR /progetto
 VOLUME ["/progetto/results"]
 ENTRYPOINT ["tini", "--"]
-# All'avvio: clona il tag consegnato, installa le dipendenze e rigenera come utente lab.
-CMD ["bash", "-lc", "git clone --depth 1 --branch \"$DELIVERY_TAG\" \"$REPO_URL\" /progetto && pip install --no-cache-dir -r /progetto/requirements.txt && chown -R lab:lab /progetto && exec su lab -s /bin/bash -c 'cd /progetto && bash scripts/04_rigenera.sh'"]
+# All'avvio: clona in una directory temporanea (perché /progetto/results esiste già da VOLUME),
+# copia il codice in /progetto senza toccare il mount, installa le dipendenze e rigenera come lab.
+CMD ["bash", "-lc", "tmp=$(mktemp -d) && git clone --depth 1 --branch \"$DELIVERY_TAG\" \"$REPO_URL\" \"$tmp/repo\" && cp -a \"$tmp/repo/.\" /progetto/ && rm -rf \"$tmp\" && pip install --no-cache-dir -r /progetto/requirements.txt && chown -R lab:lab /progetto && exec su lab -s /bin/bash -c 'cd /progetto && bash scripts/04_rigenera.sh'"]

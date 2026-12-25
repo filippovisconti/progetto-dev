@@ -7,6 +7,7 @@ import io
 import json
 import shutil
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
@@ -28,7 +29,7 @@ from src.esperimento.valutazione.dati import (
     RichiestaAttacco,
 )
 from src.esperimento.valutazione.esecuzione import esegui_valutazione
-from src.esperimento.valutazione.incidenti import raggruppa_incidenti
+from src.esperimento.valutazione.incidenti import _evento_e_attacco, raggruppa_incidenti
 from src.esperimento.valutazione.metriche import aggrega_run, valuta_run
 from src.esperimento.valutazione.soglie import (
     filtra_candidati,
@@ -265,6 +266,23 @@ class TestMatching(unittest.TestCase):
         metriche = valuta_run([], self.contesto, CONFIG_MIN)
         self.assertEqual(metriche["richieste_normali"], 1)
 
+    def test_fallback_richiesta_attacco_senza_ua_usa_raw_uri(self) -> None:
+        ts = BASE + timedelta(seconds=110)
+        evento = {
+            "timestamp_utc": ts,
+            "ip": "10.55.2.10",
+            "path": "/login",
+            "raw_uri": "/login?next=%2Fhome",
+            "user_agent": "Mozilla/5.0",
+            "request_id": "r-query",
+        }
+        chiavi = {(ts, "10.55.2.10", "/login?next=%2Fhome")}
+        self.assertTrue(_evento_e_attacco(evento, set(), chiavi))
+        # Anche senza raw_uri il fallback usa path come chiave del registro.
+        evento_solo_path = {**evento, "path": "/login?next=%2Fhome"}
+        evento_solo_path.pop("raw_uri")
+        self.assertTrue(_evento_e_attacco(evento_solo_path, set(), chiavi))
+
 
 class TestMetricheAllarmi(unittest.TestCase):
     def _run(self, **valori: Any) -> dict[str, Any]:
@@ -405,6 +423,98 @@ class TestPuntoOperativo(unittest.TestCase):
         )
         self.assertEqual(punto["tipo"], "regola_fissa")
         self.assertEqual(punto["falsi_incidenti_ora_val"], 0.5)
+
+    def _brute_force(
+        self,
+        candidati: list[Allarme],
+        contesto: ContestoRun,
+        config: dict[str, str],
+    ) -> dict[str, Any]:
+        budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
+        gap_sec = int(config["INCIDENT_GAP_SEC"])
+        for soglia in sorted({float(a.score) for a in candidati}):
+            allarmi = [a for a in candidati if a.score > soglia]
+            incidenti = raggruppa_incidenti(allarmi, gap_sec)
+            falsi_ora = len(incidenti) / contesto.ore
+            if falsi_ora <= budget:
+                return {
+                    "tipo": "calibrato_su_val",
+                    "soglia": float(soglia),
+                    "falsi_incidenti_ora_val": falsi_ora,
+                    "allarmi_val": len(allarmi),
+                    "budget": budget,
+                }
+        raise ValueError("scegli_punto_operativo: nessuna soglia entro budget")
+
+    def test_sweep_equivalente_brute_force_ponti_parita_ip_e_gap(self) -> None:
+        contesto = ContestoRun(
+            run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
+        )
+        # Ponte tra due gruppi: la soglia bassa fonde (1 incidente), quella alta no.
+        casi: list[tuple[list[Allarme], dict[str, str], float]] = [
+            (
+                [
+                    allarme(0, "10.0.0.1", request_id="a", score=2.0),
+                    allarme(400, "10.0.0.1", request_id="c", score=2.0),
+                    allarme(200, "10.0.0.1", request_id="b", score=1.0),
+                    allarme(1000, "10.0.0.2", request_id="d", score=0.0),
+                ],
+                {"INCIDENT_GAP_SEC": "300", "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0"},
+                1.0,
+            ),
+            # Parità di score, IP diversi e gap 0: uniscono solo timestamp uguali/IP uguale.
+            (
+                [
+                    allarme(0, "10.0.0.1", request_id="a", score=2.0),
+                    allarme(0, "10.0.0.1", request_id="b", score=2.0),
+                    allarme(10, "10.0.0.1", request_id="c", score=3.0),
+                    allarme(0, "10.0.0.2", request_id="d", score=2.0),
+                    allarme(0, "10.0.0.1", request_id="e", score=1.0),
+                ],
+                {"INCIDENT_GAP_SEC": "0", "MAX_FALSE_INCIDENTS_PER_HOUR": "2.0"},
+                2.0,
+            ),
+            # Budget zero seleziona la soglia massima (nessun allarme attivo).
+            (
+                [
+                    allarme(0, "10.0.0.1", request_id="a", score=1.0),
+                    allarme(300, "10.0.0.2", request_id="b", score=1.0),
+                    allarme(600, "10.0.0.1", request_id="c", score=4.0),
+                ],
+                {"INCIDENT_GAP_SEC": "300", "MAX_FALSE_INCIDENTS_PER_HOUR": "0.0"},
+                1.0,
+            ),
+        ]
+        for candidati, extra, ore in casi:
+            config = {**CONFIG_MIN, **extra}
+            contesto_ore = replace(contesto, ore=ore)
+            with self.subTest(extra=extra, ore=ore):
+                self.assertEqual(
+                    scegli_punto_operativo(candidati, contesto_ore, config),
+                    self._brute_force(candidati, contesto_ore, config),
+                )
+        ponte = scegli_punto_operativo(casi[0][0], contesto, {**CONFIG_MIN, **casi[0][1]})
+        self.assertEqual(ponte["soglia"], 0.0)
+        self.assertEqual(ponte["allarmi_val"], 3)
+
+    def test_sweep_molti_score_entro_tempo_ragionevole(self) -> None:
+        candidati = [
+            allarme(
+                (i % 500) * 20,
+                f"10.0.0.{i % 25}",
+                request_id=f"r-{i}",
+                score=float(i),
+            )
+            for i in range(3000)
+        ]
+        contesto = ContestoRun(
+            run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
+        )
+        inizio = time.perf_counter()
+        punto = scegli_punto_operativo(candidati, contesto, CONFIG_MIN)
+        elapsed = time.perf_counter() - inizio
+        self.assertIn("soglia", punto)
+        self.assertLess(elapsed, 5.0)
 
 
 class TestBootstrapECriteri(unittest.TestCase):

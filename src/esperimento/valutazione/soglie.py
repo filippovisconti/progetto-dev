@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from src.esperimento.impostazioni import DEFAULTS
 from src.esperimento.rilevatori.comuni import Allarme, arrotonda_score, calibra_soglia
 
 from .caricamento import ContestoRun
-from .incidenti import raggruppa_incidenti
+from .incidenti import _chiave_allarme, raggruppa_incidenti
 from .metriche import aggrega_run, valuta_run
 
 
@@ -24,6 +25,41 @@ def filtra_candidati(candidati: list[Allarme], soglia: float) -> list[Allarme]:
     ]
 
 
+class _Fenwick:
+    """Albero di Fenwick per lo sweep delle soglie: posizioni attive e k-esimo attivo."""
+
+    def __init__(self, n: int) -> None:
+        self._n = n
+        self._albero = [0] * (n + 1)
+
+    def aggiungi(self, pos: int) -> None:
+        i = pos + 1
+        while i <= self._n:
+            self._albero[i] += 1
+            i += i & -i
+
+    def prefisso(self, pos: int) -> int:
+        """Numero di posizioni attive con indice minore di pos."""
+        i = pos
+        totale = 0
+        while i > 0:
+            totale += self._albero[i]
+            i -= i & -i
+        return totale
+
+    def kth(self, k: int) -> int:
+        """Posizione 0-based del k-esimo attivo (k >= 1)."""
+        idx = 0
+        passo = 1 << (self._n.bit_length() - 1)
+        while passo:
+            nxt = idx + passo
+            if nxt <= self._n and self._albero[nxt] < k:
+                idx = nxt
+                k -= self._albero[nxt]
+            passo >>= 1
+        return idx
+
+
 def scegli_punto_operativo(
     candidati_val: list[Allarme],
     contesto_val: ContestoRun,
@@ -34,20 +70,71 @@ def scegli_punto_operativo(
         raise ValueError("scegli_punto_operativo: val senza candidati")
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
     gap_sec = int(config["INCIDENT_GAP_SEC"])
-    soglie = sorted({float(allarme.score) for allarme in candidati_val})
-    for soglia in soglie:
-        allarmi = [a for a in candidati_val if a.score > soglia]
-        incidenti = raggruppa_incidenti(allarmi, gap_sec)
-        falsi_ora = len(incidenti) / contesto_val.ore
+
+    # Un solo sweep discendente per score: per ogni soglia gli allarmi attivi sono
+    # quelli con score > soglia. Un incidente è un componente connesso per IP tra
+    # allarmi consecutivi con distanza <= gap_sec, quindi il numero di incidenti è
+    # attivi - archi connessi. Inserendo un allarme si aggiornano solo gli archi
+    # con i vicini attivi nella stessa IP. Il conteggio non è monotono nella soglia
+    # (un ponte può fondere due gruppi), perciò si valutano tutte le soglie.
+    ordine = sorted(
+        range(len(candidati_val)),
+        key=lambda idx: (candidati_val[idx].ip, _chiave_allarme(candidati_val[idx]), idx),
+    )
+    tempi: list[datetime] = [candidati_val[idx].timestamp_utc for idx in ordine]
+    ip_per_pos = [candidati_val[idx].ip for idx in ordine]
+    pos_di = [0] * len(candidati_val)
+    limiti_ip: dict[str, tuple[int, int]] = {}
+    for pos, idx in enumerate(ordine):
+        pos_di[idx] = pos
+        ip = ip_per_pos[pos]
+        inizio = limiti_ip[ip][0] if ip in limiti_ip else pos
+        limiti_ip[ip] = (inizio, pos + 1)
+
+    per_score: dict[float, list[int]] = {}
+    for idx, allarme in enumerate(candidati_val):
+        per_score.setdefault(float(allarme.score), []).append(pos_di[idx])
+
+    albero = _Fenwick(len(ordine))
+    attivi = 0
+    archi = 0
+    migliore: dict[str, Any] | None = None
+    for soglia in sorted(per_score, reverse=True):
+        falsi_ora = (attivi - archi) / contesto_val.ore
         if falsi_ora <= budget:
-            return {
+            migliore = {
                 "tipo": "calibrato_su_val",
                 "soglia": float(soglia),
                 "falsi_incidenti_ora_val": falsi_ora,
-                "allarmi_val": len(allarmi),
+                "allarmi_val": attivi,
                 "budget": budget,
             }
-    # La soglia massima produce zero allarmi, quindi il ciclo trova sempre un punto.
+        for pos in per_score[soglia]:
+            ip = ip_per_pos[pos]
+            lo, hi = limiti_ip[ip]
+            prima_globali = albero.prefisso(pos)
+            prima_ip = prima_globali - albero.prefisso(lo)
+            dopo_ip = albero.prefisso(hi) - prima_globali
+            pred = albero.kth(prima_globali) if prima_ip > 0 else None
+            succ = albero.kth(prima_globali + 1) if dopo_ip > 0 else None
+            vecchio_arco = (
+                1
+                if pred is not None
+                and succ is not None
+                and (tempi[succ] - tempi[pred]).total_seconds() <= gap_sec
+                else 0
+            )
+            nuovi_archi = 0
+            if pred is not None and (tempi[pos] - tempi[pred]).total_seconds() <= gap_sec:
+                nuovi_archi += 1
+            if succ is not None and (tempi[succ] - tempi[pos]).total_seconds() <= gap_sec:
+                nuovi_archi += 1
+            attivi += 1
+            archi += nuovi_archi - vecchio_arco
+            albero.aggiungi(pos)
+    if migliore is not None:
+        return migliore
+    # La soglia massima produce zero allarmi, quindi lo sweep trova sempre un punto.
     raise ValueError("scegli_punto_operativo: nessuna soglia entro budget")
 
 

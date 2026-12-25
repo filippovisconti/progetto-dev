@@ -164,6 +164,33 @@ class DatasetTest(unittest.TestCase):
         ids = [event["request_id"] for event in result.events]
         self.assertEqual(ids, ["late", "a", "dup", "z", "w1", "w2"])
 
+    def test_timestamp_fuori_ordine_avvisa_e_ordina(self) -> None:
+        (self.root / "data" / "train_nginx.log").write_text(
+            "\n".join(
+                [
+                    make_line("2026-12-19T10:01:15Z", "primo"),
+                    make_line("2026-12-19T10:01:05Z", "secondo"),
+                    make_line("2026-12-19T10:01:20Z", "terzo"),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result, stderr = self._load()
+        self.assertEqual(
+            [event["request_id"] for event in result.events],
+            ["secondo", "primo", "terzo"],
+        )
+        self.assertEqual(result.righe_malformate, 0)
+        self.assertIn("timestamp fuori ordine", stderr)
+
+    def test_timestamp_non_valido_resta_errore(self) -> None:
+        (self.root / "data" / "train_nginx.log").write_text(
+            make_line("non-un-timestamp", "rotto") + "\n", encoding="utf-8"
+        )
+        with self.assertRaises(ValueError):
+            self._load()
+
     def test_finestre_da_60s(self) -> None:
         result, _ = self._load()
         window_size = int(load_config(self.root / "config" / "config.env")["WINDOW_SIZE_SEC"])

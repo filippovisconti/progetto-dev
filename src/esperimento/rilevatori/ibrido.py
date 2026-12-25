@@ -317,6 +317,39 @@ def _fonde_eventi(
     return allarmi
 
 
+def prepara_punteggi(
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    config: dict[str, str],
+) -> tuple[list[Allarme], dict[str, Any]]:
+    """Prepara una volta modello, calibrazione val e allarmi val da riusare sui test."""
+    if not val:
+        raise ValueError("ibrido: val vuoto, impossibile calibrare i p-value")
+    payload_val, stato_caratteri = caratteri.prepara_punteggi(train, val, config)
+    ingressi, normali = apprendi_flusso(train)
+    interni = set(normali) - set(ingressi)
+    componenti_val = _componenti_eventi(val, payload_val, interni, config)
+    # Campioni ordinati una sola volta: p-value empirico coerente e deterministico.
+    campioni_val = _campioni_val(componenti_val)
+    allarmi_val = _fonde_eventi(componenti_val, campioni_val, config)
+    return allarmi_val, {
+        "caratteri": stato_caratteri,
+        "interni": interni,
+        "campioni_val": campioni_val,
+    }
+
+
+def punteggi_test(
+    stato: dict[str, Any], test: list[dict[str, Any]], config: dict[str, str]
+) -> list[Allarme]:
+    """Allarmi di test riusando modello, ingressi e calibrazione già preparati."""
+    if not test:
+        return []
+    payload_test = caratteri.punteggi_test(stato["caratteri"], test, config)
+    componenti_test = _componenti_eventi(test, payload_test, stato["interni"], config)
+    return _fonde_eventi(componenti_test, stato["campioni_val"], config)
+
+
 def punteggi(
     train: list[dict[str, Any]],
     val: list[dict[str, Any]],
@@ -324,19 +357,8 @@ def punteggi(
     config: dict[str, str],
 ) -> tuple[list[Allarme], list[Allarme]]:
     """Score fusi (non filtrati) di val e test; base per punto operativo e curva."""
-    if not val:
-        raise ValueError("ibrido: val vuoto, impossibile calibrare i p-value")
-    payload_val, payload_test = caratteri.punteggi(train, val, test, config)
-    ingressi, normali = apprendi_flusso(train)
-    interni = set(normali) - set(ingressi)
-    componenti_val = _componenti_eventi(val, payload_val, interni, config)
-    # Campioni ordinati una sola volta: p-value empirico coerente e deterministico.
-    campioni_val = _campioni_val(componenti_val)
-    allarmi_val = _fonde_eventi(componenti_val, campioni_val, config)
-    if not test:
-        return allarmi_val, []
-    componenti_test = _componenti_eventi(test, payload_test, interni, config)
-    return allarmi_val, _fonde_eventi(componenti_test, campioni_val, config)
+    allarmi_val, stato = prepara_punteggi(train, val, config)
+    return allarmi_val, punteggi_test(stato, test, config)
 
 
 def rileva(

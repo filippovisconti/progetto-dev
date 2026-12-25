@@ -67,15 +67,33 @@ def disegna_grafico(
     plt.close(figure)
 
 
+def _eventi_test_per_run(
+    test: list[dict[str, Any]] | dict[str, list[dict[str, Any]]],
+    config: dict[str, str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Accetta mappa run->eventi; una lista resta valida con una sola run in RUNS_TEST."""
+    if isinstance(test, dict):
+        if not test:
+            raise ValueError("esegui_sweep: nessuna run di test")
+        return test
+    runs = dataset.lista_run(config, "RUNS_TEST")
+    if len(runs) != 1:
+        raise ValueError(
+            "esegui_sweep: con più run in RUNS_TEST serve la mappa run->eventi"
+        )
+    return {runs[0]: test}
+
+
 def esegui_sweep(
     config: dict[str, str],
     train: list[dict[str, Any]],
     val: list[dict[str, Any]],
-    test: list[dict[str, Any]],
+    test: list[dict[str, Any]] | dict[str, list[dict[str, Any]]],
     root: Path,
     coppie: tuple[tuple[ModuleType, str], ...] = COPPIE_SWEEP,
 ) -> None:
     """Riusa gli stessi train/val/test per ogni valore e scrive CSV e PNG in RESULTS_DIR."""
+    test_per_run = _eventi_test_per_run(test, config)
     destinazione = root / config["RESULTS_DIR"]
     destinazione.mkdir(parents=True, exist_ok=True)
     for modulo, chiave in coppie:
@@ -85,16 +103,22 @@ def esegui_sweep(
             # (seed, percorsi, dataset) resta identico per ogni confronto.
             configurazione = dict(config)
             configurazione[chiave] = valore
-            allarmi = modulo.rileva(train, val, test, configurazione)
-            metriche = valuta(allarmi, configurazione, root)
-            righe.append(
-                (
-                    chiave,
-                    valore,
-                    metriche["falsi_allarmi_ora"],
-                    metriche["recall_episodio"],
+            falsi = 0
+            ore = 0.0
+            rilevati = 0
+            episodi = 0
+            for run, eventi_test in test_per_run.items():
+                allarmi = modulo.rileva(train, val, eventi_test, configurazione)
+                metriche = valuta(
+                    allarmi, configurazione, root, run=run, dettagli=True
                 )
-            )
+                falsi += int(metriche["falsi_allarmi"])
+                ore += float(metriche["ore_normali"])
+                rilevati += int(metriche["episodi_rilevati"])
+                episodi += int(metriche["episodi_totali"])
+            # Metriche polate: i falsi allarmi si sommano sulle ore normali e gli
+            # episodi rilevati sul totale, come nelle metriche di confronto.
+            righe.append((chiave, valore, falsi / ore, rilevati / episodi))
         nome = f"sweep_{modulo.__name__.rsplit('.', 1)[-1]}_{chiave}"
         scrivi_csv(destinazione / f"{nome}.csv", righe)
         disegna_grafico(destinazione / f"{nome}.png", chiave, righe)
@@ -106,8 +130,11 @@ def main() -> None:
     config = dataset.load_config(base / "config" / "config.env")
     train = dataset.load_events("train", base).events
     val = dataset.load_events("val", base).events
-    test = dataset.load_events("test", base).events
-    esegui_sweep(config, train, val, test, base)
+    test_per_run = {
+        run: dataset.load_events(run, base).events
+        for run in dataset.lista_run(config, "RUNS_TEST")
+    }
+    esegui_sweep(config, train, val, test_per_run, base)
 
 
 if __name__ == "__main__":

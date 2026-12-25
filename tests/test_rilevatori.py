@@ -231,6 +231,36 @@ class TentativoACarattereTest(unittest.TestCase):
         self.assertEqual(primo.score, secondo.score)
 
 
+class RiusoPunteggiTest(unittest.TestCase):
+    """Preparazione una volta sola per giro di valutazione, stessi punteggi numerici."""
+
+    def test_caratteri_prepara_una_volta_e_stessi_punteggi(self) -> None:
+        with patch.object(ta, "addestra", wraps=ta.addestra) as spia:
+            punteggi_val, stato = ta.prepara_punteggi(TRAIN, VAL, CONFIG)
+            primo = ta.punteggi_test(stato, TEST, CONFIG)
+            secondo = ta.punteggi_test(stato, TEST, CONFIG)
+        self.assertEqual(spia.call_count, 1)
+        self.assertEqual(primo, secondo)
+        val_diretto, test_diretto = ta.punteggi(TRAIN, VAL, TEST, CONFIG)
+        self.assertEqual(punteggi_val, val_diretto)
+        self.assertEqual(primo, test_diretto)
+
+    def test_ibrido_prepara_una_volta_e_stessi_allarmi(self) -> None:
+        with (
+            patch.object(ta, "addestra", wraps=ta.addestra) as addestra_spia,
+            patch.object(ti, "_campioni_val", wraps=ti._campioni_val) as campioni_spia,
+        ):
+            allarmi_val, stato = ti.prepara_punteggi(TRAIN, VAL, CONFIG)
+            primo = ti.punteggi_test(stato, TEST, CONFIG)
+            secondo = ti.punteggi_test(stato, TEST, CONFIG)
+        self.assertEqual(addestra_spia.call_count, 1)
+        self.assertEqual(campioni_spia.call_count, 1)
+        self.assertEqual(primo, secondo)
+        val_diretto, test_diretto = ti.punteggi(TRAIN, VAL, TEST, CONFIG)
+        self.assertEqual(allarmi_val, val_diretto)
+        self.assertEqual(primo, test_diretto)
+
+
 class RateCausaleTest(unittest.TestCase):
     """Rate robusto e causale dell'ibrido: storia per IP, nessun dato futuro."""
 

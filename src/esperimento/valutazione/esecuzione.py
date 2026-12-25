@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from src.esperimento.dataset import (
@@ -39,6 +40,34 @@ from .tabelle import (
     scrivi_tabella_valutazione,
     stampa_criteri,
 )
+
+
+def _prepara_punteggi(
+    modulo: ModuleType,
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    config: dict[str, str],
+) -> tuple[list[Allarme], Any]:
+    """Addestra/calibra una sola volta per rilevatore e riusa lo stato su ogni run."""
+    prepara = getattr(modulo, "prepara_punteggi", None)
+    if prepara is not None:
+        return prepara(train, val, config)
+    candidati_val, _ = modulo.punteggi(train, val, [], config)
+    return candidati_val, None
+
+
+def _punteggi_test(
+    modulo: ModuleType,
+    stato: Any,
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    test: list[dict[str, Any]],
+    config: dict[str, str],
+) -> list[Allarme]:
+    if stato is not None:
+        return modulo.punteggi_test(stato, test, config)
+    _, candidati = modulo.punteggi(train, val, test, config)
+    return candidati
 
 
 def esegui_valutazione(
@@ -86,12 +115,14 @@ def esegui_valutazione(
 
     for nome, nome_modulo, modulo in RILEVATORI_MATRICE:
         if hasattr(modulo, "punteggi"):
-            candidati_val, _ = modulo.punteggi(train_events, val_events, [], cfg)
+            candidati_val, stato_punteggi = _prepara_punteggi(
+                modulo, train_events, val_events, cfg
+            )
             punto = scegli_punto_operativo(candidati_val, val_context, cfg)
             candidati_test: list[list[Allarme]] = []
             for contesto in test_contexts:
-                _, candidati = modulo.punteggi(
-                    train_events, val_events, contesto.eventi, cfg
+                candidati = _punteggi_test(
+                    modulo, stato_punteggi, train_events, val_events, contesto.eventi, cfg
                 )
                 candidati_test.append(candidati)
             allarmi_test = [
@@ -100,8 +131,8 @@ def esegui_valutazione(
             ]
             candidati_challenge: list[list[Allarme]] = []
             for contesto in challenge_contexts:
-                _, candidati = modulo.punteggi(
-                    train_events, val_events, contesto.eventi, cfg
+                candidati = _punteggi_test(
+                    modulo, stato_punteggi, train_events, val_events, contesto.eventi, cfg
                 )
                 candidati_challenge.append(candidati)
             allarmi_challenge = [

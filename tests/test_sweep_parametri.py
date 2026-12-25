@@ -36,6 +36,7 @@ CONFIG_TEST: dict[str, str] = {
     "MAX_FA_PER_HOUR": "1.0",
     "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
     "RESULTS_DIR": "results",
+    "RUNS_TEST": "test1",
     "SCORE_DECIMAL_PLACES": "4",
     "SWEEP_T0_MAD_K": "3,4",
     "T0_MAD_K": "5",
@@ -48,7 +49,9 @@ CONFIG_TEST: dict[str, str] = {
 ORE_NORMALI = (3600 - parse_duration(CONFIG_TEST["WARMUP_DURATION_DEV"])) / 3600
 
 
-def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
+def scrivi_contesto(
+    root: Path, *, secondi: int = 3600, run: str = "test1"
+) -> None:
     """Crea config, manifest e registro sintetici sotto una root temporanea."""
     (root / "config").mkdir(exist_ok=True)
     (root / "config" / "config.env").write_text(
@@ -56,7 +59,7 @@ def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
         encoding="utf-8",
     )
     (root / "results").mkdir(exist_ok=True)
-    (root / "results" / "run_test.json").write_text(
+    (root / "results" / f"run_{run}.json").write_text(
         json.dumps(
             {
                 "start_run_utc": "2026-01-01T00:00:00Z",
@@ -79,7 +82,7 @@ def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
             "ip_attaccante": "10.55.2.10",
             "famiglia": "injection",
             "difficolta": "facile",
-            "user_agent": "cyberai-attack/test/ep-1",
+            "user_agent": f"cyberai-attack/{run}/ep-1",
         },
         {
             **base_riga,
@@ -89,10 +92,10 @@ def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
             "ip_attaccante": "8.8.8.8",
             "famiglia": "scanning/rate",
             "difficolta": "media",
-            "user_agent": "cyberai-attack/test/ep-2",
+            "user_agent": f"cyberai-attack/{run}/ep-2",
         },
     ]
-    with (root / "data" / "registro_attacchi_test.csv").open(
+    with (root / "data" / f"registro_attacchi_{run}.csv").open(
         "w", encoding="utf-8", newline=""
     ) as handle:
         scrittore = csv.DictWriter(
@@ -355,6 +358,36 @@ class TestSweepParametri(unittest.TestCase):
             scrivi_contesto(root, secondi=0)
             with self.assertRaisesRegex(ValueError, "durata non positiva"):
                 falsi_allarmi_per_ora([], CONFIG_TEST, root)
+
+    def test_sweep_usa_run_configurate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = dict(CONFIG_TEST)
+            config["RUNS_TEST"] = "test1,test2"
+            config["SWEEP_T0_MAD_K"] = "3"
+            scrivi_contesto(root, run="test1")
+            scrivi_contesto(root, run="test2")
+            train = [evento(i * 5, f"tr-{i}") for i in range(12)]
+            val = [evento(100 + i * 5, f"va-{i}") for i in range(8)]
+            test_per_run = {
+                "test1": [evento(200 + i * 5, f"te1-{i}") for i in range(4)],
+                "test2": [evento(200 + i * 5, f"te2-{i}") for i in range(4)],
+            }
+            with (
+                patch.object(sweep, "valuta", wraps=sweep.valuta) as valuta_spia,
+                patch.object(sweep, "disegna_grafico"),
+            ):
+                sweep.esegui_sweep(
+                    config,
+                    train,
+                    val,
+                    test_per_run,
+                    root,
+                    coppie=((t0, "T0_MAD_K"),),
+                )
+            runs_chiamate = [call.kwargs["run"] for call in valuta_spia.call_args_list]
+            self.assertEqual(runs_chiamate, ["test1", "test2"])
+            self.assertNotIn("test", runs_chiamate)
 
     def test_sweep_scrive_csv(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

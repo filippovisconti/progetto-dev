@@ -99,10 +99,11 @@ def _evento_e_attacco(
 ) -> bool:
     if str(evento.get("user_agent", "")) in ua_episodi:
         return True
+    # Stessa chiave path+query del registro (raw_uri), con fallback al solo path.
     return (
         evento["timestamp_utc"],
         str(evento["ip"]),
-        str(evento.get("path", "")),
+        str(evento.get("raw_uri") or evento.get("path", "")),
     ) in chiavi_registro
 
 
