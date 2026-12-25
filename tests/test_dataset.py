@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from src.dataset import (
+from src.esperimento.dataset import (
     FEATURE_FIELDS,
     build_windows,
     lista_run,
@@ -63,10 +63,14 @@ class DatasetTest(unittest.TestCase):
         self.root = Path(self._tmp.name)
         (self.root / "data").mkdir()
         (self.root / "results").mkdir()
-        shutil.copy(REPO_ROOT / "config.env", self.root / "config.env")
+        (self.root / "config").mkdir()
         shutil.copy(
-            REPO_ROOT / "config.esperimento.env",
-            self.root / "config.esperimento.env",
+            REPO_ROOT / "config" / "config.env",
+            self.root / "config" / "config.env",
+        )
+        shutil.copy(
+            REPO_ROOT / "config" / "config.esperimento.env",
+            self.root / "config" / "config.esperimento.env",
         )
         (self.root / "results" / "run_train.json").write_text(
             json.dumps({"run": "train", "profile": "dev", "start_run_utc": START_UTC}),
@@ -150,7 +154,7 @@ class DatasetTest(unittest.TestCase):
         result, _ = self._load()
         ids = [event["request_id"] for event in result.events]
         self.assertNotIn("warm", ids)
-        warmup = load_config(self.root / "config.env")["WARMUP_DURATION_DEV"]
+        warmup = load_config(self.root / "config" / "config.env")["WARMUP_DURATION_DEV"]
         seconds = int(warmup.rstrip("smh"))
         cutoff = datetime(2026, 12, 19, 10, 0, seconds, tzinfo=UTC)
         self.assertTrue(all(event["timestamp_utc"] >= cutoff for event in result.events))
@@ -162,7 +166,7 @@ class DatasetTest(unittest.TestCase):
 
     def test_finestre_da_60s(self) -> None:
         result, _ = self._load()
-        window_size = int(load_config(self.root / "config.env")["WINDOW_SIZE_SEC"])
+        window_size = int(load_config(self.root / "config" / "config.env")["WINDOW_SIZE_SEC"])
         self.assertEqual(window_size, 60)
         windows = build_windows(result.events, window_size)
         self.assertEqual(len(windows), 3)
@@ -186,7 +190,7 @@ class DatasetTest(unittest.TestCase):
             self.assertIn(field, event, f"campo feature {field!r} assente")
 
     def test_url_decode_controllato_e_troncamento_body(self) -> None:
-        config_path = self.root / "config.env"
+        config_path = self.root / "config" / "config.env"
         config = load_config(config_path)
         config["MAX_BODY_LOG_BYTES"] = "16"
         config_path.write_text(
@@ -211,7 +215,7 @@ class DatasetTest(unittest.TestCase):
         self.assertEqual(len(event["body"].encode("utf-8")), 16)
 
     def test_multirun_pattern_test_e_challenge(self) -> None:
-        config = load_config(self.root / "config.env")
+        config = load_config(self.root / "config" / "config.env")
         self.assertEqual(lista_run(config, "RUNS_TEST"), ["test1", "test2", "test3"])
         self.assertEqual(lista_run(config, "RUNS_CHALLENGE"), ["challenge"])
         warmup = config["WARMUP_DURATION_DEV"]
@@ -243,7 +247,7 @@ class DatasetTest(unittest.TestCase):
         artifacts = (
             REPO_ROOT / "data" / "train_nginx.log",
             REPO_ROOT / "results" / "run_train.json",
-            REPO_ROOT / "config.env",
+            REPO_ROOT / "config" / "config.env",
         )
         if not all(path.is_file() for path in artifacts):
             raise unittest.SkipTest("artefatti Fase 2/4 assenti: log o manifest mancanti")
@@ -252,7 +256,7 @@ class DatasetTest(unittest.TestCase):
             result = load_events("train")
         self.assertGreater(len(result.events), 0)
         self.assertIn("righe_malformate=", stderr.getvalue())
-        window_size = int(load_config(REPO_ROOT / "config.env")["WINDOW_SIZE_SEC"])
+        window_size = int(load_config(REPO_ROOT / "config" / "config.env")["WINDOW_SIZE_SEC"])
         windows = build_windows(result.events, window_size)
         self.assertGreater(len(windows), 0)
         self.assertEqual(sum(len(window.events) for window in windows), len(result.events))

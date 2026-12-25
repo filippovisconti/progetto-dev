@@ -48,12 +48,12 @@ if "locust" not in sys.modules:
 from tests.test_traffico import load_config
 
 _ROOT = Path(__file__).resolve().parent.parent
-_CONFIG = load_config(_ROOT / "config.env")
+_CONFIG = load_config(_ROOT / "config" / "config.env")
 _IMPORT_ENV = dict(_CONFIG)
 _IMPORT_ENV.setdefault("RUN_NAME", "train")
 with mock.patch.dict(os.environ, _IMPORT_ENV, clear=True):
-    from src.traffico.traffico_normale import catalogo, impostazioni
-    from src.traffico.traffico_normale.utenti import (
+    from src.esperimento.traffico.traffico_normale import catalogo, impostazioni
+    from src.esperimento.traffico.traffico_normale.utenti import (
         acquirente,
         base,
         distratto,

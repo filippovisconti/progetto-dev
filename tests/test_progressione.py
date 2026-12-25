@@ -9,7 +9,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.rilevatori import progressione
+from src.esperimento.rilevatori import progressione
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {

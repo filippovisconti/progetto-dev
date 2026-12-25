@@ -8,7 +8,7 @@ Prima di agire, consulta:
 
 1. `docs/PLAN.md` — decisioni chiuse (sez. 2), vincoli piattaforma (sez. 2b), fasi e controlli (sez. 5).
 2. `docs/log_fasi.md` — stato attuale del progetto.
-3. `config.env` — unica sorgente di parametri, seed, digest, durate, tag e percorsi (D6).
+3. `config/config.env` — unica sorgente di parametri, seed, digest, durate, tag e percorsi (D6).
 
 Se una decisione è aperta (`docs/PLAN.md` sez. 3) o incontri una deviazione dal piano, scrivila in `docs/domande_aperte.md` e fermati su quel punto.
 
@@ -18,9 +18,9 @@ L'agente principale **non esegue direttamente** modifiche di implementazione qua
 
 | Dominio / file coinvolti | Delega a | Quando |
 | --- | --- | --- |
-| `Dockerfile`, `Dockerfile.attacker`, `docker-compose.yml`, `nginx/*`, `config.env`, `config.esperimento.env`, `requirements.txt`, `rigenera.sh`, `src/scarica_dati.py`, `src/strumenti/*`, `scripts/*.sh`, `.gitattributes`, `.gitignore` | `@infra` | Qualsiasi modifica di build, rete, Nginx, parametri o script bash |
-| `src/traffico/*`, `src/attacchi/*`, test sulla distribuzione del traffico | `@traffico` | Qualsiasi modifica a profili Locust, warmup, campagne di attacco o `registro_attacchi.csv` |
-| `src/*.py`, `src/rilevatori/*.py`, `src/valutazione/*`, test su parsing/soglie/modelli/valutazione | `@ml` | Preprocessing, rilevatori T0/A/ibrido, progressione, metriche, spiegazione, elusione, compilazione relazione |
+| `deploy/Dockerfile`, `deploy/Dockerfile.attacker`, `deploy/docker-compose.yml`, `deploy/nginx/*`, `config/config.env`, `config/config.esperimento.env`, `requirements.txt`, `scripts/04_rigenera.sh`, `src/admin/scarica_dati.py`, `src/comandi/scarica_dati.py`, `src/admin/strumenti/*`, `scripts/*.sh`, `scripts/attacco/*.sh`, `.gitattributes`, `.gitignore` | `@infra` | Qualsiasi modifica di build, rete, Nginx, parametri o script bash |
+| `src/esperimento/traffico/*`, `src/esperimento/attacchi/*`, test sulla distribuzione del traffico | `@traffico` | Qualsiasi modifica a profili Locust, warmup, campagne di attacco o `registro_attacchi.csv` |
+| `src/esperimento/*`, `src/admin/*`, `src/comandi/*`, test su parsing/soglie/modelli/valutazione | `@ml` | Preprocessing, rilevatori T0/A/ibrido, progressione, metriche, spiegazione, elusione, compilazione relazione |
 | Diff prima di chiudere una fase o dopo modifiche non banali | `@revisore` | **Sempre**, in automatico, prima di aggiornare `docs/log_fasi.md`; legge il diff con Git e non rilegge l'intero repository |
 
 **Come gestire i task trasversali:**
@@ -49,20 +49,20 @@ Base: Google Python Style Guide adattata al progetto, più buone pratiche shell.
 
 - **Lingua:** documentazione, README, relazione, log e **commenti che spiegano il *perché* di una scelta** in **italiano**. Nomi di variabili, funzioni, classi e identificatori tecnici chiari (italiano o inglese coerente con il modulo); niente abbreviazioni oscure.
 - **Responsabilità e dimensione:** un modulo = una responsabilità, di norma entro ~250 righe; una funzione = un compito, con return anticipati e di norma entro ~40 righe. Se un file cresce, si separa in un piccolo pacchetto (moduli per configurazione, dominio, I/O, CLI) con entrypoint sottile (`__main__.py` o script di poche righe). Le classi con stato o responsabilità distinte stanno in file distinti (es. un file per profilo Locust).
-- **DRY reale:** prima di scrivere logica nuova cerca un helper già esistente (in `src/dataset.py`, `src/rilevatori/comuni.py`, `scripts/lib.sh`, ecc.). Niente copia-incolla di parsing, config o metriche. L'astrazione si crea solo quando toglie duplicazione vera, non per flessibilità immaginata.
-- **Configurazione leggibile:** `config.env` contiene SOLO valori condivisi tra più componenti/linguaggi, parametri di consegna/infrastruttura o knob di protocollo/esperimento che ha senso variare senza toccare codice. Le costanti interne a un singolo componente stanno nel modulo Python che le usa, come costanti nominate in cima al file o in un modulo di impostazioni dedicato (una sola definizione, niente doppioni tra config e codice). I file di config restano corti, commentati in italiano e raccolti per sezione.
+- **DRY reale:** prima di scrivere logica nuova cerca un helper già esistente (in `src/esperimento/dataset.py`, `src/esperimento/rilevatori/comuni.py`, `scripts/lib.sh`, ecc.). Niente copia-incolla di parsing, config o metriche. L'astrazione si crea solo quando toglie duplicazione vera, non per flessibilità immaginata.
+- **Configurazione leggibile:** `config/config.env` contiene SOLO valori condivisi tra più componenti/linguaggi, parametri di consegna/infrastruttura o knob di protocollo/esperimento che ha senso variare senza toccare codice. Le costanti interne a un singolo componente stanno nel modulo Python che le usa, come costanti nominate in cima al file o in un modulo di impostazioni dedicato (una sola definizione, niente doppioni tra config e codice). I file di config restano corti, commentati in italiano e raccolti per sezione.
 - **Python pulito (Google-style):** 4 spazi, righe entro 100 colonne, import in gruppi (stdlib, terze parti, locali), `from __future__ import annotations`, type hint sulle funzioni pubbliche, docstring sintetiche in italiano, `pathlib` al posto di stringhe di percorso, dataclass per i dati, guard clause invece di annidamenti, eccezioni esplicite con messaggio utile (mai `except: pass` o errori scartati), nessuno stato globale mutabile salvo lock/contatori esplicitamente motivati. Preferire funzioni pure e moduli piccoli; evitare gerarchie di classi e metaprogrammazione.
 - **Bash pulito e portabile (Linux GNU + macOS BSD):** script brevi (di norma entro ~150 righe), `set -euo pipefail`, funzioni per i blocchi ripetuti, `local`, variabili quotate, messaggi di stato chiari; vietati `sed -i` senza estensione, `date -d`, `readlink -f`, `stat -c`, `mapfile` e array associativi. Ogni logica non banale va in Python. Gli SHA-256 lato host si calcolano con `hashlib`, mai con `sha256sum`/`shasum` (ammessi solo dentro `RUN` di Dockerfile `linux/amd64`).
 - **Test e controlli:** `unittest` standard (pytest non è installato); ogni logica nuova non banale lascia un test mirato o un assert di controllo; prima di chiudere un task si compila il codice Python, si esegue `bash -n` sugli script toccati e i test pertinenti.
 
 ## Regole non negoziabili
 
-1. **Piattaforma unica `linux/amd64`:** ogni `FROM`, servizio Compose, `docker build` e `docker run` dichiara `--platform linux/amd64` (da `PLATFORM` in `config.env`).
-2. **Nessun data leakage:** i rilevatori in `src/rilevatori/*.py` non leggono mai `registro_attacchi.csv`. Il registro entra solo in `src/valutazione/` (matching per singolo episodio). `ip` e `user_agent` non sono mai feature dei modelli.
-3. **Determinismo tra PC diversi:** `random`, `numpy` e `random_state` usano i seed di `config.env`; ordinamento esplicito per `(timestamp_utc, request_id)` prima di finestre, `fit` e `scoring`. Nessun `set` non ordinato in cicli critici.
+1. **Piattaforma unica `linux/amd64`:** ogni `FROM`, servizio Compose, `docker build` e `docker run` dichiara `--platform linux/amd64` (da `PLATFORM` in `config/config.env`).
+2. **Nessun data leakage:** i rilevatori in `src/esperimento/rilevatori/*.py` non leggono mai `registro_attacchi.csv`. Il registro entra solo in `src/esperimento/valutazione/` (matching per singolo episodio). `ip` e `user_agent` non sono mai feature dei modelli.
+3. **Determinismo tra PC diversi:** `random`, `numpy` e `random_state` usano i seed di `config/config.env`; ordinamento esplicito per `(timestamp_utc, request_id)` prima di finestre, `fit` e `scoring`. Nessun `set` non ordinato in cicli critici.
 4. **Sicurezza e isolamento:** gli attacchi puntano solo a `nginx` nella rete Docker interna (`internal: true`). Mai verso indirizzi esterni.
 5. **Dati fuori da Git:** log, CSV generati e output in `data/` o `results/` non vanno committati. I dataset ufficiali passano da GitHub Release e `dati.sha256`.
-6. **Numeri nella relazione:** mai scrivere risultati numerici a mano in `relazione.md`. Passano dai marcatori compilati da `src/compila_relazione.py`.
+6. **Numeri nella relazione:** mai scrivere risultati numerici a mano in `docs/relazione.md`. Passano dai marcatori compilati da `src/admin/compila_relazione.py`.
 7. **Fine riga e timestamp:** solo LF (`.gitattributes`), tutti i timestamp in UTC.
 8. **Lettura e scrittura dei file:** usare i tool dedicati (`read`, `grep`, `edit`, `write`); non usare `cat`, `sed` o `grep` via shell per leggere o modificare file.
 

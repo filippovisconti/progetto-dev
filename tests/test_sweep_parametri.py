@@ -13,18 +13,18 @@ from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from src import sweep_parametri as sweep
-from src.dataset import parse_duration
-from src.rilevatori import lunghezza as t0
-from src.rilevatori.comuni import Allarme
-from src.valutazione.compatibilita import (
+from src.admin import sweep_parametri as sweep
+from src.esperimento.dataset import parse_duration
+from src.esperimento.rilevatori import lunghezza as t0
+from src.esperimento.rilevatori.comuni import Allarme
+from src.esperimento.valutazione.compatibilita import (
     carica_registro,
     falsi_allarmi_per_ora,
     recall_per_episodio,
     scegli_vincitore,
     valuta,
 )
-from src.valutazione.dati import COLONNE_ATTACCO
+from src.esperimento.valutazione.dati import COLONNE_ATTACCO
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -50,7 +50,8 @@ ORE_NORMALI = (3600 - parse_duration(CONFIG_TEST["WARMUP_DURATION_DEV"])) / 3600
 
 def scrivi_contesto(root: Path, *, secondi: int = 3600) -> None:
     """Crea config, manifest e registro sintetici sotto una root temporanea."""
-    (root / "config.env").write_text(
+    (root / "config").mkdir(exist_ok=True)
+    (root / "config" / "config.env").write_text(
         "\n".join(f"{chiave}={valore}" for chiave, valore in CONFIG_TEST.items()) + "\n",
         encoding="utf-8",
     )

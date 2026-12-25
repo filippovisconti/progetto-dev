@@ -4,45 +4,49 @@ Laboratorio didattico isolato con OWASP Juice Shop dietro Nginx, traffico Locust
 campagna di attacco dal container `attacker`. Il dataset deterministico alimenta i
 rilevatori `T0`, `A` e `ibrido` valutati con la metrica a incidenti
 D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
-scelte sono in [`relazione.md`](relazione.md), le decisioni aperte in
+scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 [`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-25): run ufficiali v5 concluse su `train`, `val`, `test1..3` e `challenge`; tabelle, impronte, esempi, relazione compilata e PDF rigenerati dai dati v5.
 
 ## Inizia qui
 
-- `relazione.md` è il documento da leggere per primo: domanda, metodo, risultati v5, interpretazione e limiti.
+- `docs/relazione.md` è il documento da leggere per primo: domanda, metodo, risultati v5, interpretazione e limiti.
 - `README.md` (questo file) contiene la mappa del repository, i comandi e le note operative.
 - `docs/DEFINIZIONI.md` spiega i termini tecnici; `docs/PLAN.md` raccoglie decisioni, fasi e controlli.
-- Per il codice bastano `src/rilevatori/` (T0, A, ibrido e componenti) e `src/valutazione/`; gli altri sottopacchetti sono infrastruttura e supporto.
-- Per eseguire: `scripts/00_prepara.sh`, `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh` e `rigenera.sh`.
+- Per il codice bastano `src/esperimento/rilevatori/` (T0, A, ibrido e componenti) e `src/esperimento/valutazione/`; gli altri sottopacchetti sono supporto.
+- Per eseguire: `scripts/00_prepara.sh`, `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh`, `scripts/04_rigenera.sh`; Docker e Compose sono in `deploy/`, i parametri in `config/`.
 
 ## Requisiti e ambiente
 
 - Docker Engine/Desktop con Compose v2; piattaforma unica `linux/amd64` (`PLATFORM` in
-  `config.env`), su macOS Apple Silicon in emulazione (supportato ma più lento, tempi non
+  `config/config.env`), su macOS Apple Silicon in emulazione (supportato ma più lento, tempi non
   confrontabili con Linux x86_64).
-- `python3` sull'host per script, test e `python3 -m src...`; `ruff` è opzionale.
+- `python3` sull'host per script, test e `python3 -m src.comandi.<comando>`; `ruff` è opzionale.
 
 ## Struttura del repository
 
-- `README.md` — mappa e comandi; `relazione.md` — relazione scientifica; `AGENTS.md` — regole degli agenti.
-- `docs/` — documentazione: `PLAN.md` (decisioni e fasi), `DEFINIZIONI.md` (glossario con fonti), `log_fasi.md`, `domande_aperte.md`, `pulizia.md`, `relazione_stile.tex`; `docs/archivio/` conserva `backup_b_c.md` e `note_anomaly_detection.md`.
-- `src/` — pacchetto Python: nucleo (`dataset.py`, `impostazioni.py`, `formattazione.py`, `spiegazione.py`, `elusione.py`), entrypoint (`scarica_dati.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`), package `rilevatori/` (`comuni.py`, `lunghezza.py`, `caratteri.py`, `progressione.py`, `ibrido.py`) e sottopacchetti `valutazione/`, `attacchi/`, `traffico/`, `strumenti/`.
-- `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `lib.sh`.
+- `README.md` — mappa e comandi; `docs/relazione.md` — relazione scientifica; `AGENTS.md` — regole degli agenti.
+- `docs/` — documentazione: `relazione.md` (documento scientifico), `PLAN.md` (decisioni e fasi), `DEFINIZIONI.md` (glossario con fonti), `log_fasi.md`, `domande_aperte.md`, `pulizia.md`, `relazione_stile.tex`; `docs/archivio/` conserva `backup_b_c.md` e `note_anomaly_detection.md`.
+- `src/` — package Python separato per responsabilità:
+  - `src/esperimento/` — dominio scientifico: `dataset.py`, `impostazioni.py`, `spiegazione.py`, `elusione.py`, `rilevatori/` (`comuni.py`, `lunghezza.py`, `caratteri.py`, `progressione.py`, `ibrido.py`), `valutazione/`, `attacchi/`, `traffico/`;
+  - `src/admin/` — supporto amministrativo e report: `formattazione.py`, `scarica_dati.py`, `compila_relazione.py`, `conteggio.py`, `sweep_parametri.py`, `strumenti/`;
+  - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`.
+- `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `04_rigenera.sh`, `lib.sh`; `scripts/attacco/` contiene `ffuf.sh`, `nikto.sh`, `sqlmap.sh`.
+- `deploy/` — `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`.
+- `config/` — `config/config.env` (infrastruttura, percorsi, consegna) e `config/config.esperimento.env` (durate, seed, traffico e campagna).
 - `tests/` — suite `unittest` (154 test definiti, skip condizionali se mancano `matplotlib` o il dataset locale).
-- `config.env` / `config.esperimento.env` / `src/impostazioni.py`: vedi «Configurazione».
-- Infrastruttura: `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`, `rigenera.sh`, `dati.sha256`, `requirements.txt`.
-- `data/` e `results/` — generati e non versionati; `relazione_compilata.md` e `results/relazione.pdf` sono prodotti di `rigenera.sh`.
+- `src/esperimento/impostazioni.py` — default Python dei moduli (rilevatori, sweep, elusione, valutazione/bootstrap), sovrascrivibili da configurazione se serve.
+- Altri file di radice: `requirements.txt`, `dati.sha256`.
 
 ## Configurazione
 
 | Fonte | Contenuto |
 | --- | --- |
-| `config.env` | Piattaforma/immagini e digest, rete e subnet, Nginx e limiti body, percorsi e pattern dei file, elenchi `RUNS_*`, release GitHub, immagini locali. |
-| `config.esperimento.env` | `RUN_PROFILE`, durate e warmup, seed, utenti/pause Locust, parametri della campagna di attacco e delle challenge, wordlist. |
-| `src/impostazioni.py` | Default dei moduli Python (rilevatori, sweep, elusione, valutazione/bootstrap), sovrascrivibili da configurazione se serve. |
+| `config/config.env` | Piattaforma/immagini e digest, rete e subnet, Nginx e limiti body, percorsi e pattern dei file, elenchi `RUNS_*`, release GitHub, immagini locali. |
+| `config/config.esperimento.env` | `RUN_PROFILE`, durate e warmup, seed, utenti/pause Locust, parametri della campagna di attacco e delle challenge, wordlist. |
+| `src/esperimento/impostazioni.py` | Default dei moduli Python (rilevatori, sweep, elusione, valutazione/bootstrap), sovrascrivibili da configurazione se serve. |
 
 I file di configurazione sono commentati in italiano e sono l'unica sorgente dei valori;
-Compose va sempre lanciato con `--env-file config.env`.
+Compose va sempre lanciato con `--env-file config/config.env`.
 
 ## Comandi operativi
 
@@ -52,14 +56,14 @@ Compose va sempre lanciato con `--env-file config.env`.
 bash scripts/00_prepara.sh
 ```
 
-Verifica immagini `linux/amd64`, piano B `njs`, coerenza `nginx/nginx.conf` con
-`config.env` (subnet, `listen`, `X-Forwarded-For`, buffer/body/access log) e costruisce
+Verifica immagini `linux/amd64`, piano B `njs`, coerenza `deploy/nginx/nginx.conf` con
+`config/config.env` (subnet, `listen`, `X-Forwarded-For`, buffer/body/access log) e costruisce
 `cyberai-valutazione:local` e `cyberai-attacker:local`.
 
 ### 2. Run di traffico normale
 
 ```bash
-# profilo prod (default): durate, utenti e seed da config.esperimento.env
+# profilo prod (default): durate, utenti e seed da config/config.esperimento.env
 bash scripts/01_genera_traffico.sh train
 bash scripts/01_genera_traffico.sh val
 bash scripts/01_genera_traffico.sh test1
@@ -74,7 +78,7 @@ RUN_PROFILE=dev RUN_DURATION=1m bash scripts/01_genera_traffico.sh test1
 La sequenza ufficiale v5 è `train -> val -> test1..3 -> challenge`. Ogni run apre lo stack,
 tronca il log, lancia Locust headless, copia `data/<run>_nginx.log` e scrive
 `results/run_<run>.json`; un trap riporta lo stack allo stato iniziale anche su errore.
-I profili in `src/traffico/` includono rumore e variazioni per-richiesta.
+I profili in `src/esperimento/traffico/` includono rumore e variazioni per-richiesta.
 
 ### 3. Campagna di attacco
 
@@ -95,7 +99,7 @@ bash scripts/02_attacchi.sh test1
 
 ### 4. Dataset e feature
 
-`src/dataset.py` legge log e manifest, sanifica `\xNN`, normalizza in UTC, applica
+`src/esperimento/dataset.py` legge log e manifest, sanifica `\xNN`, normalizza in UTC, applica
 warmup e deduplicazione e costruisce finestre da `WINDOW_SIZE_SEC`; l'ordinamento è
 deterministico per `(timestamp_utc, request_id)` e i seed sono in configurazione. `ip` e
 `user_agent` restano metadati di raggruppamento e mai feature (`FEATURE_FIELDS`).
@@ -103,7 +107,7 @@ deterministico per `(timestamp_utc, request_id)` e i seed sono in configurazione
 ### 5. Valutazione e spiegazione
 
 ```bash
-python3 -m src.valutazione
+python3 -m src.comandi.valuta
 ```
 
 Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
@@ -119,7 +123,7 @@ tra falsi incidenti è espresso come «un falso incidente ogni N minuti» (`ness
 non ce ne sono); accanto al recall sono indicati i mancati rilevamenti
 (`mancati/totale` episodi senza allarmi sugli attacchi). I rilevatori in `src/` non leggono i registri d'attacco: il matching
 per episodio vive solo nella valutazione; la spiegazione degli allarmi è in
-`src/spiegazione.py`.
+`src/esperimento/spiegazione.py`.
 
 ### 6. Sweep e figure opzionali
 
@@ -130,15 +134,15 @@ Lo sweep richiede `matplotlib` (incluso in `requirements.txt`, quindi presente i
 # dentro l'immagine di valutazione (include matplotlib)
 docker run --rm --network none --platform linux/amd64 \
   -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
-  python3 -m src.sweep_parametri
+  python3 -m src.comandi.sweep_parametri
 
-# oppure immagine grafici dedicata (valori da config.env)
-source config.env
-docker build --platform linux/amd64 -f Dockerfile.grafici \
+# oppure immagine grafici dedicata (valori da config/config.env)
+source config/config.env
+docker build --platform linux/amd64 -f deploy/Dockerfile.grafici \
   --build-arg BASE_IMAGE="$VALUTAZIONE_IMAGE" \
   --build-arg MATPLOTLIB_VERSION="$MATPLOTLIB_VERSION" -t "$GRAFICI_IMAGE" .
 docker run --rm --network none --platform linux/amd64 \
-  -v "$PWD:/progetto" -w /progetto "$GRAFICI_IMAGE" python3 -m src.sweep_parametri
+  -v "$PWD:/progetto" -w /progetto "$GRAFICI_IMAGE" python3 -m src.comandi.sweep_parametri
 docker rmi "$GRAFICI_IMAGE"
 ```
 
@@ -157,14 +161,14 @@ per la verifica di integrità. `ruff` non è una dipendenza runtime.
 ### 8. Relazione e PDF
 
 ```bash
-python3 src/compila_relazione.py
-python3 src/conteggio.py
-pandoc relazione_compilata.md -o results/relazione.pdf \
+python3 -m src.comandi.compila_relazione
+python3 -m src.comandi.conteggio
+pandoc results/relazione_compilata.md -o results/relazione.pdf \
   --pdf-engine=xelatex -V lang=it -V papersize:a4 -V geometry:margin=2cm \
   --include-in-header=docs/relazione_stile.tex --toc --number-sections
 ```
 
-`compila_relazione.py` inserisce nelle tabelle generate i marcatori di `relazione.md`;
+`compila_relazione.py` inserisce nelle tabelle generate i marcatori di `docs/relazione.md`;
 `conteggio.py` verifica `MAX_REPORT_WORDS`. Nessun numero di risultato è scritto a mano.
 Tabelle ed esempi mostrano i numeri a 2 decimali; punteggi e soglie interne restano a
 4 decimali (`SCORE_DECIMAL_PLACES`) per non alterare calcoli e riproducibilità.
@@ -175,25 +179,25 @@ Il download dei dati usa solo HTTPS diretto verso GitHub Release, senza `gh` né
 autenticazione:
 
 ```bash
-python3 -m src.scarica_dati
+python3 -m src.comandi.scarica_dati
 ```
 
-`src/scarica_dati.py` scarica i 20 asset delle 6 run e verifica `dati.sha256` (errore se manca un file o cambia un byte). Per rigenerare tutto:
+`src/admin/scarica_dati.py` scarica i 20 asset delle 6 run e verifica `dati.sha256` (errore se manca un file o cambia un byte). Per rigenerare tutto:
 
 ```bash
-bash rigenera.sh            # download -> valutazione/tabelle/spiegazione -> relazione -> PDF -> conteggio
-bash rigenera.sh --figures # include anche sweep e figure
+bash scripts/04_rigenera.sh            # download -> valutazione/tabelle/spiegazione -> relazione -> PDF -> conteggio
+bash scripts/04_rigenera.sh --figures # include anche sweep e figure
 ```
 
-- `Dockerfile.consegna` (`linux/amd64`, digest, utente `lab`, tini, pandoc/xelatex)
+- `deploy/Dockerfile.consegna` (`linux/amd64`, digest, utente `lab`, tini, pandoc/xelatex)
   clona `REPO_URL` al tag `DELIVERY_TAG`, installa `requirements.txt` e lancia
-  `rigenera.sh` con volume `/progetto/results`. **Nota rete:** servono accessi HTTPS
+  `scripts/04_rigenera.sh` con volume `/progetto/results`. **Nota rete:** servono accessi HTTPS
   in uscita verso GitHub in build e all'avvio del container per scaricare la release; il
   valutatore non installa `gh` e non si autentica.
 
 La pubblicazione release usa `scripts/03_pubblica.sh` (con `gh` autenticato) dopo aver
-compilato `GITHUB_REPO` e `RELEASE_TAG` in `config.env`; vanno compilati anche i segnaposto
-`REPO_URL` e `DELIVERY_TAG` in `Dockerfile.consegna`. Stato attuale: release non pubblicata,
+compilato `GITHUB_REPO` e `RELEASE_TAG` in `config/config.env`; vanno compilati anche i segnaposto
+`REPO_URL` e `DELIVERY_TAG` in `deploy/Dockerfile.consegna`. Stato attuale: release non pubblicata,
 build/clone pulito con repository reale non verificati; `requirements.txt` fissa le
 versioni dirette ma non congela le transitive.
 
@@ -206,7 +210,7 @@ versioni dirette ma non congela le transitive.
 - per `test1..3` e `challenge`: `registro_attacchi_<run>.csv` e
   `registro_richieste_<run>.csv` (in `data/`).
 
-Le tabelle generate sono in `relazione.md`, con l'esito reale e gli eventuali criteri non soddisfatti.
+Le tabelle generate sono in `docs/relazione.md`, con l'esito reale e gli eventuali criteri non soddisfatti.
 
 ## Architettura, rete e parametri principali
 
@@ -218,8 +222,8 @@ Le tabelle generate sono in `relazione.md`, con l'esito reale e gli eventuali cr
   `/var/log/nginx/access.jsonl` (`NGINX_ACCESS_LOG`).
 - `CLIENT_BODY_BUFFER_SIZE=128k` è allineato a `MAX_BODY_LOG_BYTES=131072` (verificato da
   `00_prepara.sh`); `CLIENT_MAX_BODY_SIZE=1m` limita il body accettato. Il piano B `njs`
-  per il body logging resta disponibile in `nginx/`.
+  per il body logging resta disponibile in `deploy/nginx/`.
 - Chiavi principali: `PLATFORM`, `TARGET_URL`, subnet, `IP_POOL_CIDR`,
   `NGINX_ACCESS_LOG`, `CLIENT_*`, `MAX_BODY_LOG_BYTES`, pattern, `RUNS_*`,
   `GITHUB_REPO`, `RELEASE_TAG`. Durate, seed e knob di traffico/campagna sono in
-  `config.esperimento.env`; i default Python in `src/impostazioni.py`; elenco nei file commentati.
+  `config/config.esperimento.env`; i default Python in `src/esperimento/impostazioni.py`; elenco nei file commentati.

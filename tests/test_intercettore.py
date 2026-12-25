@@ -25,9 +25,9 @@ if "requests" not in sys.modules:
     _stub.__spec__ = importlib.machinery.ModuleSpec("requests", None)
     sys.modules["requests"] = _stub
 
-from src.attacchi import varianti
-from src.attacchi.campagna_lib import strumenti
-from src.attacchi.campagna_lib.intercettore import Intercettore
+from src.esperimento.attacchi import varianti
+from src.esperimento.attacchi.campagna_lib import strumenti
+from src.esperimento.attacchi.campagna_lib.intercettore import Intercettore
 
 HOST = "127.0.0.1"
 EPISODE_IP = "10.55.2.10"

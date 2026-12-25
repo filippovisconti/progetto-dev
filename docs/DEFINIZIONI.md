@@ -1,6 +1,6 @@
 # Glossario dei termini tecnici
 
-Questo glossario raccoglie i termini tecnici usati in `relazione.md` e ne fissa il significato nel contesto dell'esperimento. Le definizioni non contengono risultati numerici dell'esperimento: i valori misurati sono nelle tabelle generate dalla valutazione e nei marcatori della relazione. Dove il termine designa una convenzione del progetto, la definizione rimanda ai file di configurazione e di codice che la implementano; dove esiste una fonte esterna verificabile, viene indicata una pubblicazione, uno standard o una documentazione ufficiale.
+Questo glossario raccoglie i termini tecnici usati in `docs/relazione.md` e ne fissa il significato nel contesto dell'esperimento. Le definizioni non contengono risultati numerici dell'esperimento: i valori misurati sono nelle tabelle generate dalla valutazione e nei marcatori della relazione. Dove il termine designa una convenzione del progetto, la definizione rimanda ai file di configurazione e di codice che la implementano; dove esiste una fonte esterna verificabile, viene indicata una pubblicazione, uno standard o una documentazione ufficiale.
 
 ## Statistica e test d'ipotesi
 
@@ -62,7 +62,7 @@ Fonti: `docs/PLAN.md` (D25); OWASP Web Security Testing Guide <https://owasp.org
 
 ### Criteri globali
 Insieme di condizioni di accettazione del progetto che combinano il rispetto del budget di falsi incidenti per ora con il comportamento del rilevatore sui livelli difficile e macro. Nel progetto il fallimento del budget implica il fallimento dei criteri globali anche se il recall è alto.
-Fonti: `docs/PLAN.md` (D28); `src/valutazione/bootstrap.py`.
+Fonti: `docs/PLAN.md` (D28); `src/esperimento/valutazione/bootstrap.py`.
 
 ### Intervallo di confidenza bootstrap
 Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori e non sostituisce i criteri di budget.
@@ -76,11 +76,11 @@ Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <ht
 
 ### Rilevatori 0, A e ibrido
 Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. L'ibrido combina payload di A, progressione delle sessioni e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, mediante p-value empirici e correzione di Bonferroni; payload allarma per richiesta, progressione e rate una volta per finestra/IP.
-Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/rilevatori/lunghezza.py`, `src/rilevatori/caratteri.py`, `src/rilevatori/progressione.py`, `src/rilevatori/ibrido.py`.
+Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/esperimento/rilevatori/lunghezza.py`, `src/esperimento/rilevatori/caratteri.py`, `src/esperimento/rilevatori/progressione.py`, `src/esperimento/rilevatori/ibrido.py`.
 
 ### Distribuzione dei caratteri (Tentativo A)
 Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il Tentativo A apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/rilevatori/caratteri.py`.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/esperimento/rilevatori/caratteri.py`.
 
 ### Modelli eterogenei e loro combinazione
 Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure usare regole correttive, come il minimo dei p-value con correzione di Bonferroni adottato dall'ibrido.
@@ -100,11 +100,11 @@ Fonti: scikit-learn Glossary, *features* <https://scikit-learn.org/stable/glossa
 
 ### Finestra temporale
 Intervallo di tempo scorrevole o fisso in cui sono aggregati gli eventi di un IP per calcolare feature di tasso, conteggio o progressione. Un allarme emesso su una finestra copre un episodio se la finestra si sovrappone alle richieste dell'episodio.
-Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `docs/PLAN.md` (D25–D28) e `src/dataset.py`.
+Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `docs/PLAN.md` (D25–D28) e `src/esperimento/dataset.py`.
 
 ### Progressione (componente dell'ibrido)
 Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint interni del traffico normale. La sessione esce dall'ingresso dopo `PROGRESSIONE_MIN_INTERIOR` path interni distinti; secondi trascorsi in ingresso e numero di path interni distinti sono le feature confrontate con la soglia di validazione e il minimo richiesto.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/rilevatori/progressione.py`.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/esperimento/rilevatori/progressione.py`.
 
 ### Payload
 Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei parametri, query o corpo della richiesta. Nel Tentativo A e nell'ibrido il payload è valutato tramite la distribuzione dei caratteri dei valori dei parametri.
@@ -112,11 +112,11 @@ Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP
 
 ### Tasso deviante della finestra
 Componente dell'ibrido che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza pre-registrata `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3): un p-value del rate è considerato solo se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, hanno p-value del rate sotto il livello di significatività; altrimenti il rate non contribuisce alla fusione min-p.
-Fonti: progetto, `src/rilevatori/ibrido.py` e `src/rilevatori/comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
+Fonti: progetto, `src/esperimento/rilevatori/ibrido.py` e `src/esperimento/rilevatori/comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
 
 ### Punteggio, soglia, percentile e calibrazione
 Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
-Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `docs/PLAN.md` e `src/rilevatori/comuni.py`.
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `docs/PLAN.md` e `src/esperimento/rilevatori/comuni.py`.
 
 ### Punto operativo
 Coppia soglia-granularità con cui il rilevatore decide in esercizio. Nel progetto il punto operativo si sceglie sulla validazione entro il budget di falsi incidenti per ora; il test è usato una sola volta per misurarne l'esito.
@@ -124,14 +124,14 @@ Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; `docs
 
 ### Warmup (riscaldamento iniziale)
 Fase iniziale di avvio in cui il sistema, il generatore di carico o le cache non sono ancora in regime stabile. Le richieste di questa fase vengono scartate dalla pipeline prima di addestrare o valutare i modelli, per evitare che un transitorio venga scambiato per anomalia.
-Fonti: Gregg (2013), *Systems Performance: Enterprise and the Cloud*, Prentice Hall; documentazione Locust <https://docs.locust.io/en/stable/>; implementazione in `src/dataset.py`.
+Fonti: Gregg (2013), *Systems Performance: Enterprise and the Cloud*, Prentice Hall; documentazione Locust <https://docs.locust.io/en/stable/>; implementazione in `src/esperimento/dataset.py`.
 
 ### Data leakage (fuga d'informazione)
 Uso in addestramento, selezione o calibrazione di informazioni provenienti dal test o dal futuro che il modello non avrebbe in esercizio; gonfia i risultati e rende la stima non riproducibile. Nel progetto soglie, percentili e scaler sono stimati solo su training o validazione, e il test non viene mai usato per ritoccare la soglia; coerentemente, normalizzazioni e statistiche di scala si apprendono solo dal training e si applicano al test.
 Fonti: Kaufman et al. (2012), DOI <https://doi.org/10.1145/2382577.2382579>; scikit-learn, *Common pitfalls and recommended practices* <https://scikit-learn.org/stable/common_pitfalls.html>; Chio e Freeman (2018), cap. 3; `ch03-lab/cpu_windows.py`.
 
 ### Seed, determinismo e arrotondamento coerente
-Il seed (seme) è il valore iniziale di un generatore pseudo-casuale: fissarlo rende ripetibile la sequenza di numeri estratti. Il determinismo garantisce che gli stessi dati e parametri producano sempre lo stesso risultato, indipendentemente dalla macchina. L'ordinamento esplicito degli eventi per istante e identificatore e l'arrotondamento a un numero fisso di decimali eliminano fonti di variabilità. Nel progetto i seed sono in `config.env`.
+Il seed (seme) è il valore iniziale di un generatore pseudo-casuale: fissarlo rende ripetibile la sequenza di numeri estratti. Il determinismo garantisce che gli stessi dati e parametri producano sempre lo stesso risultato, indipendentemente dalla macchina. L'ordinamento esplicito degli eventi per istante e identificatore e l'arrotondamento a un numero fisso di decimali eliminano fonti di variabilità. Nel progetto i seed delle run, del traffico e degli attacchi sono in `config/config.esperimento.env`; i default interni (es. bootstrap) in `src/esperimento/impostazioni.py`.
 Fonti: documentazione Python `random` <https://docs.python.org/3/library/random.html>; documentazione NumPy Random <https://numpy.org/doc/stable/reference/random/index.html>.
 
 ### UTC
@@ -149,7 +149,7 @@ Decisione del rilevatore su una richiesta o una finestra: il punteggio supera la
 Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
 
 ### Incidente
-Unità operativa che raggruppa un gruppo massimale di allarmi dello stesso IP i cui allarmi consecutivi distano non più di `INCIDENT_GAP_SEC` (definito in `config.env`). In pratica è ciò che un analista esamina come un singolo caso, non il singolo allarme.
+Unità operativa che raggruppa un gruppo massimale di allarmi dello stesso IP i cui allarmi consecutivi distano non più di `INCIDENT_GAP_SEC` (default in `src/esperimento/impostazioni.py`). In pratica è ciò che un analista esamina come un singolo caso, non il singolo allarme.
 Fonti: NIST SP 800-61 Rev. 2, *Computer Security Incident Handling Guide*, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
 
 ### Episodio d'attacco
@@ -185,24 +185,24 @@ Numero di incidenti falsi diviso le ore di traffico normale osservate; esprime i
 Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md` (D28).
 
 ### Budget di falsi incidenti per ora
-Tetto massimo di falsi incidenti per ora di traffico normale che un punto operativo può produrre per essere accettabile. Il valore è in `config.env` (`MAX_FALSE_INCIDENTS_PER_HOUR`); il punto operativo si sceglie sulla validazione solo tra quelli entro il tetto.
-Fonti: `docs/PLAN.md` (D28); impostazione in `config.env` e `src/impostazioni.py`.
+Tetto massimo di falsi incidenti per ora di traffico normale che un punto operativo può produrre per essere accettabile. Il valore di default è in `src/esperimento/impostazioni.py` (`MAX_FALSE_INCIDENTS_PER_HOUR`); il punto operativo si sceglie sulla validazione solo tra quelli entro il tetto.
+Fonti: `docs/PLAN.md` (D28); `src/esperimento/impostazioni.py`.
 
 ### Intervallo «un falso incidente ogni N minuti»
 Lettura umana del tasso di falsi incidenti: se il tasso è $R$ falsi incidenti per ora, l'intervallo medio tra falsi incidenti è $60/R$ minuti. Affianca il tasso in tabella per rendere immediata la frequenza attesa del rumore.
-Fonti: `src/valutazione/metriche.py` e `src/valutazione/tabelle.py`; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
+Fonti: `src/esperimento/valutazione/metriche.py` e `src/esperimento/valutazione/tabelle.py`; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
 
 ### Falsi allarmi per 1000 richieste normali
 Numero di allarmi emessi su richieste normali ogni 1000 richieste normali. Normalizza il rumore sul volume di traffico benigno e permette di confrontare rilevatori che decidono a granularità diversa; è distinta dalla precisione a livello di allarme, che rapporta gli allarmi veri al totale degli allarmi.
-Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `docs/PLAN.md` (D28); implementazione in `src/valutazione`.
+Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; `docs/PLAN.md` (D28); implementazione in `src/esperimento/valutazione`.
 
 ### Falsi allarmi per ora (colonna D22)
 Metrica storica dei falsi allarmi per ora di traffico normale: $\text{allarmi\_falsi}/\text{ore normali}$, cioè il numero di allarmi emessi su richieste normali diviso le ore di traffico normale. Nasce dalla decisione D22 ed è mantenuta come colonna secondaria di continuità; la metrica primaria è invece definita a livello di incidente da D28.
-Fonti: `docs/PLAN.md` (D22 e D28); `src/valutazione/metriche.py` (`falsi_allarmi_ora = allarmi_falsi / ore`).
+Fonti: `docs/PLAN.md` (D22 e D28); `src/esperimento/valutazione/metriche.py` (`falsi_allarmi_ora = allarmi_falsi / ore`).
 
 ### Ritardo medio
 Tempo medio che intercorre tra l'inizio dell'episodio d'attacco e il primo allarme che lo copre. Misura la prontezza del rilevamento; un allarme tardivo riduce il tempo di reazione dell'operatore.
-Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; implementazione in `src/valutazione/metriche.py` e `src/valutazione/incidenti.py`.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; implementazione in `src/esperimento/valutazione/metriche.py` e `src/esperimento/valutazione/incidenti.py`.
 
 ### Curva recall–falsi incidenti per ora
 Curva che riporta il recall per episodio al variare del punto operativo (percentile di soglia) e del corrispondente tasso di falsi incidenti per ora. Mostra il compromesso tra copertura degli attacchi e rumore e permette di leggere il punto scelto sulla validazione rispetto ai punti vicini.
@@ -256,7 +256,7 @@ Fonti: documentazione Nginx, `ngx_http_log_module` <https://nginx.org/en/docs/ht
 
 ### Pipeline di preparazione, normalizzazione, deduplica e righe malformate
 La pipeline è la sequenza unica di passaggi che prepara il log prima dell'uso: normalizza le stringhe, scarta il riscaldamento iniziale, elimina le richieste duplicate per identificatore, ordina gli eventi per istante e identificatore e segnala come malformate le righe che non rispettano il formato. La stessa pipeline vale per tutti i tentativi, così i confronti restano equi.
-Fonti: scikit-learn, *Pipeline* <https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; `src/dataset.py`.
+Fonti: scikit-learn, *Pipeline* <https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; `src/esperimento/dataset.py`.
 
 ### Traffico normale e rumore
 Il traffico normale è l'insieme delle richieste legittime generate dai profili di utenti virtuali, usate per addestrare i modelli e per contare i falsi allarmi. Il rumore è l'insieme di richieste legittime ma irrilevanti o di errore che rendono il normale meno uniforme; non va confuso con un attacco.
@@ -332,7 +332,7 @@ Fonti: OWASP Top 10 <https://owasp.org/www-project-top-ten/>; OWASP Web Security
 
 ### Difficoltà (facile, media, difficile)
 Livello di mimetizzazione dell'episodio d'attacco rispetto al traffico normale: facile produce richieste evidenti, difficile costruisce l'attacco per assomigliare al comportamento legittimo e per superare i controlli di soglia. È un parametro di progetto definito nella campagna.
-Fonti: `docs/PLAN.md` (D25); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `src/attacchi/`.
+Fonti: `docs/PLAN.md` (D25); Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; `src/esperimento/attacchi/`.
 
 ### Analisi dell'attacco e attribuzione per richiesta
 Ogni episodio imposta un user-agent univoco sulle proprie richieste; una fase di valutazione, e solo essa, legge il registro degli attacchi e il registro delle richieste per attribuire ogni richiesta all'episodio che l'ha generata. I rilevatori non leggono mai questi registri e non usano lo user-agent come feature.
@@ -344,7 +344,7 @@ Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 1
 
 ### Spiegazione degli allarmi e triage
 La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il Tentativo A individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
-Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/spiegazione.py`.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/esperimento/spiegazione.py`.
 
 ### Audit
 Verifica documentata e ricostruibile che gli eventi e le decisioni di un sistema rispettino regole e criteri dichiarati. Gli esempi di allarme sono prodotti per triage e audit: mostrano la decisione e i valori che l'hanno determinata.
@@ -356,7 +356,7 @@ Fonti: Biggio e Roli (2018), *Wild patterns: Ten years after the rise of adversa
 
 ### Varianti e mutazioni deterministiche
 Una variante è un episodio diverso per richieste, path, identificatori, payload e tempi pur restando nella stessa famiglia e difficoltà; le mutazioni sono i cambiamenti applicati con seed fissi, così le stesse varianti si riproducono a ogni rigenerazione.
-Fonti: `docs/PLAN.md` (D25); `src/attacchi/`; documentazione Python `random` <https://docs.python.org/3/library/random.html>.
+Fonti: `docs/PLAN.md` (D25); `src/esperimento/attacchi/`; documentazione Python `random` <https://docs.python.org/3/library/random.html>.
 
 ### Container, host e architettura ARM
 Un container è un ambiente di esecuzione isolato che impacchetta applicazione e dipendenze; l'host è la macchina che lo esegue. ARM è una famiglia di architetture di processori; l'emulazione su host diversi influenza i tempi di calcolo, che per questo non vengono usati nei confronti tra macchine.
@@ -373,16 +373,16 @@ Identificatori dei vincoli dell'esperimento finale in `docs/PLAN.md`: D25 fissa 
 Fonti: `docs/PLAN.md` (D25–D29).
 
 ### `INCIDENT_GAP_SEC`
-Distanza massima, in secondi, tra allarmi consecutivi dello stesso IP perché appartengano allo stesso incidente. Il valore è un parametro di `config.env`; cambiarlo cambia il raggruppamento e quindi il tasso di falsi incidenti.
-Fonti: `docs/PLAN.md` (D28) e `config.env`.
+Distanza massima, in secondi, tra allarmi consecutivi dello stesso IP perché appartengano allo stesso incidente. Il valore è un parametro di default in `src/esperimento/impostazioni.py`; cambiarlo cambia il raggruppamento e quindi il tasso di falsi incidenti.
+Fonti: `docs/PLAN.md` (D28) e `src/esperimento/impostazioni.py`.
 
 ### `WARMUP_DURATION`, `MAX_FALSE_INCIDENTS_PER_HOUR`, `MAX_FA_PER_HOUR`, `SCORE_DECIMAL_PLACES`
-Parametri di configurazione: durata del riscaldamento iniziale da scartare; tetto del budget di falsi incidenti per ora; tetto storico dei falsi allarmi per ora di D22; numero di decimali a cui si arrotondano punteggi e soglie per rendere coerenti i confronti interni. I valori stanno in `config.env` e nei default di `src/impostazioni.py`.
-Fonti: `config.env`; `src/impostazioni.py`; `README.md`.
+Parametri di configurazione: durata del riscaldamento iniziale da scartare (in `config/config.esperimento.env`); tetto del budget di falsi incidenti per ora, tetto storico dei falsi allarmi per ora di D22, limite parole e numero di decimali di arrotondamento (default in `src/esperimento/impostazioni.py`). I valori stanno nei file di `config/` e nei default di `src/esperimento/impostazioni.py`.
+Fonti: `config/config.esperimento.env`; `src/esperimento/impostazioni.py`; `README.md`.
 
 ### Precisione di visualizzazione
-Regola unica condivisa in `src/formattazione.py`: metriche, tassi, punteggi e soglie normali con 2 decimali; p-value, probabilità e smoothing con 4 decimali, oppure `<0.0001` per i valori sotto la precisione di visualizzazione (compreso lo zero esatto di un bootstrap finito). La precisione interna dei punteggi e degli arrotondamenti resta `SCORE_DECIMAL_PLACES` e non cambia con la resa per il lettore.
-Fonti: `src/formattazione.py`; `src/impostazioni.py`; NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>.
+Regola unica condivisa in `src/admin/formattazione.py`: metriche, tassi, punteggi e soglie normali con 2 decimali; p-value, probabilità e smoothing con 4 decimali, oppure `<0.0001` per i valori sotto la precisione di visualizzazione (compreso lo zero esatto di un bootstrap finito). La precisione interna dei punteggi e degli arrotondamenti resta `SCORE_DECIMAL_PLACES` e non cambia con la resa per il lettore.
+Fonti: `src/admin/formattazione.py`; `src/esperimento/impostazioni.py`; NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>.
 
 ### Release, manifest e impronte di integrità
 La release è il pacchetto pubblicato con log, manifest delle run, registri e impronte di integrità dei dati. Un manifest elenca file e parametri di una run; un'impronta (hash) permette di verificare che il contenuto scaricato sia identico a quello pubblicato. La rigenerazione scarica i dati, verifica le impronte e riesegue rilevatori, valutazione, tabelle, spiegazioni e compilazione.
@@ -390,7 +390,7 @@ Fonti: documentazione GitHub Releases <https://docs.github.com/en/repositories/r
 
 ### Registri di campagna
 File prodotti dalla campagna: il registro degli attacchi elenca gli episodi con inizio, fine, famiglia, difficoltà e user-agent; il registro delle richieste elenca istante, IP, metodo, path e user-agent. Solo la valutazione legge entrambi i registri per il matching; i rilevatori restano ciechi agli attacchi.
-Fonti: `docs/PLAN.md` (D27); `src/attacchi/campagna.py`; `src/valutazione/caricamento.py`.
+Fonti: `docs/PLAN.md` (D27); `src/esperimento/attacchi/campagna.py`; `src/esperimento/valutazione/caricamento.py`.
 
 ### Riproducibilità
 Capacità di ottenere gli stessi risultati, o risultati compatibili entro l'incertezza dichiarata, a partire dagli stessi dati, configurazione e codice su macchine diverse. Nel progetto vi contribuiscono la release con impronte, i seed fissi, l'ordinamento deterministico e l'arrotondamento coerente; l'emulazione e i container restano limiti dichiarati.

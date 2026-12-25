@@ -6,7 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/lib.sh
 . "$SCRIPT_DIR/lib.sh"
-MANIFEST_TOOL="src.strumenti.manifest_traffico"
+MANIFEST_TOOL="src.admin.strumenti.manifest_traffico"
 cd "$ROOT_DIR"
 
 usage() {
@@ -18,7 +18,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-# RUN_PROFILE e RUN_DURATION possono arrivare da shell (prove brevi); altrimenti config.esperimento.env.
+# RUN_PROFILE e RUN_DURATION possono arrivare da shell (prove brevi); altrimenti config/config.esperimento.env.
 resolve_profile
 resolve_run "$1"
 
@@ -34,7 +34,7 @@ DURATION_SEC="$(python3 -m "$MANIFEST_TOOL" durata "$RUN_DURATION")"
 RUN_UPPER="$(printf '%s' "$RUN" | tr '[:lower:]' '[:upper:]')"
 SEED="$(read_config "SEED_$RUN_UPPER")"
 USERS="$(read_config "LOCUST_USERS_$PROFILE_SUFFIX")"
-# Costanti locali dello script (non più in config.env): attesa readiness e spawn-rate Locust.
+# Costanti locali dello script (non più in config/config.env): attesa readiness e spawn-rate Locust.
 READINESS_TIMEOUT_SEC=180
 READINESS_POLL_SEC=2
 LOCUST_SPAWN_RATE=2
@@ -90,7 +90,7 @@ cleanup() {
     finalize_run || true
     if [ "$STACK_STARTED" = "1" ]; then
         printf '[01_genera_traffico] Arresto dello stack...\n'
-        docker compose --env-file "$CONFIG_FILE" down || true
+        docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" down || true
     fi
     exit "$status"
 }
@@ -99,9 +99,9 @@ trap cleanup EXIT INT TERM
 # Readiness senza porte host: un container one-off sulla lab_net chiama TARGET_URL.
 wait_for_target() {
     printf '[01_genera_traffico] Attesa readiness di %s (max %ss)...\n' "$TARGET_URL" "$READINESS_TIMEOUT_SEC"
-    docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
+    docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
         --entrypoint python locust - "$TARGET_URL" "$READINESS_TIMEOUT_SEC" "$READINESS_POLL_SEC" \
-        < "$ROOT_DIR/src/strumenti/attendi_nginx.py"
+        < "$ROOT_DIR/src/admin/strumenti/attendi_nginx.py"
 }
 
 # Attende start_run_utc + ATTACK_START_DELAY_*: la finestra si misura dal manifest.
@@ -114,7 +114,7 @@ printf '[01_genera_traffico] Run %s — profilo %s, durata %s (%ss), seed %s, ut
 
 printf '[01_genera_traffico] Avvio dello stack (juice-shop, nginx)...\n'
 STACK_STARTED=1
-docker compose --env-file "$CONFIG_FILE" up -d juice-shop nginx
+docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" up -d juice-shop nginx
 
 wait_for_target
 
@@ -124,7 +124,7 @@ docker exec nginx sh -c ': > "$1"' sh "$ACCESS_LOG"
 # Il volume nominato nasce root:root mentre Locust gira come utente non root:
 # un one-off root riallinea il proprietario di /results prima della run.
 printf "[01_genera_traffico] Preparazione del volume /results per l'utente locust...\n"
-docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
+docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
     --user root --entrypoint sh locust -c 'chown -R locust:locust /results'
 
 mkdir -p "$ROOT_DIR/$RESULTS_DIR" "$ROOT_DIR/$DATA_DIR"
@@ -145,7 +145,7 @@ LOCUST_ARGS=(
 
 # Gli override passano dallo script, non dal command di docker-compose.yml.
 run_locust() {
-    docker compose --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
+    docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
         -e RUN_NAME="$RUN" -e RUN_PROFILE="$RUN_PROFILE" \
         locust "${LOCUST_ARGS[@]}"
 }

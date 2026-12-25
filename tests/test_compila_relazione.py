@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Controlli della compilazione dei marcatori di `relazione.md`."""
+"""Controlli della compilazione dei marcatori di `docs/relazione.md`."""
 from __future__ import annotations
 
 import tempfile
 import unittest
 from pathlib import Path
 
-from src.compila_relazione import compila
+from src.admin.compila_relazione import compila
 
 
 class CompilaRelazioneTest(unittest.TestCase):
@@ -14,15 +14,16 @@ class CompilaRelazioneTest(unittest.TestCase):
         cartella = tempfile.TemporaryDirectory()
         self.addCleanup(cartella.cleanup)
         root = Path(cartella.name)
+        (root / "docs").mkdir()
         (root / "results").mkdir()
         (root / "results" / "tabella.md").write_text("## Tabella\n\n| a | b |\n", encoding="utf-8")
-        sorgente_path = root / "relazione.md"
+        sorgente_path = root / "docs" / "relazione.md"
         sorgente_path.write_text(sorgente, encoding="utf-8")
         return cartella, root, sorgente_path
 
     def test_tabella_semplice_sostituita_senza_wrapper(self) -> None:
         _, root, sorgente = self._prepara("Prima\n\n<!-- TABELLA: results/tabella.md -->\n")
-        destinazione = root / "compilata.md"
+        destinazione = root / "results" / "relazione_compilata.md"
         self.assertEqual(compila(sorgente, destinazione, root=root), 1)
         testo = destinazione.read_text(encoding="utf-8")
         self.assertIn("## Tabella\n\n| a | b |\n", testo)
@@ -33,7 +34,7 @@ class CompilaRelazioneTest(unittest.TestCase):
         _, root, sorgente = self._prepara(
             "Prima\n\n<!-- TABELLA_ORIZZONTALE: results/tabella.md -->\n\nDopo\n"
         )
-        destinazione = root / "compilata.md"
+        destinazione = root / "results" / "relazione_compilata.md"
         self.assertEqual(compila(sorgente, destinazione, root=root), 1)
         atteso = (
             "Prima\n\n"
@@ -58,7 +59,7 @@ class CompilaRelazioneTest(unittest.TestCase):
             "<!-- TABELLA: results/tabella.md -->\n"
             "<!-- TABELLA_ORIZZONTALE: results/tabella.md -->\n"
         )
-        destinazione = root / "compilata.md"
+        destinazione = root / "results" / "relazione_compilata.md"
         self.assertEqual(compila(sorgente, destinazione, root=root), 2)
         mancante = root / "manca.md"
         mancante.write_text("<!-- TABELLA_ORIZZONTALE: results/assente.md -->\n", encoding="utf-8")

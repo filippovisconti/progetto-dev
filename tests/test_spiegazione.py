@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src import spiegazione
-from src.rilevatori.comuni import Allarme
-from src.valutazione.dati import ContestoRun
-from src.valutazione.esempi import scrivi_esempi_allarmi
+from src.esperimento import spiegazione
+from src.esperimento.rilevatori.comuni import Allarme
+from src.esperimento.valutazione.dati import ContestoRun
+from src.esperimento.valutazione.esempi import scrivi_esempi_allarmi
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {

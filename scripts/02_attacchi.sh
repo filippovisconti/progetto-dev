@@ -18,7 +18,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-# RUN_PROFILE può arrivare dalla shell (come in 01_genera_traffico.sh), altrimenti da config.esperimento.env.
+# RUN_PROFILE può arrivare dalla shell (come in 01_genera_traffico.sh), altrimenti da config/config.esperimento.env.
 resolve_profile
 resolve_run "$1"
 if [ -z "$ATTACK_MODE" ]; then
@@ -44,14 +44,14 @@ if [ ! -f "$MANIFEST" ]; then
 fi
 
 # Deadline = planned_end_utc - margine, calcolata in Python (nessun `date -d`, portabile GNU/BSD).
-DEADLINE_UTC="$(python3 -m src.strumenti.manifest_traffico scadenza "$MANIFEST" "$ATTACK_MARGIN")"
+DEADLINE_UTC="$(python3 -m src.admin.strumenti.manifest_traffico scadenza "$MANIFEST" "$ATTACK_MARGIN")"
 
 printf '[02_attacchi] Campagna %s (%s) verso nginx, deadline %s (profilo %s, margine %ss).\n' \
     "$RUN" "$ATTACK_MODE" "$DEADLINE_UTC" "$RUN_PROFILE" "$ATTACK_MARGIN"
 
 CONTAINER_NAME="attacker-campaign-$$"
 ATTACK_STATUS=0
-docker compose --env-file "$CONFIG_FILE" --profile attack run -T --no-deps \
+docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" --profile attack run -T --no-deps \
     --name "$CONTAINER_NAME" \
     -e "ATTACK_DEADLINE_UTC=$DEADLINE_UTC" \
     -e "RUN_PROFILE=$RUN_PROFILE" \

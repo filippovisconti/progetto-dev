@@ -15,27 +15,27 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src.dataset import load_config
-from src.formattazione import formatta_metrica, formatta_probabilita
-from src.rilevatori import ibrido
-from src.rilevatori.comuni import Allarme, arrotonda_score
-from src.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
-from src.valutazione.caricamento import carica_contesto
-from src.valutazione.dati import (
+from src.admin.formattazione import formatta_metrica, formatta_probabilita
+from src.esperimento.dataset import load_config
+from src.esperimento.rilevatori import ibrido
+from src.esperimento.rilevatori.comuni import Allarme, arrotonda_score
+from src.esperimento.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
+from src.esperimento.valutazione.caricamento import carica_contesto
+from src.esperimento.valutazione.dati import (
     COLONNE_ATTACCO,
     COLONNE_RICHIESTE,
     ContestoRun,
     RichiestaAttacco,
 )
-from src.valutazione.esecuzione import esegui_valutazione
-from src.valutazione.incidenti import raggruppa_incidenti
-from src.valutazione.metriche import aggrega_run, valuta_run
-from src.valutazione.soglie import (
+from src.esperimento.valutazione.esecuzione import esegui_valutazione
+from src.esperimento.valutazione.incidenti import raggruppa_incidenti
+from src.esperimento.valutazione.metriche import aggrega_run, valuta_run
+from src.esperimento.valutazione.soglie import (
     filtra_candidati,
     punto_operativo_regola_fissa,
     scegli_punto_operativo,
 )
-from src.valutazione.tabelle import _leggi_falsi_incidenti, stampa_criteri
+from src.esperimento.valutazione.tabelle import _leggi_falsi_incidenti, stampa_criteri
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -788,11 +788,16 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.root = Path(self._tmp.name)
         (self.root / "data").mkdir()
         (self.root / "results").mkdir()
-        shutil.copy(REPO_ROOT / "config.env", self.root / "config.env")
+        (self.root / "config").mkdir()
         shutil.copy(
-            REPO_ROOT / "config.esperimento.env", self.root / "config.esperimento.env"
+            REPO_ROOT / "config" / "config.env",
+            self.root / "config" / "config.env",
         )
-        self.config = load_config(self.root / "config.env")
+        shutil.copy(
+            REPO_ROOT / "config" / "config.esperimento.env",
+            self.root / "config" / "config.esperimento.env",
+        )
+        self.config = load_config(self.root / "config" / "config.env")
         self.config.update(
             {
                 "RUNS_TEST": "test1,test2",

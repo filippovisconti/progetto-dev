@@ -36,9 +36,14 @@ if importlib.util.find_spec("requests") is None:
     _stub.Session = object  # type: ignore[attr-defined]
     sys.modules["requests"] = _stub
 
-from src.attacchi import challenges, varianti
-from src.attacchi.campagna_lib import episodi, impostazioni, piano, strumenti
-from src.attacchi.challenges_lib import trasporto
+from src.esperimento.attacchi import challenges, varianti
+from src.esperimento.attacchi.campagna_lib import (
+    episodi,
+    impostazioni,
+    piano,
+    strumenti,
+)
+from src.esperimento.attacchi.challenges_lib import trasporto
 from tests.test_traffico import load_config, parse_timespan_seconds, parse_utc
 
 ATTACK_COLUMNS = [
@@ -80,7 +85,7 @@ PROPOSED_CONFIG = {
 
 
 def _config() -> dict[str, str]:
-    config = load_config(Path(__file__).resolve().parent.parent / "config.env")
+    config = load_config(Path(__file__).resolve().parent.parent / "config" / "config.env")
     if "ATTACK_EASY_REQUESTS" not in config:
         config.update(PROPOSED_CONFIG)
     return config
@@ -582,7 +587,7 @@ class CampagnaTest(unittest.TestCase):
             command[:3],
             [
                 sys.executable,
-                str(impostazioni.SCRIPT_DIR / "challenges.py"),
+                str(impostazioni.PACKAGE_DIR / "challenges.py"),
                 "http://nginx:8080/",
             ],
         )
@@ -728,7 +733,7 @@ class NiktoScriptTest(unittest.TestCase):
 
     def test_esclude_httpoptions_e_invia_xff(self) -> None:
         root = Path(__file__).resolve().parent.parent
-        script = root / "src" / "attacchi" / "nikto.sh"
+        script = root / "scripts" / "attacco" / "nikto.sh"
         required = {
             "TARGET_URL": "http://nginx:8080",
             "NIKTO_MAX_DURATION_SEC": "60",

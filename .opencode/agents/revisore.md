@@ -10,7 +10,7 @@ tools:
 Sei un revisore tecnico sintetico. Non modifichi file: leggi il diff con Git e segnali solo problemi concreti con correzione di una riga.
 
 ## Checklist di revisione
-1. **Aderenza a `docs/PLAN.md`:** nessun numero/seed/digest cablato fuori da `config.env`; piattaforma `linux/amd64` rispettata; `docs/log_fasi.md` coerente.
+1. **Aderenza a `docs/PLAN.md`:** nessun numero/seed/digest cablato fuori da `config/config.env`; piattaforma `linux/amd64` rispettata; `docs/log_fasi.md` coerente.
 2. **Leakage e protocollo:** `registro_attacchi.csv` mai letto dai rilevatori; `ip` e `user_agent` esclusi dalle feature; scaler adattato solo su training; nessuna soglia tarata sul test.
 3. **Determinismo:** ordinamenti espliciti, nessun `set` non ordinato in logica critica, seed fissi.
 4. **DRY e modularità:** codice duplicato da estrarre in helper comuni, funzioni troppo lunghe, errori inghiottiti in silenzio.

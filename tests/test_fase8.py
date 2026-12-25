@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlli Fase 8: download HTTPS diretto, impronte, rigenera.sh e Dockerfile di consegna."""
+"""Controlli Fase 8: download HTTPS diretto, impronte, scripts/04_rigenera.sh e Dockerfile di consegna."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from src import scarica_dati
+from src.admin import scarica_dati
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -39,9 +39,10 @@ class ScaricaDatiTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix="fase8-"))
         self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "config").mkdir()
         config_text = "".join(f"{key}={value}\n" for key, value in CONFIG.items())
-        (self.root / "config.env").write_text(config_text, encoding="utf-8", newline="\n")
-        self.config_path = self.root / "config.env"
+        self.config_path = self.root / "config" / "config.env"
+        self.config_path.write_text(config_text, encoding="utf-8", newline="\n")
 
         data_names, results_names = scarica_dati.distribuzione_attesa(CONFIG)
         self.data_names = data_names
@@ -132,7 +133,7 @@ class ScaricaDatiTest(unittest.TestCase):
 
 class ConsegnaTest(unittest.TestCase):
     def test_dati_sha256_coerente_con_le_attese(self) -> None:
-        config = scarica_dati.leggi_config(ROOT / "config.env")
+        config = scarica_dati.leggi_config(ROOT / "config" / "config.env")
         checksum_path = ROOT / config["CHECKSUM_FILE"]
         impronte = scarica_dati.leggi_impronte(checksum_path)
         data_names, results_names = scarica_dati.distribuzione_attesa(config)
@@ -153,8 +154,8 @@ class ConsegnaTest(unittest.TestCase):
         self.assertEqual(verificati, impronte)
 
     def test_dockerfile_consegna_coerente_con_config(self) -> None:
-        config = scarica_dati.leggi_config(ROOT / "config.env")
-        dockerfile = (ROOT / "Dockerfile.consegna").read_text(encoding="utf-8")
+        config = scarica_dati.leggi_config(ROOT / "config" / "config.env")
+        dockerfile = (ROOT / "deploy" / "Dockerfile.consegna").read_text(encoding="utf-8")
         self.assertIn(f"FROM --platform=linux/amd64 {config['PYTHON_SLIM_IMAGE']}", dockerfile)
         self.assertIn(f"DELIVERY_TAG={config['DELIVERY_TAG']}", dockerfile)
         self.assertIn(r'\"$DELIVERY_TAG\"', dockerfile)
@@ -163,7 +164,7 @@ class ConsegnaTest(unittest.TestCase):
         self.assertIn('ENTRYPOINT ["tini", "--"]', dockerfile)
         self.assertIn("pandoc", dockerfile)
         self.assertIn("texlive-xetex", dockerfile)
-        self.assertIn("bash rigenera.sh", dockerfile)
+        self.assertIn("bash scripts/04_rigenera.sh", dockerfile)
         self.assertIn("exec su lab", dockerfile)
 
 

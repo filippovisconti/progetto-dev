@@ -21,7 +21,7 @@ RELEASE_TAG="$(read_config RELEASE_TAG)"
 # Il segnaposto va compilato a mano: non si indovina mai un repository.
 case "$GITHUB_REPO" in
     "<utente-o-org>/<nome-repo>"|"")
-        printf 'ERRORE: GITHUB_REPO non configurato in config.env; compilare con il repository effettivo.\n' >&2
+        printf 'ERRORE: GITHUB_REPO non configurato in config/config.env; compilare con il repository effettivo.\n' >&2
         exit 1
         ;;
 esac
@@ -68,7 +68,7 @@ if [ "$MISSING" -ne 0 ]; then
     exit 1
 fi
 
-# SHA-256 lato host con hashlib: sha256sum/shasum sono ammessi solo nel RUN di Dockerfile.
+# SHA-256 lato host con hashlib: sha256sum/shasum sono ammessi solo nel RUN di deploy/Dockerfile.
 python3 - "$CHECKSUM_FILE" "${FILES[@]}" <<'PY'
 import hashlib
 import os

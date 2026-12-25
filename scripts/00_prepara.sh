@@ -46,16 +46,16 @@ else
     exit 1
 fi
 
-printf '[00_prepara] Confronto nginx/nginx.conf con config.env...\n'
-python3 -m src.strumenti.confronta_nginx
+printf '[00_prepara] Confronto deploy/nginx/nginx.conf con config/config.env...\n'
+python3 -m src.admin.strumenti.confronta_nginx
 
 VALUTAZIONE_IMAGE="$(read_config VALUTAZIONE_IMAGE)"
 printf '[00_prepara] Build immagine di valutazione %s...\n' "$VALUTAZIONE_IMAGE"
 PYTHON_SLIM_IMAGE="$(read_config PYTHON_SLIM_IMAGE)"
-# L'immagine base arriva da config.env via build-arg (niente digest cablati).
+# L'immagine base arriva da config/config.env via build-arg (niente digest cablati).
 docker build --platform "$PLATFORM" \
     --build-arg "PYTHON_SLIM_IMAGE=$PYTHON_SLIM_IMAGE" \
-    -f Dockerfile -t "$VALUTAZIONE_IMAGE" .
+    -f deploy/Dockerfile -t "$VALUTAZIONE_IMAGE" .
 actual="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$VALUTAZIONE_IMAGE")"
 if [ "$actual" != "$PLATFORM" ]; then
     printf 'ERRORE: immagine %s ha piattaforma %s, atteso %s\n' "$VALUTAZIONE_IMAGE" "$actual" "$PLATFORM" >&2
@@ -63,9 +63,9 @@ if [ "$actual" != "$PLATFORM" ]; then
 fi
 printf 'OK    %s (%s)\n' "$VALUTAZIONE_IMAGE" "$actual"
 
-if [ -s Dockerfile.attacker ]; then
-    printf '[00_prepara] Build immagine attacker tramite Compose (build-arg da config.env)...\n'
-    docker compose --env-file config.env build attacker
+if [ -s deploy/Dockerfile.attacker ]; then
+    printf '[00_prepara] Build immagine attacker tramite Compose (build-arg da config/config.env)...\n'
+    docker compose -f deploy/docker-compose.yml --env-file config/config.env build attacker
     ATTACKER_IMAGE="$(read_config ATTACKER_IMAGE)"
     actual="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ATTACKER_IMAGE")"
     if [ "$actual" != "$PLATFORM" ]; then
@@ -74,7 +74,7 @@ if [ -s Dockerfile.attacker ]; then
     fi
     printf 'OK    %s (%s)\n' "$ATTACKER_IMAGE" "$actual"
 else
-    printf '[00_prepara] SALTO build attacker: Dockerfile.attacker è vuoto (stub di Fase 3/T3.1). La build sarà esercitata in Fase 3.\n'
+    printf '[00_prepara] SALTO build attacker: deploy/Dockerfile.attacker è vuoto (stub di Fase 3/T3.1). La build sarà esercitata in Fase 3.\n'
 fi
 
 printf '[00_prepara] Completato.\n'

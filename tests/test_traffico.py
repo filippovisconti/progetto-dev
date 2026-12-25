@@ -42,7 +42,7 @@ REQUIRED_LOG_FIELDS = {
     "body",
 }
 
-# Stessa sanificazione di src/strumenti/verifica_log.py: Nginx può
+# Stessa sanificazione di src/admin/strumenti/verifica_log.py: Nginx può
 # emettere escape non JSON come \xNN dentro $request_body/uri.
 HEX_ESCAPE_RE = re.compile(r"(?<!\\)\\x([0-9a-fA-F]{2})")
 
@@ -145,7 +145,7 @@ class TrafficoTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.root = Path(__file__).resolve().parent.parent
-        cls.config = load_config(cls.root / "config.env")
+        cls.config = load_config(cls.root / "config" / "config.env")
         cls.results_dir = cls.root / cls.config["RESULTS_DIR"]
         cls.data_dir = cls.root / cls.config["DATA_DIR"]
 

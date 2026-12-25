@@ -1,0 +1,102 @@
+name: cyberai-lab
+# Nota d'uso (dalla radice): lancia sempre Compose con deploy/docker-compose.yml e config/config.env, ad esempio
+# docker compose -f deploy/docker-compose.yml --env-file config/config.env up -d juice-shop nginx
+# (oppure docker compose -f deploy/docker-compose.yml --env-file config/config.env --profile traffic up locust).
+# locust e attacker caricano anche config/config.esperimento.env via env_file.
+# I profiles tengono fermi locust e attacker finché non servono negli script 01_genera_traffico.sh e 02_attacchi.sh.
+
+services:
+  juice-shop:
+    image: ${JUICE_SHOP_IMAGE}
+    platform: ${PLATFORM}
+    container_name: juice-shop
+    restart: unless-stopped
+    networks:
+      - shop_net
+    # Nessuna porta esposta sull'host: raggiungibile solo da nginx su shop_net
+
+  nginx:
+    image: ${NGINX_IMAGE}
+    platform: ${PLATFORM}
+    container_name: nginx
+    restart: unless-stopped
+    depends_on:
+      - juice-shop
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/log_format.conf:/etc/nginx/log_format.conf:ro
+      - ./nginx/body_logger.js:/etc/nginx/body_logger.js:ro
+      - nginx_logs:/var/log/nginx
+    networks:
+      - lab_net
+      - shop_net
+    # Nessuna porta esposta verso l'esterno: solo i container su lab_net chiamano http://nginx:8080
+
+  locust:
+    image: ${LOCUST_IMAGE}
+    platform: ${PLATFORM}
+    container_name: locust
+    depends_on:
+      - nginx
+    env_file:
+      - ../config/config.env
+      - ../config/config.esperimento.env
+    volumes:
+      - ../src/esperimento/traffico:/mnt/locust:ro
+      - locust_results:/results
+    # Nessun command: --users, --spawn-rate e --run-time li passa 01_genera_traffico.sh.
+    profiles:
+      - traffic
+    networks:
+      - lab_net
+
+  attacker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.attacker
+      platforms:
+        - ${PLATFORM}
+      args:
+        PYTHON_SLIM_IMAGE: ${PYTHON_SLIM_IMAGE}
+        FFUF_VERSION: ${FFUF_VERSION}
+        FFUF_LINUX_AMD64_SHA256: ${FFUF_LINUX_AMD64_SHA256}
+        NIKTO_TAG: ${NIKTO_TAG}
+        SQLMAP_TAG: ${SQLMAP_TAG}
+        REQUESTS_VERSION: ${REQUESTS_VERSION}
+    image: ${ATTACKER_IMAGE}
+    platform: ${PLATFORM}
+    container_name: attacker
+    depends_on:
+      - nginx
+    env_file:
+      - ../config/config.env
+      - ../config/config.esperimento.env
+    volumes:
+      - attacker_out:/work/out
+      # Pool IP della run (ip_pool_<run>.json) scritto da Locust, in sola lettura
+      - locust_results:/work/results:ro
+    profiles:
+      - attack
+    networks:
+      - lab_net
+
+networks:
+  lab_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${DOCKER_INTERNAL_SUBNET}
+  # Rete backend separata: juice-shop non è raggiungibile da locust/attacker,
+  # e la subnet dei client resta solo su lab_net (coerente con set_real_ip_from).
+  shop_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${DOCKER_BACKEND_SUBNET}
+
+volumes:
+  nginx_logs:
+  locust_results:
+  attacker_out:
