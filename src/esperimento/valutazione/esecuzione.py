@@ -28,14 +28,15 @@ from .caricamento import (
 from .compatibilita import spiegabilita
 from .dati import RILEVATORI_MATRICE, ROOT
 from .esempi import scrivi_esempi_allarmi
+from .grafici import disegna_confronto_punti_operativi
 from .metriche import aggrega_run, valuta_run
 from .soglie import (
-    calcola_curva,
     filtra_candidati,
     punto_operativo_regola_fissa,
     scegli_punto_operativo,
 )
 from .tabelle import (
+    scrivi_criteri_bootstrap,
     scrivi_tabella_confronto,
     scrivi_tabella_valutazione,
     stampa_criteri,
@@ -131,7 +132,6 @@ def esegui_valutazione(
         "rilevatori": {},
         "metriche_test": {},
         "metriche_challenge": {},
-        "curve": {},
         "bootstrap": {},
         "criteri": {},
     }
@@ -211,15 +211,6 @@ def esegui_valutazione(
         risultati["metriche_test"][nome] = metriche_test
         risultati["metriche_challenge"][nome] = metriche_challenge
 
-        if candidati_test:
-            risultati["curve"][nome] = calcola_curva(
-                candidati_val, candidati_test, test_contexts, cfg
-            )
-        else:
-            risultati["curve"][nome] = [
-                _voce_curva_senza_candidati(punto, metriche_test)
-            ]
-
     episodi_appaiati = _episodi_appaiati(risultati["metriche_test"])
     risultati["episodi_appaiati"] = episodi_appaiati
     bootstrap_hard = bootstrap_appaiato(episodi_appaiati, cfg, "hard")
@@ -230,6 +221,9 @@ def esegui_valutazione(
     )
     risultati["tabella_valutazione"] = str(
         scrivi_tabella_valutazione(risultati, cfg, base)
+    )
+    risultati["criteri_bootstrap"] = str(
+        scrivi_criteri_bootstrap(risultati, cfg, base)
     )
     risultati["tabella_confronto"] = str(
         scrivi_tabella_confronto(risultati, cfg, base)
@@ -245,7 +239,12 @@ def main() -> int:
     base = ROOT
     config = load_config(base / "config" / "config.env")
     risultati = esegui_valutazione(config, base)
+    risultati["figura_confronto"] = str(
+        disegna_confronto_punti_operativi(risultati, config, base)
+    )
     stampa_criteri(risultati)
     print(risultati["tabella_valutazione"])
+    print(risultati["criteri_bootstrap"])
     print(risultati["tabella_confronto"])
+    print(risultati["figura_confronto"])
     return 0

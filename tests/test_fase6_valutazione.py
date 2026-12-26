@@ -372,6 +372,11 @@ class TestMetricheAllarmi(unittest.TestCase):
         metriche = aggrega_run([self._run(episodi_valutati=episodi)], CONFIG_MIN)
         self.assertEqual(metriche["episodi_totali"], 3)
         self.assertEqual(metriche["episodi_non_rilevati"], 2)
+        self.assertEqual(
+            metriche["episodi_totali_tier"],
+            {"facile": 1, "media": 1, "difficile": 1},
+        )
+        self.assertEqual(sum(metriche["episodi_mancati_tier"].values()), 2)
         self.assertAlmostEqual(metriche["recall_episodio"], 1 / 3)
 
     def test_lettura_umana_falsi_incidenti(self) -> None:
@@ -1235,16 +1240,34 @@ class TestIntegrazioneD28(unittest.TestCase):
             len(risultati["metriche_test"]["01_base"]["episodi_valutati"]), 6
         )
         self.assertIsNotNone(risultati["metriche_challenge"]["01_base"])
-        for nome in ("tabella_valutazione", "tabella_confronto"):
+        for nome in (
+            "tabella_valutazione",
+            "criteri_bootstrap",
+            "tabella_confronto",
+        ):
             percorso = Path(risultati[nome])
             self.assertTrue(percorso.is_file())
             self.assertEqual(percorso.parent, self.root / "results")
         testo_val = Path(risultati["tabella_valutazione"]).read_text(encoding="utf-8")
+        self.assertIn("## Tabella di valutazione", testo_val)
         self.assertIn("precision allarmi", testo_val)
         self.assertIn("falsi allarmi/1000 richieste normali", testo_val)
         self.assertNotIn("| allarmi/1000 richieste normali", testo_val)
         self.assertIn("(nessuno)", testo_val)
-        self.assertIn("Nota: falsi allarmi/1000", testo_val)
+        self.assertNotIn("Nota: falsi allarmi/1000", testo_val)
+        self.assertIn(
+            "Rilevatori: 1 = `01_base`, 2 = `02_char_distribution`, "
+            "3 = `03_hybrid`.",
+            testo_val,
+        )
+        self.assertIn(r"\begin{tabulary}{\linewidth}", testo_val)
+        self.assertNotIn(r"\begin{longtable}", testo_val)
+        self.assertIn(
+            r"\textbf{rilevatore} & \textbf{punto operativo} & ", testo_val
+        )
+        for numero in ("1", "2", "3"):
+            self.assertRegex(testo_val, rf"(?m)^{numero} & ")
+        self.assertNotIn("02_char_distribution &", testo_val)
         self.assertIn("recall episodi (mancati/totale)", testo_val)
         self.assertRegex(testo_val, r"\(\d+/\d+ mancati\)")
         for metriche in risultati["metriche_test"].values():
@@ -1256,19 +1279,40 @@ class TestIntegrazioneD28(unittest.TestCase):
             self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
         self.assertIn("calibrato su validazione", testo_val)
         self.assertNotIn("calibrato_su_val", testo_val)
+        self.assertRegex(testo_val, r"\\texttt\{soglia=[0-9]")
+        self.assertRegex(testo_val, r"\\texttt\{soglie=\(enumerazione=[0-9]")
+        testo_criteri = Path(risultati["criteri_bootstrap"]).read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(testo_criteri, r"`[0-9a-z_]+=(ok|fuori)`")
+        self.assertIn("`bootstrap=", testo_criteri)
+        self.assertIn("`resample=", testo_criteri)
+        self.assertIn("`alpha=", testo_criteri)
         for nome in ("01_base", "02_char_distribution"):
             self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
-        self.assertIn("### Criteri D28", testo_val)
-        self.assertIn("### Bootstrap appaiato", testo_val)
+        self.assertIn("### Criteri di accettazione", testo_criteri)
+        self.assertIn("### Verifica con bootstrap appaiato", testo_criteri)
         testo_conf = Path(risultati["tabella_confronto"]).read_text(encoding="utf-8")
         for sezione in (
             "### Matrice principale",
             "### Per famiglia",
             "### Challenge (appendice)",
-            "### Curva recall–falsi incidenti/ora per tier",
+            "### Prestazioni al punto operativo",
             "D22",
         ):
             self.assertIn(sezione, testo_conf)
+        self.assertIn("`vincitore=", testo_conf)
+        self.assertIn("`FA/ora=", testo_conf)
+        sezione_figura = testo_conf.split("### Prestazioni al punto operativo", 1)[1]
+        self.assertIn(
+            "![Confronto al punto operativo: in alto i recall per difficoltà dei "
+            "tre rilevatori; in basso i falsi incidenti/ora (totali) con la linea verticale "
+            "del budget e i mancati rilevamenti per difficoltà]"
+            "(results/confronto_punti_operativi.pdf){width=100%}",
+            sezione_figura,
+        )
+        self.assertNotIn("| parametro |", sezione_figura)
+        self.assertNotIn("| 95.00 |", sezione_figura)
         # Determinismo tra esecuzioni: stesse metriche e tabelle.
         secondo = esegui_valutazione(self.config, self.root)
         self.assertEqual(

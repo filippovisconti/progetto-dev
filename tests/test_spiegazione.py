@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Controlli Fase 7: spiegazione allarmi, esempi markdown, determinismo, no leakage."""
+
 from __future__ import annotations
 
 import builtins
@@ -137,10 +138,10 @@ class SpiegazioneTest(unittest.TestCase):
     def test_spiega_allarme_per_ogni_rilevatore(self) -> None:
         for allarme_caso in esempi_per_rilevatore():
             with self.subTest(tentativo=allarme_caso.tentativo):
-                campi = spiegazione.spiega_allarme(
-                    allarme_caso, "GET /login?id=1"
+                campi = spiegazione.spiega_allarme(allarme_caso, "GET /login?id=1")
+                self.assertEqual(
+                    campi["timestamp_utc"], allarme_caso.timestamp_utc.isoformat()
                 )
-                self.assertEqual(campi["timestamp_utc"], allarme_caso.timestamp_utc.isoformat())
                 self.assertEqual(campi["ip"], "2.2.2.2")
                 self.assertIn("GET /login?id=1", campi["richiesta"])
                 self.assertTrue(campi["feature"])
@@ -154,6 +155,8 @@ class SpiegazioneTest(unittest.TestCase):
                     self.assertIn(chiave, campi["riferimento_normale"])
                 self.assertIn("Il rilevatore", campi["frase"])
                 self.assertIn(str(allarme_caso.score), campi["frase"])
+                # La richiesta completa resta nel suo campo, non si ripete nella frase.
+                self.assertNotIn("GET /login?id=1", campi["frase"])
 
     def test_frase_contiene_feature_e_riferimenti(self) -> None:
         casi = {a.tentativo: a for a in esempi_per_rilevatore()}
@@ -168,6 +171,7 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertIn("soglia_payload=0.50", campi_c["riferimento_normale"])
         self.assertNotIn("score_rate", campi_c["feature"])
         self.assertIn("soglia payload", campi_c["frase"])
+        self.assertNotIn("POST /search", campi_c["frase"])
 
     def test_hybrid_finestra_spiegato_come_finestra(self) -> None:
         fine = BASE + timedelta(seconds=60)
@@ -314,15 +318,85 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertNotIn("### Tipo `xss`", testo)
         self.assertEqual(testo.count("### Falso allarme"), 1)
         self.assertIn("`csrf`: nessun allarme nei test.", testo)
+        sezione_attacchi = testo.split("## Allarmi per tipo di attacco", 1)[1].split(
+            "\n## ", 1
+        )[0]
+        self.assertIn("```{=latex}", sezione_attacchi)
+        self.assertIn(r"\begin{tabular}", sezione_attacchi)
+        self.assertNotIn("- **Rilevatore:**", sezione_attacchi)
+        sezione_falsi = testo.split("## Falsi allarmi", 1)[1]
+        self.assertIn("```{=latex}", sezione_falsi)
+        self.assertIn(r"\needspace{0.47\textheight}", sezione_falsi)
+        self.assertIn(r"\begin{tabular}", sezione_falsi)
+        self.assertIn(r"\multirow{2}{*}{\textbf{Identità}}", sezione_falsi)
+        self.assertIn(r"\multirow{3}{*}{\textbf{Segnalazione}}", sezione_falsi)
+        self.assertIn(r"\multirow{3}{*}{\textbf{Motivazione}}", sezione_falsi)
+        self.assertIn(r"\multicolumn{3}", sezione_falsi)
+        self.assertIn(r"\renewcommand{\arraystretch}{1.2}", sezione_falsi)
+        self.assertIn(r"\allowbreak{}", sezione_falsi)
+        self.assertNotIn("- **Rilevatore:**", sezione_falsi)
         for etichetta in (
-            "**Timestamp UTC:**",
-            "**IP:**",
-            "**Richiesta:**",
-            "**Feature che hanno contribuito:**",
-            "**Valori normali di riferimento (percentile/soglia):**",
-            "**Spiegazione:**",
+            "Rilevatore",
+            "Run",
+            "Timestamp UTC",
+            "IP",
+            "Richiesta",
+            "Componente dominante",
+            "Punteggio",
+            "Feature che hanno contribuito",
+            "Valori di riferimento",
+            "Spiegazione",
         ):
-            self.assertIn(etichetta, testo)
+            self.assertIn(rf"\textbf{{{etichetta}}}", sezione_falsi)
+
+    def test_capitolo_esempi_in_corpo_piu_piccolo_e_ripristino(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            percorso = spiegazione.scrivi_esempi_allarmi(
+                Path(tmp) / "allarmi_esempi.md", [], []
+            )
+            testo = percorso.read_text(encoding="utf-8")
+        self.assertTrue(
+            testo.startswith("```{=latex}\n\\begingroup\\small\n```\n\n# ")
+        )
+        self.assertTrue(testo.rstrip().endswith("\\endgroup\n```"))
+
+    def test_escape_latex_tabella_falsi_allarmi(self) -> None:
+        self.assertEqual(
+            spiegazione._escape_latex("GET /a_b?q=100%&x={1}|~^#"),
+            r"GET /a\_b?q=100\%\&x=\{1\}\textbar{}\textasciitilde{}"
+            r"\textasciicircum{}\#",
+        )
+
+    def test_tronca_richiesta_a_150_caratteri_solo_get(self) -> None:
+        corta = "GET /breve"
+        self.assertEqual(spiegazione._tronca_richiesta(corta), corta)
+        lunga_get = "GET /" + "a" * 200 + "FINE5"
+        troncata = spiegazione._tronca_richiesta(lunga_get)
+        self.assertEqual(len(troncata), 150)
+        self.assertEqual(troncata[:140], lunga_get[:140])
+        self.assertEqual(troncata[140:145], "[...]")
+        self.assertEqual(troncata[-5:], "FINE5")
+        self.assertEqual(spiegazione._tronca_richiesta("x" * 150), "x" * 150)
+        for metodo in ("POST", "PUT", "DELETE", "PATCH"):
+            lunga = f"{metodo} /" + "a" * 200 + "FINE5"
+            self.assertEqual(spiegazione._tronca_richiesta(lunga), lunga)
+        self.assertEqual(spiegazione._tronca_richiesta("GET /" + "a" * 144), "GET /" + "a" * 144)
+
+    def test_monospace_percorsi_e_coppie_chiave_valore(self) -> None:
+        formattato = spiegazione._evidenzia_percorsi("GET /a_b?x=1&y=2 e «/c/d»")
+        self.assertEqual(formattato.count(r"\texttt{"), 2)
+        self.assertIn(
+            r"\texttt{/\allowbreak{}a\_\allowbreak{}b?\allowbreak{}x="
+            r"\allowbreak{}1\&\allowbreak{}y=\allowbreak{}2}",
+            formattato,
+        )
+        self.assertIn(r"\texttt{/\allowbreak{}c/\allowbreak{}d}", formattato)
+        self.assertIn("GET ", formattato)
+        self.assertIn(" e «", formattato)
+        self.assertEqual(
+            spiegazione._formatta_coppie_latex("alfa_smoothing=0.0010; metodo=val ore"),
+            r"\texttt{alfa\_smoothing=0.0010}; \texttt{metodo=val ore}",
+        )
 
     def test_scrittura_deterministica(self) -> None:
         attacchi = esempi_per_rilevatore()
@@ -351,9 +425,11 @@ class SpiegazioneTest(unittest.TestCase):
     def test_nessuna_lettura_registro(self) -> None:
         sorgente = Path(spiegazione.__file__).read_text(encoding="utf-8")
         self.assertNotIn("registro_attacchi", sorgente)
-        with tempfile.TemporaryDirectory() as tmp, patch(
-            "builtins.open", vieta_registro(builtins.open)
-        ), patch.object(Path, "read_text", vieta_registro(Path.read_text)):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("builtins.open", vieta_registro(builtins.open)),
+            patch.object(Path, "read_text", vieta_registro(Path.read_text)),
+        ):
             for allarme_caso in esempi_per_rilevatore():
                 spiegazione.spiega_allarme(allarme_caso, "GET /x")
             spiegazione.scrivi_esempi_allarmi(
@@ -434,19 +510,20 @@ class SpiegazioneTest(unittest.TestCase):
             }
         }
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = scrivi_esempi_allarmi(
-                risultati, [contesto], CONFIG, Path(tmp)
-            )
+            percorso = scrivi_esempi_allarmi(risultati, [contesto], CONFIG, Path(tmp))
             self.assertEqual(
                 percorso,
                 Path(tmp) / "results" / "allarmi_esempi.md",
             )
             testo = percorso.read_text(encoding="utf-8")
-        self.assertIn("GET /login?id=1", testo)
-        self.assertIn("GET /home", testo)
+        self.assertIn(
+            r"GET \texttt{/\allowbreak{}login?\allowbreak{}id=\allowbreak{}1}",
+            testo,
+        )
+        self.assertIn(r"GET \texttt{/\allowbreak{}home}", testo)
         self.assertIn("### Tipo `sqli`", testo)
         self.assertIn("### Falso allarme", testo)
-        self.assertNotIn("GET /login?id=1", testo.split("## Falsi allarmi")[1])
+        self.assertNotIn(r"login?\allowbreak{}id=", testo.split("## Falsi allarmi")[1])
 
 
 class SpiegazioneNuoveFeatureTest(unittest.TestCase):
@@ -567,9 +644,7 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
         )
         campi = spiegazione.spiega_allarme(allarme_enum)
         self.assertIn("score_enumerazione=54.00", campi["feature"])
-        self.assertIn(
-            "template_piu_enumerato=/api/BasketItems/{n}", campi["feature"]
-        )
+        self.assertIn("template_piu_enumerato=/api/BasketItems/{n}", campi["feature"])
         self.assertIn("valori_distinti_template=54", campi["feature"])
         self.assertIn("componente=enumerazione", campi["feature"])
         self.assertIn("/api/BasketItems/{n}", campi["frase"])
@@ -673,20 +748,25 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
                 "attacco": True,
             }
         )
-        intestazione = f"## Allarmi con punteggio più alto (top {spiegazione.N_TOP_SCORE})"
+        intestazione = (
+            f"## Allarmi con punteggio più alto (top {spiegazione.N_TOP_SCORE})"
+        )
         with tempfile.TemporaryDirectory() as tmp:
             percorso = Path(tmp) / "allarmi_esempi.md"
             spiegazione.scrivi_esempi_allarmi(percorso, esempi, ["sqli"])
             testo = percorso.read_text(encoding="utf-8")
         self.assertIn(intestazione, testo)
         sezione = testo.split(intestazione, 1)[1].split("\n## ", 1)[0]
-        self.assertEqual(sezione.count("- **Rilevatore:**"), 3)
+        self.assertEqual(sezione.count("### Allarme con punteggio più alto"), 3)
+        self.assertEqual(sezione.count(r"\begin{tabular}"), 3)
         self.assertIn("99.00", sezione)
-        self.assertIn("**Rilevatore:** `03_hybrid`", sezione)
-        self.assertIn("**Richiesta/finestra:**", sezione)
-        self.assertIn("**Punteggio:**", sezione)
-        self.assertIn("**Componente dominante:** rate", sezione)
-        self.assertIn("non applicabile", sezione)
+        self.assertIn(r"\texttt{03\_hybrid}", sezione)
+        self.assertIn(r"\textbf{Componente dominante}", sezione)
+        self.assertIn(r"\textbf{Rilevatore}", sezione)
+        self.assertIn(r"\textbf{Punteggio}", sezione)
+        self.assertIn("rate", sezione)
+        self.assertIn("non applicabile (rilevatore non composito)", sezione)
+        self.assertNotIn("- **Rilevatore:**", sezione)
 
 
 if __name__ == "__main__":

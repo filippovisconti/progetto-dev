@@ -11,7 +11,7 @@ arrivano da `config/config.env` e `config/config.esperimento.env`.
 # Scarica gli asset della release e verifica dati.sha256
 python3 -m src.comandi.scarica_dati
 
-# Esegue rilevatori e valutazione D28/D22, scrive tabelle ed esempi in results/
+# Esegue rilevatori e valutazione D28/D22, scrive tabelle, grafico ed esempi in results/
 python3 -m src.comandi.valuta
 
 # Sweep dei parametri e figure (richiede matplotlib)

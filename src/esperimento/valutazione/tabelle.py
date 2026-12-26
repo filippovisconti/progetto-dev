@@ -1,4 +1,5 @@
 """Formattazione e scrittura delle tabelle Markdown della valutazione."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,7 +8,6 @@ from typing import Any
 from src.admin.formattazione import formatta_metrica, formatta_probabilita
 
 from .caricamento import _base
-from .compatibilita import scegli_vincitore
 from .dati import ORDINE_DIFFICOLTA, RILEVATORI_MATRICE
 
 
@@ -41,7 +41,7 @@ def _righe_criteri(criteri: dict[str, Any]) -> list[str]:
         )
     budget = criteri["budget"]
     dettaglio = ", ".join(
-        f"{nome}={'ok' if esito else 'fuori'}"
+        f"`{nome}={'ok' if esito else 'fuori'}`"
         for nome, esito in sorted(budget["per_rilevatore"].items())
     )
     righe.append(
@@ -68,6 +68,37 @@ def _righe_bootstrap(bootstrap: dict[str, Any]) -> list[str]:
     return righe
 
 
+def _cella_latex(testo: str) -> str:
+    """Converte gli apici inversi Markdown in monospace LaTeX."""
+    parti = testo.split("`")
+    if len(parti) % 2 == 0:
+        return testo
+    return "".join(
+        rf"\texttt{{{parte}}}" if indice % 2 else parte
+        for indice, parte in enumerate(parti)
+    )
+
+
+def _tabella_latex(intestazioni: list[str], righe: list[list[str]]) -> list[str]:
+    """Tabella LaTeX che delega a `tabulary` il calcolo delle larghezze."""
+    colonne = "@{}l" + "L" * (len(intestazioni) - 1) + "@{}"
+    uscita = [
+        "```{=latex}",
+        r"\noindent",
+        rf"\begin{{tabulary}}{{\linewidth}}{{{colonne}}}",
+        r"\toprule",
+        (
+            " & ".join(rf"\textbf{{{_cella_latex(cella)}}}" for cella in intestazioni)
+            + r" \\"
+        ),
+        r"\midrule",
+    ]
+    for riga in righe:
+        uscita.append(" & ".join(_cella_latex(cella) for cella in riga) + r" \\")
+    uscita.extend([r"\bottomrule", r"\end{tabulary}", "```"])
+    return uscita
+
+
 def scrivi_tabella_valutazione(
     risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
 ) -> Path:
@@ -76,71 +107,85 @@ def scrivi_tabella_valutazione(
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
     percorso = cartella / "tabella_valutazione.md"
-    righe = [
-        "## Tabella di valutazione (D28)",
-        "",
-        ("| rilevatore | punto operativo | falsi incidenti/ora | falsi incidenti/ora val | "
-        "entro budget | precision incidenti | precision allarmi | "
-        "falsi allarmi/1000 richieste normali | "
-        "recall episodi (mancati/totale) | ritardo medio (s) | falsi allarmi/ora (D22) | "
-        "spiegabilità |"),
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    intestazioni = [
+        "rilevatore",
+        "punto operativo",
+        "falsi incidenti/ora",
+        "falsi incidenti/ora val",
+        "entro budget",
+        "precision incidenti",
+        "precision allarmi",
+        "falsi allarmi/1000 richieste normali",
+        "recall episodi (mancati/totale)",
+        "ritardo medio (s)",
+        "falsi allarmi/ora",
     ]
+    righe: list[list[str]] = []
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
-    for nome, _modulo, _ in RILEVATORI_MATRICE:
+    for indice, (nome, _modulo, _) in enumerate(RILEVATORI_MATRICE, start=1):
         metriche = risultati["metriche_test"][nome]
         punto = risultati["rilevatori"][nome]["punto_operativo"]
-        spiegabile, motivo = risultati["rilevatori"][nome]["spiegabilita"]
         tipo_visualizzato = (
             "calibrato su validazione"
             if punto["tipo"] == "calibrato_su_val"
             else punto["tipo"]
         )
         if "soglie" in punto:
-            descrizione = f"{tipo_visualizzato} soglie=({_formatta_soglie(punto)})"
+            descrizione = f"{tipo_visualizzato} `soglie=({_formatta_soglie(punto)})`"
         else:
-            descrizione = f"{tipo_visualizzato} soglia={_formatta_soglie(punto)}"
+            descrizione = f"{tipo_visualizzato} `soglia={_formatta_soglie(punto)}`"
         if punto["tipo"] == "regola_fissa":
             descrizione = (
-                f"regola fissa soglia={formatta_metrica(float(punto['soglia']))}"
+                f"regola fissa `soglia={formatta_metrica(float(punto['soglia']))}`"
                 f" ({punto['motivo']})"
             )
         righe.append(
-            f"| {nome} | {descrizione} | "
-            f"{_leggi_falsi_incidenti(metriche)} | "
-            f"{formatta_metrica(float(punto['falsi_incidenti_ora_val']))} | "
-            f"{formatta_metrica(bool(metriche['falsi_incidenti_ora'] <= budget))} | "
-            f"{formatta_metrica(float(metriche['precision_incidenti']))} | "
-            f"{formatta_metrica(float(metriche['precision_allarmi']))} | "
-            f"{formatta_metrica(float(metriche['falsi_allarmi_per_1000_richieste_normali']))} | "
-            f"{formatta_metrica(float(metriche['recall_episodio']))} "
-            f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati) | "
-            f"{formatta_metrica(float(metriche['ritardo_medio']))} | "
-            f"{formatta_metrica(float(metriche['falsi_allarmi_ora']))} | "
-            f"{'sì' if spiegabile else 'no'} ({motivo}) |"
+            [
+                str(indice),
+                descrizione,
+                _leggi_falsi_incidenti(metriche),
+                formatta_metrica(float(punto["falsi_incidenti_ora_val"])),
+                formatta_metrica(bool(metriche["falsi_incidenti_ora"] <= budget)),
+                formatta_metrica(float(metriche["precision_incidenti"])),
+                formatta_metrica(float(metriche["precision_allarmi"])),
+                formatta_metrica(
+                    float(metriche["falsi_allarmi_per_1000_richieste_normali"])
+                ),
+                (
+                    f"{formatta_metrica(float(metriche['recall_episodio']))} "
+                    f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati)"
+                ),
+                formatta_metrica(float(metriche["ritardo_medio"])),
+                formatta_metrica(float(metriche["falsi_allarmi_ora"])),
+            ]
         )
-    righe.extend(
-        [
-            "",
-            (
-                "Nota: falsi allarmi/1000 richieste normali conta solo gli allarmi su richieste "
-                "normali; precision allarmi = allarmi non falsi / allarmi totali; "
-                "tra parentesi nella colonna del recall sono gli episodi senza alcun allarme "
-                "sugli attacchi (mancati/totale); "
-                "l'intervallo tra parentesi è il tempo medio di traffico normale tra falsi "
-                "incidenti. I falsi incidenti/ora restano il criterio primario, i falsi "
-                "allarmi/ora (D22) quello secondario."
-            ),
-        ]
+    righe_uscita = ["## Tabella di valutazione", ""]
+    righe_uscita.extend(_tabella_latex(intestazioni, righe))
+    legenda = ", ".join(
+        f"{indice} = `{nome}`"
+        for indice, (nome, _modulo, _) in enumerate(RILEVATORI_MATRICE, start=1)
     )
-    righe.extend(["", "### Criteri D28", ""])
+    righe_uscita.extend(["", f"Rilevatori: {legenda}."])
+    percorso.write_text("\n".join(righe_uscita) + "\n", encoding="utf-8")
+    return percorso
+
+
+def scrivi_criteri_bootstrap(
+    risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
+) -> Path:
+    """Scrive `results/criteri_bootstrap.md` con criteri e verifica bootstrap."""
+    base = _base(root)
+    cartella = base / config["RESULTS_DIR"]
+    cartella.mkdir(parents=True, exist_ok=True)
+    percorso = cartella / "criteri_bootstrap.md"
+    righe = ["### Criteri di accettazione", ""]
     righe.extend(_righe_criteri(risultati["criteri"]))
-    righe.extend(["", "### Bootstrap appaiato sugli episodi", ""])
+    righe.extend(["", "### Verifica con bootstrap appaiato sugli episodi", ""])
     righe.extend(_righe_bootstrap(risultati["bootstrap"]))
     righe.append(
-        f"\nSeed bootstrap={config['SEED_BOOTSTRAP']}, "
-        f"resample={config['BOOTSTRAP_RESAMPLES']}, "
-        f"alpha={formatta_probabilita(float(config['BOOTSTRAP_ALPHA']))}."
+        f"\nSeed `bootstrap={config['SEED_BOOTSTRAP']}`, "
+        f"`resample={config['BOOTSTRAP_RESAMPLES']}`, "
+        f"`alpha={formatta_probabilita(float(config['BOOTSTRAP_ALPHA']))}`."
     )
     percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
     return percorso
@@ -156,35 +201,33 @@ def scrivi_tabella_confronto(
     percorso = cartella / "tabella_confronto.md"
     metriche = risultati["metriche_test"]
     righe = [
-        "## Confronto 3×3 rilevatore × difficoltà (D25–D28)",
+        "## Confronto 3×3 rilevatore × difficoltà",
         "",
         "### Matrice principale",
         "",
-        "| rilevatore | facile | media | difficile | macro | falsi allarmi/ora (D22) |",
+        "| rilevatore | facile | media | difficile | macro | falsi allarmi/ora |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for nome, _modulo, _ in RILEVATORI_MATRICE:
         tier = metriche[nome]["recall_tier"]
-        valori = [
-            float(tier.get(t, 0.0)) for t in ORDINE_DIFFICOLTA if t in tier
-        ]
+        valori = [float(tier.get(t, 0.0)) for t in ORDINE_DIFFICOLTA if t in tier]
         macro = sum(valori) / len(valori) if valori else 0.0
         righe.append(
             f"| {nome} | "
-            + " | ".join(formatta_metrica(float(tier.get(t, 0.0))) for t in ORDINE_DIFFICOLTA)
+            + " | ".join(
+                formatta_metrica(float(tier.get(t, 0.0))) for t in ORDINE_DIFFICOLTA
+            )
             + f" | {formatta_metrica(macro)} | "
             f"{formatta_metrica(float(metriche[nome]['falsi_allarmi_ora']))} |"
         )
     righe.extend(["", "### Per famiglia", ""])
     # Le famiglie si ricavano dalle righe episodio; ordine alfabetico stabile.
     famiglie = sorted(
-        {
-            voce
-            for nome in metriche
-            for voce in metriche[nome]["recall_famiglia"]
-        }
+        {voce for nome in metriche for voce in metriche[nome]["recall_famiglia"]}
     )
-    righe.append("| famiglia | " + " | ".join(n for n, _, _ in RILEVATORI_MATRICE) + " |")
+    righe.append(
+        "| famiglia | " + " | ".join(n for n, _, _ in RILEVATORI_MATRICE) + " |"
+    )
     righe.append("| --- |" + " --- |" * len(RILEVATORI_MATRICE))
     for famiglia in famiglie:
         righe.append(
@@ -241,49 +284,6 @@ def scrivi_tabella_confronto(
         )
     else:
         righe.append("Nessuna run challenge configurata.")
-    righe.extend(["", "### Curva recall–falsi incidenti/ora per tier", ""])
-    righe.append(
-        "| rilevatore | percentile | soglia | falsi incidenti/ora | "
-        "recall facile | recall media | recall difficile |"
-    )
-    righe.append("| --- | --- | --- | --- | --- | --- | --- |")
-    for nome, _modulo, _ in RILEVATORI_MATRICE:
-        for punto in risultati["curve"][nome]:
-            tier = punto["recall_tier"]
-            percentile = (
-                "regola fissa"
-                if punto.get("regola_fissa")
-                else formatta_metrica(float(punto["percentile"]))
-            )
-            righe.append(
-                f"| {nome} | {percentile} | "
-                f"{_formatta_soglie(punto)} | "
-                f"{formatta_metrica(float(punto['falsi_incidenti_ora']))} | "
-                + " | ".join(
-                    formatta_metrica(float(tier.get(t, 0.0))) for t in ORDINE_DIFFICOLTA
-                )
-                + " |"
-            )
-    # D22 resta colonna secondaria: il vincitore è calcolato solo su FA/ora e recall.
-    risultati_d22 = {
-        nome: {
-            "falsi_allarmi_ora": metriche[nome]["falsi_allarmi_ora"],
-            "recall_episodio": metriche[nome]["recall_episodio"],
-            "entro_budget": metriche[nome]["falsi_allarmi_ora"]
-            <= float(config["MAX_FA_PER_HOUR"]),
-            "ritardo": metriche[nome]["ritardo_medio"],
-            "spiegabilita": risultati["rilevatori"][nome]["spiegabilita"][0],
-        }
-        for nome, _, _ in RILEVATORI_MATRICE
-    }
-    vincitore_d22 = scegli_vincitore(risultati_d22, config)
-    righe.extend(
-        [
-            "",
-            (f"Colonna secondaria D22: vincitore={vincitore_d22 or 'nessuno'} "
-            f"(budget FA/ora={formatta_metrica(float(config['MAX_FA_PER_HOUR']))})."),
-        ]
-    )
     percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
     return percorso
 

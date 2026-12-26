@@ -90,6 +90,8 @@ def _riepilogo_episodi(episodi: list[dict[str, Any]]) -> dict[str, Any]:
             "ritardo_medio": 0.0,
             "episodi_totali": 0,
             "episodi_non_rilevati": 0,
+            "episodi_totali_tier": {},
+            "episodi_mancati_tier": {},
         }
     rilevati = [episodio for episodio in episodi if episodio["rilevato"]]
     ritardi = [float(episodio["ritardo"]) for episodio in rilevati]
@@ -123,6 +125,10 @@ def _riepilogo_episodi(episodi: list[dict[str, Any]]) -> dict[str, Any]:
         "ritardo_medio": sum(ritardi) / len(ritardi) if ritardi else 0.0,
         "episodi_totali": len(episodi),
         "episodi_non_rilevati": non_rilevati,
+        "episodi_totali_tier": {nome: len(tier[nome]) for nome in ordine_tier},
+        "episodi_mancati_tier": {
+            nome: len(tier[nome]) - sum(tier[nome]) for nome in ordine_tier
+        },
     }
 
 

@@ -110,10 +110,23 @@ deterministico per `(timestamp_utc, request_id)` e i seed sono in configurazione
 python3 -m src.comandi.valuta
 ```
 
+Il comando richiede `matplotlib` (in `requirements.txt`). Se sull'host non è installato,
+eseguirlo nel container di valutazione:
+
+```bash
+docker run --rm --network none --platform linux/amd64 \
+  --user "$(id -u):$(id -g)" \
+  -e MPLCONFIGDIR=/tmp/mpl -e HOME=/tmp \
+  -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
+  python3 -m src.comandi.valuta
+```
+
 Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
 
-- `results/tabella_valutazione.md` — metriche per run, criteri D28, bootstrap appaiato;
-- `results/tabella_confronto.md` — 3×3, famiglie, challenge e curva operativa;
+- `results/tabella_valutazione.md` — tabella di valutazione con metriche per run (unica tabella in orizzontale);
+- `results/criteri_bootstrap.md` — criteri di accettazione D28 e verifica con bootstrap appaiato (in verticale);
+- `results/tabella_confronto.md` — 3×3, famiglie, challenge e prestazioni al punto operativo;
+- `results/confronto_punti_operativi.pdf` — grafico vettoriale con recall per difficoltà, falsi incidenti/ora e mancati rilevamenti per rilevatore al punto operativo;
 - `results/allarmi_esempi.md` — esempi spiegati degli allarmi.
 
 Le metriche primarie sono a incidenti (D28); D22 è secondaria. Nella tabella,
@@ -147,6 +160,8 @@ docker rmi "$GRAFICI_IMAGE"
 ```
 
 Genera `sweep_<tentativo>_<parametro>.csv` e `.png` in `results/` per ogni `SWEEP_*`.
+Queste figure opzionali sono distinte da `results/confronto_punti_operativi.pdf`, generato
+sempre da `python3 -m src.comandi.valuta`.
 
 ### 7. Test e stile
 
@@ -160,16 +175,21 @@ per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
 ### 8. Relazione e PDF
 
+Dalla radice del repository, per ricompilare `docs/relazione.md` usando tabelle e figure già presenti in `results/`:
+
 ```bash
-python3 -m src.comandi.compila_relazione
-python3 -m src.comandi.conteggio
+python3 -m src.comandi.compila_relazione && \
 pandoc results/relazione_compilata.md -o results/relazione.pdf \
-  --pdf-engine=xelatex -V lang=it -V papersize:a4 -V geometry:margin=2cm \
+  --pdf-engine=xelatex -V lang=it -V papersize=a4 -V geometry:margin=2cm \
   --include-in-header=docs/relazione_stile.tex --toc --number-sections
 ```
 
-`compila_relazione.py` inserisce nelle tabelle generate i marcatori di `docs/relazione.md`;
-`conteggio.py` verifica `MAX_REPORT_WORDS`. Nessun numero di risultato è scritto a mano.
+Se vanno rigenerati anche tabelle, grafico ed esempi, eseguire prima
+`python3 -m src.comandi.valuta` (sull'host richiede `matplotlib`, altrimenti usare il
+comando Docker del §5). `python3 -m src.comandi.conteggio` verifica il limite di parole:
+finché supera `MAX_REPORT_WORDS` termina con errore, ma il PDF è già stato creato.
+
+`compila_relazione.py` inserisce nelle tabelle generate i marcatori di `docs/relazione.md`.
 Tabelle ed esempi mostrano i numeri a 2 decimali; punteggi e soglie interne restano a
 4 decimali (`SCORE_DECIMAL_PLACES`) per non alterare calcoli e riproducibilità.
 
