@@ -20,7 +20,7 @@ L'agente principale **non esegue direttamente** modifiche di implementazione qua
 | --- | --- | --- |
 | `deploy/Dockerfile`, `deploy/Dockerfile.attacker`, `deploy/docker-compose.yml`, `deploy/nginx/*`, `config/config.env`, `config/config.esperimento.env`, `requirements.txt`, `scripts/04_rigenera.sh`, `src/admin/scarica_dati.py`, `src/comandi/scarica_dati.py`, `src/admin/strumenti/*`, `scripts/*.sh`, `scripts/attacco/*.sh`, `.gitattributes`, `.gitignore` | `@infra` | Qualsiasi modifica di build, rete, Nginx, parametri o script bash |
 | `src/esperimento/traffico/*`, `src/esperimento/attacchi/*`, test sulla distribuzione del traffico | `@traffico` | Qualsiasi modifica a profili Locust, warmup, campagne di attacco o `registro_attacchi.csv` |
-| `src/esperimento/*`, `src/admin/*`, `src/comandi/*`, test su parsing/soglie/modelli/valutazione | `@ml` | Preprocessing, rilevatori T0/A/ibrido, progressione, metriche, spiegazione, elusione, compilazione relazione |
+| `src/esperimento/*`, `src/admin/*`, `src/comandi/*`, test su parsing/soglie/modelli/valutazione | `@ml` | Preprocessing, rilevatori 01_base/02_char_distribution/03_hybrid, progressione, metriche, spiegazione, elusione, compilazione relazione |
 | Diff prima di chiudere una fase o dopo modifiche non banali | `@revisore` | **Sempre**, in automatico, prima di aggiornare `docs/log_fasi.md`; legge il diff con Git e non rilegge l'intero repository |
 
 **Come gestire i task trasversali:**

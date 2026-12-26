@@ -2,7 +2,7 @@
 
 Laboratorio didattico isolato con OWASP Juice Shop dietro Nginx, traffico Locust e una
 campagna di attacco dal container `attacker`. Il dataset deterministico alimenta i
-rilevatori `T0`, `A` e `ibrido` valutati con la metrica a incidenti
+rilevatori `01_base`, `02_char_distribution` e `03_hybrid` valutati con la metrica a incidenti
 D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
 scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 [`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-25): run ufficiali v5 concluse su `train`, `val`, `test1..3` e `challenge`; tabelle, impronte, esempi, relazione compilata e PDF rigenerati dai dati v5.
@@ -12,7 +12,7 @@ scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 - `docs/relazione.md` è il documento da leggere per primo: domanda, metodo, risultati v5, interpretazione e limiti.
 - `README.md` (questo file) contiene la mappa del repository, i comandi e le note operative.
 - `docs/DEFINIZIONI.md` spiega i termini tecnici; `docs/PLAN.md` raccoglie decisioni, fasi e controlli.
-- Per il codice bastano `src/esperimento/rilevatori/` (T0, A, ibrido e componenti) e `src/esperimento/valutazione/`; gli altri sottopacchetti sono supporto.
+- Per il codice bastano `src/esperimento/rilevatori/` (01_base, 02_char_distribution, 03_hybrid e componenti) e `src/esperimento/valutazione/`; gli altri sottopacchetti sono supporto.
 - Per eseguire: `scripts/00_prepara.sh`, `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh`, `scripts/04_rigenera.sh`; Docker e Compose sono in `deploy/`, i parametri in `config/`.
 
 ## Requisiti e ambiente
@@ -27,13 +27,13 @@ scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 - `README.md` — mappa e comandi; `docs/relazione.md` — relazione scientifica; `AGENTS.md` — regole degli agenti.
 - `docs/` — documentazione: `relazione.md` (documento scientifico), `PLAN.md` (decisioni e fasi), `DEFINIZIONI.md` (glossario con fonti), `log_fasi.md`, `domande_aperte.md`, `pulizia.md`, `relazione_stile.tex`; `docs/archivio/` conserva `backup_b_c.md` e `note_anomaly_detection.md`.
 - `src/` — package Python separato per responsabilità:
-  - `src/esperimento/` — dominio scientifico: `dataset.py`, `impostazioni.py`, `spiegazione.py`, `elusione.py`, `rilevatori/` (`comuni.py`, `lunghezza.py`, `caratteri.py`, `progressione.py`, `ibrido.py`), `valutazione/`, `attacchi/`, `traffico/`;
+  - `src/esperimento/` — dominio scientifico: `dataset.py`, `impostazioni.py`, `spiegazione.py`, `elusione.py`, `rilevatori/` (`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`), `valutazione/`, `attacchi/`, `traffico/`;
   - `src/admin/` — supporto amministrativo e report: `formattazione.py`, `scarica_dati.py`, `compila_relazione.py`, `conteggio.py`, `sweep_parametri.py`, `strumenti/`;
   - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`.
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `04_rigenera.sh`, `lib.sh`; `scripts/attacco/` contiene `ffuf.sh`, `nikto.sh`, `sqlmap.sh`.
 - `deploy/` — `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`.
 - `config/` — `config/config.env` (infrastruttura, percorsi, consegna) e `config/config.esperimento.env` (durate, seed, traffico e campagna).
-- `tests/` — suite `unittest` (154 test definiti, skip condizionali se mancano `matplotlib` o il dataset locale).
+- `tests/` — suite `unittest` (177 test definiti, skip condizionali se mancano `matplotlib` o il dataset locale).
 - `src/esperimento/impostazioni.py` — default Python dei moduli (rilevatori, sweep, elusione, valutazione/bootstrap), sovrascrivibili da configurazione se serve.
 - Altri file di radice: `requirements.txt`, `dati.sha256`.
 
@@ -155,7 +155,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ruff check .
 ```
 
-Sono definiti 154 test; gli skip condizionali coprono librerie locali assenti o dataset
+Sono definiti 177 test; gli skip condizionali coprono librerie locali assenti o dataset
 per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
 ### 8. Relazione e PDF

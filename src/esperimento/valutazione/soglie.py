@@ -1,28 +1,21 @@
 """Scelta del punto operativo e curva recall–falsi incidenti/ora."""
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from src.esperimento.impostazioni import DEFAULTS
-from src.esperimento.rilevatori.comuni import Allarme, arrotonda_score, calibra_soglia
+from src.esperimento.rilevatori.comuni import (
+    Allarme,
+    arrotonda_score,
+    calibra_soglia,
+    filtra_candidati,
+    gruppi_per_componente,
+)
 
 from .caricamento import ContestoRun
 from .incidenti import _chiave_allarme, raggruppa_incidenti
 from .metriche import aggrega_run, valuta_run
-
-
-def filtra_candidati(candidati: list[Allarme], soglia: float) -> list[Allarme]:
-    """Applica una soglia (score > soglia) a candidati già calcolati."""
-    return [
-        replace(
-            allarme,
-            valori_normali={**allarme.valori_normali, "soglia": soglia},
-        )
-        for allarme in candidati
-        if allarme.score > soglia
-    ]
 
 
 class _Fenwick:
@@ -60,17 +53,13 @@ class _Fenwick:
         return idx
 
 
-def scegli_punto_operativo(
+def _scegli_soglia(
     candidati_val: list[Allarme],
     contesto_val: ContestoRun,
-    config: dict[str, str],
+    budget: float,
+    gap_sec: int,
 ) -> dict[str, Any]:
-    """Soglia più sensibile su val normale che rispetta il budget di falsi incidenti/ora."""
-    if not candidati_val:
-        raise ValueError("scegli_punto_operativo: val senza candidati")
-    budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
-    gap_sec = int(config["INCIDENT_GAP_SEC"])
-
+    """Sweep discendente su un solo gruppo di candidati per il budget indicato."""
     # Un solo sweep discendente per score: per ogni soglia gli allarmi attivi sono
     # quelli con score > soglia. Un incidente è un componente connesso per IP tra
     # allarmi consecutivi con distanza <= gap_sec, quindi il numero di incidenti è
@@ -138,13 +127,81 @@ def scegli_punto_operativo(
     raise ValueError("scegli_punto_operativo: nessuna soglia entro budget")
 
 
+def _stringi_soglie(
+    gruppi: dict[str, list[Allarme]], soglie: dict[str, float]
+) -> dict[str, float]:
+    """Alza di un passo la soglia del componente con più allarmi attivi.
+
+    Serve solo come garanzia deterministica se l'unione dei componenti sfora il
+    budget complessivo: ogni passo esclude almeno un allarme, quindi termina.
+    """
+    scelto: tuple[tuple[int, str], str, float] | None = None
+    for componente in sorted(gruppi):
+        limite = soglie[componente]
+        attivi = [a for a in gruppi[componente] if float(a.score) > limite]
+        if not attivi:
+            continue
+        ordine = (-len(attivi), componente)
+        if scelto is None or ordine < scelto[0]:
+            scelto = (ordine, componente, min(float(a.score) for a in attivi))
+    if scelto is None:
+        raise ValueError("scegli_punto_operativo: nessuna soglia entro budget")
+    _, componente, prossima = scelto
+    return {**soglie, componente: prossima}
+
+
+def scegli_punto_operativo(
+    candidati_val: list[Allarme],
+    contesto_val: ContestoRun,
+    config: dict[str, str],
+) -> dict[str, Any]:
+    """Soglie più sensibili su val che rispettano il budget di falsi incidenti/ora.
+
+    Senza `componente` nei candidati (01_base/02_char_distribution) restituisce
+    una soglia singola come prima. Con componenti (03_hybrid) ripartisce il
+    budget in parti uguali tra i componenti e verifica che l'unione rispetti il
+    budget complessivo.
+    """
+    if not candidati_val:
+        raise ValueError("scegli_punto_operativo: val senza candidati")
+    budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
+    gap_sec = int(config["INCIDENT_GAP_SEC"])
+    gruppi = gruppi_per_componente(candidati_val)
+    if not gruppi:
+        return _scegli_soglia(candidati_val, contesto_val, budget, gap_sec)
+
+    budget_componente = budget / len(gruppi)
+    soglie = {
+        componente: float(
+            _scegli_soglia(
+                gruppi[componente], contesto_val, budget_componente, gap_sec
+            )["soglia"]
+        )
+        for componente in sorted(gruppi)
+    }
+    attivi = filtra_candidati(candidati_val, soglie)
+    falsi_ora = len(raggruppa_incidenti(attivi, gap_sec)) / contesto_val.ore
+    while falsi_ora > budget:
+        soglie = _stringi_soglie(gruppi, soglie)
+        attivi = filtra_candidati(candidati_val, soglie)
+        falsi_ora = len(raggruppa_incidenti(attivi, gap_sec)) / contesto_val.ore
+    return {
+        "tipo": "calibrato_su_val",
+        "soglie": {c: soglie[c] for c in sorted(soglie)},
+        "falsi_incidenti_ora_val": falsi_ora,
+        "allarmi_val": len(attivi),
+        "budget": budget,
+        "budget_per_componente": budget_componente,
+    }
+
+
 def punto_operativo_regola_fissa(
     allarmi_val: list[Allarme],
     contesto_val: ContestoRun,
     config: dict[str, str],
     motivo: str,
 ) -> dict[str, Any]:
-    """Punto operativo non regolabile (es. T0): dichiara la regola e misura il budget."""
+    """Punto operativo non regolabile (es. 01_base): dichiara la regola e misura il budget."""
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
     gap_sec = int(config["INCIDENT_GAP_SEC"])
     incidenti = raggruppa_incidenti(allarmi_val, gap_sec)
@@ -152,7 +209,7 @@ def punto_operativo_regola_fissa(
     return {
         "tipo": "regola_fissa",
         "motivo": motivo,
-        "soglia": float(config["T0_MAD_K"]),
+        "soglia": float(config["BASE_MAD_K"]),
         "falsi_incidenti_ora_val": falsi_ora,
         "allarmi_val": len(allarmi_val),
         "budget": budget,
@@ -177,19 +234,36 @@ def calcola_curva(
     """Curva recall–falsi incidenti/ora per tier a soglie calibrate su val."""
     if len(candidati_test_per_run) != len(contesti_test):
         raise ValueError("calcola_curva: candidati e contesti test disallineati")
+    gruppi_val = gruppi_per_componente(candidati_val)
     punteggi_val = [float(allarme.score) for allarme in candidati_val]
     punti: list[dict[str, Any]] = []
     for percentile in _valori_percentili(config):
-        soglia = arrotonda_score(calibra_soglia(punteggi_val, percentile), config)
-        risultati_run = [
-            valuta_run(filtra_candidati(candidati, soglia), contesto, config)
-            for candidati, contesto in zip(candidati_test_per_run, contesti_test)
-        ]
+        if gruppi_val:
+            soglie = {
+                componente: arrotonda_score(
+                    calibra_soglia(
+                        [float(a.score) for a in gruppo], percentile
+                    ),
+                    config,
+                )
+                for componente, gruppo in sorted(gruppi_val.items())
+            }
+            risultati_run = [
+                valuta_run(filtra_candidati(candidati, soglie), contesto, config)
+                for candidati, contesto in zip(candidati_test_per_run, contesti_test)
+            ]
+            voce: dict[str, Any] = {"percentile": percentile, "soglie": soglie}
+        else:
+            soglia = arrotonda_score(calibra_soglia(punteggi_val, percentile), config)
+            risultati_run = [
+                valuta_run(filtra_candidati(candidati, soglia), contesto, config)
+                for candidati, contesto in zip(candidati_test_per_run, contesti_test)
+            ]
+            voce = {"percentile": percentile, "soglia": soglia}
         metriche = aggrega_run(risultati_run, config)
         punti.append(
             {
-                "percentile": percentile,
-                "soglia": soglia,
+                **voce,
                 "falsi_incidenti_ora": metriche["falsi_incidenti_ora"],
                 "recall_tier": metriche["recall_tier"],
             }

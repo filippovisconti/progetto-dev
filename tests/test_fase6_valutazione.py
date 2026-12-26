@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlli D28: incidenti, matching UA/registri, punto operativo, bootstrap, ibrido."""
+"""Controlli D28: incidenti, matching UA/registri, punto operativo, bootstrap, 03_hybrid."""
 from __future__ import annotations
 
 import csv
@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from src.admin.formattazione import formatta_metrica, formatta_probabilita
 from src.esperimento.dataset import load_config
-from src.esperimento.rilevatori import ibrido
+from src.esperimento.rilevatori import rilevatore_03_hybrid as hybrid
 from src.esperimento.rilevatori.comuni import Allarme, arrotonda_score
 from src.esperimento.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
 from src.esperimento.valutazione.caricamento import carica_contesto
@@ -28,7 +28,10 @@ from src.esperimento.valutazione.dati import (
     ContestoRun,
     RichiestaAttacco,
 )
-from src.esperimento.valutazione.esecuzione import esegui_valutazione
+from src.esperimento.valutazione.esecuzione import (
+    _voce_curva_senza_candidati,
+    esegui_valutazione,
+)
 from src.esperimento.valutazione.incidenti import _evento_e_attacco, raggruppa_incidenti
 from src.esperimento.valutazione.metriche import aggrega_run, valuta_run
 from src.esperimento.valutazione.soglie import (
@@ -36,7 +39,11 @@ from src.esperimento.valutazione.soglie import (
     punto_operativo_regola_fissa,
     scegli_punto_operativo,
 )
-from src.esperimento.valutazione.tabelle import _leggi_falsi_incidenti, stampa_criteri
+from src.esperimento.valutazione.tabelle import (
+    _formatta_soglie,
+    _leggi_falsi_incidenti,
+    stampa_criteri,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -106,9 +113,9 @@ CONFIG_MIN: dict[str, str] = {
     "BOOTSTRAP_RESAMPLES": "100",
     "BOOTSTRAP_ALPHA": "0.05",
     "CURVA_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
-    "TA_SMOOTHING_ALPHA": "1e-3",
-    "TA_VAL_PERCENTILE": "99.5",
-    "T0_MAD_K": "5.0",
+    "CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-3",
+    "CHAR_DISTRIBUTION_VAL_PERCENTILE": "99.5",
+    "BASE_MAD_K": "5.0",
     "WINDOW_SIZE_SEC": "60",
     "PROGRESSIONE_VAL_PERCENTILE": "99.5",
     "PROGRESSIONE_MIN_INTERIOR": "2",
@@ -408,6 +415,115 @@ class TestPuntoOperativo(unittest.TestCase):
         self.assertEqual(punto["falsi_incidenti_ora_val"], 1.0)
         self.assertEqual(punto["allarmi_val"], 1)
 
+    def test_voce_curva_fallback_con_soglie_per_componente(self) -> None:
+        metriche = {"falsi_incidenti_ora": 0.0, "recall_tier": {}}
+        voce = _voce_curva_senza_candidati(
+            {"tipo": "calibrato_su_val", "soglie": {"payload": 1.0, "rate": 2.0}},
+            metriche,
+        )
+        self.assertIn("soglie", voce)
+        self.assertNotIn("soglia", voce)
+        self.assertEqual(_formatta_soglie(voce), "payload=1.00, rate=2.00")
+        voce_fissa = _voce_curva_senza_candidati(
+            {"tipo": "regola_fissa", "soglia": 5.0}, metriche
+        )
+        self.assertEqual(voce_fissa["soglia"], 5.0)
+        self.assertEqual(_formatta_soglie(voce_fissa), "5.00")
+
+    def test_soglie_per_componente_e_budget_union(self) -> None:
+        config = {**CONFIG_MIN, "MAX_FALSE_INCIDENTS_PER_HOUR": "3.0"}
+        contesto = ContestoRun(
+            run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
+        )
+        candidati: list[Allarme] = []
+        for indice, componente in enumerate(("payload", "progressione", "rate")):
+            for passo in range(3):
+                ts = BASE + timedelta(seconds=passo * 600)
+                candidati.append(
+                    replace(
+                        allarme(
+                            passo * 600,
+                            f"10.0.{indice}.1",
+                            request_id=f"{componente}-{passo}",
+                            score=float(passo + 1),
+                        ),
+                        features={"componente": componente},
+                    )
+                )
+                self.assertEqual(candidati[-1].timestamp_utc, ts)
+        punto = scegli_punto_operativo(candidati, contesto, config)
+        self.assertEqual(sorted(punto["soglie"]), ["payload", "progressione", "rate"])
+        self.assertEqual(punto["budget_per_componente"], 1.0)
+        self.assertLessEqual(punto["falsi_incidenti_ora_val"], 3.0)
+        attivi = filtra_candidati(candidati, punto["soglie"])
+        falsi = len(
+            raggruppa_incidenti(attivi, int(config["INCIDENT_GAP_SEC"]))
+        ) / contesto.ore
+        self.assertLessEqual(falsi, float(config["MAX_FALSE_INCIDENTS_PER_HOUR"]))
+
+    def test_progressione_e_rate_oltre_soglia_sopravvivono(self) -> None:
+        # Regressione P0: col soffitto dei p-value empirici questi punteggi non
+        # potevano superare la soglia operativa; con soglie per componente sì.
+        config = {**CONFIG_MIN, "MAX_FALSE_INCIDENTS_PER_HOUR": "3.0"}
+        contesto = ContestoRun(
+            run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
+        )
+        basi = {"payload": 0.5, "progressione": 1.0, "rate": 10.0}
+        val: list[Allarme] = []
+        for indice, componente in enumerate(("payload", "progressione", "rate")):
+            for passo in range(3):
+                ts = BASE + timedelta(seconds=passo * 600)
+                finestra = componente != "payload"
+                val.append(
+                    Allarme(
+                        tentativo="03_hybrid",
+                        granularita="finestra" if finestra else "richiesta",
+                        timestamp_utc=ts,
+                        ip=f"10.1.{indice}.1",
+                        request_id="" if finestra else f"v-{componente}-{passo}",
+                        score=basi[componente] * (passo + 1),
+                        features={"componente": componente},
+                        valori_normali={},
+                        finestra_start=ts - timedelta(seconds=60) if finestra else None,
+                        finestra_end=ts if finestra else None,
+                    )
+                )
+        punto = scegli_punto_operativo(val, contesto, config)
+        self.assertEqual(punto["soglie"]["progressione"], 2.0)
+        self.assertEqual(punto["soglie"]["rate"], 20.0)
+        ts_test = BASE + timedelta(hours=2)
+        test = [
+            Allarme(
+                tentativo="03_hybrid",
+                granularita="finestra",
+                timestamp_utc=ts_test,
+                ip="10.2.0.1",
+                request_id="",
+                score=2.5,
+                features={"componente": "progressione"},
+                valori_normali={},
+                finestra_start=ts_test - timedelta(seconds=60),
+                finestra_end=ts_test,
+            ),
+            Allarme(
+                tentativo="03_hybrid",
+                granularita="finestra",
+                timestamp_utc=ts_test,
+                ip="10.2.0.2",
+                request_id="",
+                score=25.0,
+                features={"componente": "rate"},
+                valori_normali={},
+                finestra_start=ts_test - timedelta(seconds=60),
+                finestra_end=ts_test,
+            ),
+        ]
+        attivi = filtra_candidati(test, punto["soglie"])
+        self.assertEqual(
+            sorted(a.features["componente"] for a in attivi),
+            ["progressione", "rate"],
+        )
+
     def test_filtra_candidati_stretta_e_conserva_soglia(self) -> None:
         candidati = [allarme(0, "1.1.1.1", score=1.0), allarme(1, "1.1.1.1", score=2.0)]
         filtrati = filtra_candidati(candidati, 1.0)
@@ -528,9 +644,9 @@ class TestBootstrapECriteri(unittest.TestCase):
                     "difficolta": tier,
                     "famiglia": "injection",
                     "categoria_owasp": "A03",
-                    "T0": False,
-                    "A": tier != "difficile" and i % 2 == 0,
-                    "ibrido": True,
+                    "01_base": False,
+                    "02_char_distribution": tier != "difficile" and i % 2 == 0,
+                    "03_hybrid": True,
                 }
             )
         return righe
@@ -544,22 +660,29 @@ class TestBootstrapECriteri(unittest.TestCase):
         self.assertEqual(primo["p_value"], 0.0)
         self.assertLessEqual(primo["ic_inf"], primo["delta"])
         self.assertGreaterEqual(primo["ic_sup"], primo["delta"])
-        uguale = [dict(ep, A=ep["ibrido"], T0=ep["ibrido"]) for ep in episodi]
+        uguale = [
+            {
+                **ep,
+                "02_char_distribution": ep["03_hybrid"],
+                "01_base": ep["03_hybrid"],
+            }
+            for ep in episodi
+        ]
         boot = bootstrap_appaiato(uguale, CONFIG_MIN, "macro")
         self.assertEqual(boot["delta"], 0.0)
         self.assertEqual(boot["p_value"], 1.0)
 
     def test_verifica_criteri(self) -> None:
         articolo: dict[str, dict[str, Any]] = {
-            "T0": {
+            "01_base": {
                 "falsi_incidenti_ora": 0.5,
                 "recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4},
             },
-            "A": {
+            "02_char_distribution": {
                 "falsi_incidenti_ora": 0.5,
                 "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7},
             },
-            "ibrido": {
+            "03_hybrid": {
                 "falsi_incidenti_ora": 0.5,
                 "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9},
             },
@@ -578,17 +701,17 @@ class TestBootstrapECriteri(unittest.TestCase):
         self.assertTrue(criteri["medium"]["esito"])
         self.assertTrue(criteri["budget"]["esito"])
 
-    def test_budget_vale_per_ibrido_e_t0_resta_diagnostica(self) -> None:
+    def test_budget_vale_per_hybrid_e_base_resta_diagnostica(self) -> None:
         articolo: dict[str, dict[str, Any]] = {
-            "T0": {
+            "01_base": {
                 "falsi_incidenti_ora": 2.0,
                 "recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4},
             },
-            "A": {
+            "02_char_distribution": {
                 "falsi_incidenti_ora": 0.5,
                 "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7},
             },
-            "ibrido": {
+            "03_hybrid": {
                 "falsi_incidenti_ora": 0.5,
                 "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9},
             },
@@ -596,12 +719,12 @@ class TestBootstrapECriteri(unittest.TestCase):
         boot = {"delta": 0.0, "ic_inf": 0.0, "ic_sup": 0.1, "p_value": 0.5, "n_episodi": 4}
         criteri = verifica_criteri(articolo, boot, boot, CONFIG_MIN)
         self.assertTrue(criteri["budget"]["esito"])
-        self.assertFalse(criteri["budget"]["per_rilevatore"]["T0"])
-        self.assertTrue(criteri["budget"]["per_rilevatore"]["ibrido"])
+        self.assertFalse(criteri["budget"]["per_rilevatore"]["01_base"])
+        self.assertTrue(criteri["budget"]["per_rilevatore"]["03_hybrid"])
 
 
 class TestHybrid(unittest.TestCase):
-    def test_fusione_min_p_e_determinismo(self) -> None:
+    def test_candidati_per_componente_e_determinismo(self) -> None:
         sequenza = ["/login", "/a", "/b", "/c"]
         train = [
             {
@@ -644,39 +767,45 @@ class TestHybrid(unittest.TestCase):
             }
         ]
         config = dict(CONFIG_MIN)
-        config["TA_SMOOTHING_ALPHA"] = "1e-3"
-        primo = ibrido.punteggi(train, val, test, config)
-        secondo = ibrido.punteggi(train, val, test, config)
+        config["CHAR_DISTRIBUTION_SMOOTHING_ALPHA"] = "1e-3"
+        primo = hybrid.punteggi(train, val, test, config)
+        secondo = hybrid.punteggi(train, val, test, config)
         self.assertEqual(primo, secondo)
         allarmi = primo[1]
         self.assertTrue(allarmi)
-        for allarme_ibrido in allarmi:
-            f = allarme_ibrido.features
-            self.assertEqual(allarme_ibrido.tentativo, "ibrido")
+        self.assertEqual(
+            {a.features["componente"] for a in allarmi},
+            {"payload", "progressione", "rate", "enumerazione"},
+        )
+        for allarme_hybrid in allarmi:
+            f = allarme_hybrid.features
+            self.assertEqual(allarme_hybrid.tentativo, "03_hybrid")
+            self.assertNotIn("p_fuso", f)
+            self.assertNotIn("p_min", f)
+            self.assertEqual(f["componente"], allarme_hybrid.features["componente"])
             if f["componente"] == "payload":
-                self.assertEqual(
-                    f["p_min"],
-                    min(f["p_payload"], f["p_progressione"], f["p_rate"]),
-                )
-                self.assertEqual(allarme_ibrido.granularita, "richiesta")
-                self.assertTrue(allarme_ibrido.request_id)
-                self.assertIsNone(allarme_ibrido.finestra_end)
+                self.assertEqual(allarme_hybrid.granularita, "richiesta")
+                self.assertTrue(allarme_hybrid.request_id)
+                self.assertIsNone(allarme_hybrid.finestra_end)
+                self.assertEqual(allarme_hybrid.score, f["score_payload"])
             else:
-                self.assertNotIn("p_payload", f)
-                self.assertEqual(
-                    f["p_min"],
-                    min(f["p_progressione"], f["p_rate"]),
-                )
-                self.assertEqual(allarme_ibrido.granularita, "finestra")
-                self.assertEqual(allarme_ibrido.request_id, "")
-                self.assertIsNotNone(allarme_ibrido.finestra_end)
-                self.assertEqual(allarme_ibrido.timestamp_utc, allarme_ibrido.finestra_end)
+                self.assertEqual(allarme_hybrid.granularita, "finestra")
+                self.assertEqual(allarme_hybrid.request_id, "")
+                self.assertIsNotNone(allarme_hybrid.finestra_end)
+                self.assertEqual(allarme_hybrid.timestamp_utc, allarme_hybrid.finestra_end)
+                if f["componente"] == "progressione":
+                    atteso = f["secondi_in_ingresso"]
+                elif f["componente"] == "rate":
+                    atteso = f["score_rate"]
+                else:
+                    atteso = f["score_enumerazione"]
+                self.assertEqual(allarme_hybrid.score, atteso)
             self.assertEqual(
-                f["p_fuso"],
-                min(1.0, len(ibrido.COMPONENTI) * f["p_min"]),
+                allarme_hybrid.valori_normali["metodo"],
+                "soglie per componente su val",
             )
 
-    def test_bonferroni_sul_minimo_di_tre_p(self) -> None:
+    def test_candidati_espongono_punteggi_grezzi_e_n_val(self) -> None:
         config = dict(CONFIG_MIN)
         campioni = {
             "payload": [0.0] * 10,
@@ -687,14 +816,14 @@ class TestHybrid(unittest.TestCase):
         evento = {
             "timestamp_utc": fine - timedelta(seconds=1),
             "ip": "10.0.0.1",
-            "request_id": "r-bonf",
+            "request_id": "r-grezzo",
         }
         payload = Allarme(
-            tentativo="A",
+            tentativo="02_char_distribution",
             granularita="richiesta",
             timestamp_utc=evento["timestamp_utc"],
             ip=evento["ip"],
-            request_id="r-bonf",
+            request_id="r-grezzo",
             score=11.0,
             features={"parametri": []},
             valori_normali={},
@@ -706,43 +835,71 @@ class TestHybrid(unittest.TestCase):
             "rate": 0.0,
             "finestra": (fine, "10.0.0.1"),
         }
-        allarmi = ibrido._fonde_eventi([voce], campioni, config)
-        self.assertEqual(len(allarmi), 1)
-        f = allarmi[0].features
-        self.assertAlmostEqual(f["p_payload"], 1.0 / 11.0)
-        self.assertAlmostEqual(f["p_progressione"], 1.0 / 6.0)
-        self.assertAlmostEqual(f["p_rate"], 1.0)
-        self.assertAlmostEqual(f["p_rate_grezzo"], 1.0)
-        self.assertFalse(f["rate_persistente"])
-        self.assertEqual(f["componente"], "payload")
-        self.assertAlmostEqual(f["p_min"], min(1.0 / 11.0, 1.0 / 6.0, 1.0))
-        self.assertAlmostEqual(f["p_fuso"], 3.0 * f["p_min"])
-        self.assertEqual(allarmi[0].valori_normali["n_val"], 10)
+        n_val = {"payload": 10, "progressione": 5, "rate": 5, "enumerazione": 5}
+        allarmi = hybrid._candidati_eventi([voce], campioni, config, n_val)
+        per_componente = {a.features["componente"]: a for a in allarmi}
+        self.assertEqual(
+            set(per_componente),
+            {"payload", "progressione", "rate", "enumerazione"},
+        )
+        payload_candidato = per_componente["payload"]
+        self.assertEqual(payload_candidato.score, 11.0)
+        self.assertEqual(payload_candidato.features["score_payload"], 11.0)
+        self.assertEqual(payload_candidato.features["secondi_in_ingresso"], 10.0)
+        self.assertEqual(payload_candidato.features["score_rate"], 0.0)
+        self.assertAlmostEqual(payload_candidato.features["p_rate_grezzo"], 1.0)
+        self.assertFalse(payload_candidato.features["rate_persistente"])
+        self.assertEqual(payload_candidato.valori_normali["n_val"], 10)
+        self.assertEqual(per_componente["progressione"].score, 10.0)
+        self.assertEqual(per_componente["rate"].score, 0.0)
+        self.assertEqual(per_componente["enumerazione"].score, 0.0)
+        self.assertEqual(per_componente["progressione"].valori_normali["n_val"], 5)
+        self.assertEqual(per_componente["rate"].valori_normali["n_val"], 5)
+        self.assertEqual(per_componente["enumerazione"].valori_normali["n_val"], 5)
 
-    def test_bonferroni_usa_p_fuso_sotto_q(self) -> None:
-        import math
-
+    def test_rileva_standalone_filtra_per_componente(self) -> None:
         config = dict(CONFIG_MIN)
-        config["TA_VAL_PERCENTILE"] = "99.5"
-        dentro = replace(
-            allarme(0, "10.0.0.1", request_id="r1", score=0.0),
-            features={"p_fuso": 0.004},
-        )
-        fuori = replace(
-            allarme(0, "10.0.0.1", request_id="r2", score=99.0),
-            features={"p_fuso": 0.006},
-        )
-        with patch.object(
-            ibrido, "punteggi", return_value=([], [dentro, fuori])
+        config["CHAR_DISTRIBUTION_VAL_PERCENTILE"] = "99.5"
+        val = [
+            replace(
+                allarme(0, "10.0.0.1", request_id="v1", score=1.0),
+                features={"componente": "payload"},
+            ),
+            replace(
+                allarme(0, "10.0.0.1", score=2.0),
+                features={"componente": "progressione"},
+            ),
+            replace(
+                allarme(0, "10.0.0.1", score=3.0),
+                features={"componente": "rate"},
+            ),
+        ]
+        test = [
+            replace(
+                allarme(0, "10.0.0.1", request_id="t1", score=5.0),
+                features={"componente": "payload"},
+            ),
+            replace(
+                allarme(0, "10.0.0.1", score=6.0),
+                features={"componente": "progressione"},
+            ),
+            replace(
+                allarme(0, "10.0.0.1", score=0.5),
+                features={"componente": "rate"},
+            ),
+        ]
+        with (
+            patch.object(hybrid, "prepara_punteggi", return_value=(val, {})),
+            patch.object(hybrid, "punteggi_test", return_value=test),
         ):
-            allarmi = ibrido.rileva([], [], [{}], config)
-        self.assertEqual([a.request_id for a in allarmi], ["r1"])
-        atteso_alpha = 1.0 - 99.5 / 100.0
-        self.assertAlmostEqual(allarmi[0].valori_normali["alpha"], atteso_alpha)
-        self.assertAlmostEqual(
-            allarmi[0].valori_normali["soglia"],
-            round(-math.log(atteso_alpha), 4),
+            allarmi = hybrid.rileva([], [], [{}], config)
+        self.assertEqual(
+            [a.features["componente"] for a in allarmi],
+            ["payload", "progressione"],
         )
+        for allarme_hybrid in allarmi:
+            self.assertIn("soglia", allarme_hybrid.valori_normali)
+            self.assertIn("soglia_payload", allarme_hybrid.valori_normali)
 
     def test_campioni_finestra_non_distorcono_p_value_col_volume(self) -> None:
         config = dict(CONFIG_MIN)
@@ -765,8 +922,8 @@ class TestHybrid(unittest.TestCase):
                 for indice in range(n_eventi)
             ]
 
-        campioni_1 = ibrido._campioni_val(val_componenti(1))
-        campioni_5 = ibrido._campioni_val(val_componenti(5))
+        campioni_1 = hybrid._campioni_val(val_componenti(1))
+        campioni_5 = hybrid._campioni_val(val_componenti(5))
         self.assertEqual(len(campioni_1["payload"]), 1)
         self.assertEqual(len(campioni_5["payload"]), 5)
         self.assertEqual(campioni_1["progressione"], [5.0])
@@ -780,7 +937,7 @@ class TestHybrid(unittest.TestCase):
             "request_id": "test-w",
         }
         payload = Allarme(
-            tentativo="A",
+            tentativo="02_char_distribution",
             granularita="richiesta",
             timestamp_utc=evento["timestamp_utc"],
             ip=evento["ip"],
@@ -796,18 +953,20 @@ class TestHybrid(unittest.TestCase):
             "rate": 2.0,
             "finestra": (fine_test, "10.0.0.1"),
         }
-        con_1 = ibrido._fonde_eventi([voce], campioni_1, config)[0]
-        con_5 = ibrido._fonde_eventi([voce], campioni_5, config)[0]
-        self.assertEqual(con_1.features, con_5.features)
-        self.assertEqual(con_1.score, con_5.score)
-        self.assertEqual(con_1.valori_normali, con_5.valori_normali)
-        self.assertEqual(con_1.valori_normali["n_val"], 1)
+        con_1 = hybrid._candidati_eventi([voce], campioni_1, config)
+        con_5 = hybrid._candidati_eventi([voce], campioni_5, config)
+        self.assertEqual(len(con_1), 4)
+        self.assertEqual(
+            [(a.features, a.score, a.valori_normali) for a in con_1],
+            [(a.features, a.score, a.valori_normali) for a in con_5],
+        )
+        self.assertEqual(con_1[0].valori_normali["n_val"], 1)
 
     def test_un_allarme_finestra_per_finestra_e_ip(self) -> None:
         campioni = {"payload": [0.0] * 5, "progressione": [0.0] * 5, "rate": [0.0] * 5}
         config = dict(CONFIG_MIN)
         # Soglia alto e persistenza a un passo: la finestra 2 resta "rate".
-        config["TA_VAL_PERCENTILE"] = "50"
+        config["CHAR_DISTRIBUTION_VAL_PERCENTILE"] = "50"
         config["RATE_PERSISTENCE_K"] = "1"
         config["RATE_PERSISTENCE_M"] = "1"
         fine1 = BASE + timedelta(seconds=60)
@@ -820,7 +979,7 @@ class TestHybrid(unittest.TestCase):
                 "request_id": request_id,
             }
             allarme_payload = Allarme(
-                tentativo="A",
+                tentativo="02_char_distribution",
                 granularita="richiesta",
                 timestamp_utc=evento["timestamp_utc"],
                 ip=evento["ip"],
@@ -846,7 +1005,14 @@ class TestHybrid(unittest.TestCase):
             # Finestra 2: vince rate -> un allarme finestra.
             voce("e4", fine2, 0.0, 0.0, 10.0),
         ]
-        allarmi = ibrido._fonde_eventi(componenti, campioni, config)
+        candidati = hybrid._candidati_eventi(componenti, campioni, config)
+        soglie = {
+            "payload": 5.0,
+            "progressione": 5.0,
+            "rate": 5.0,
+            "enumerazione": 5.0,
+        }
+        allarmi = filtra_candidati(candidati, soglie)
         self.assertEqual(len(allarmi), 3)
         finestre = [a for a in allarmi if a.granularita == "finestra"]
         richieste = [a for a in allarmi if a.granularita == "richiesta"]
@@ -861,6 +1027,12 @@ class TestHybrid(unittest.TestCase):
         self.assertEqual(per_fine[fine1].finestra_end, fine1)
         self.assertEqual(per_fine[fine2].features["componente"], "rate")
         self.assertEqual(len({a.finestra_end for a in finestre}), 2)
+        self.assertEqual(per_fine[fine1].valori_normali["soglia"], 5.0)
+        self.assertEqual(
+            per_fine[fine1].valori_normali["soglia_progressione"], 5.0
+        )
+        self.assertEqual(per_fine[fine1].valori_normali["soglia_rate"], 5.0)
+        self.assertEqual(per_fine[fine1].valori_normali["soglia_payload"], 5.0)
 
     def test_riusa_c_progressione_non_duplicata(self) -> None:
         evento = {
@@ -883,11 +1055,11 @@ class TestHybrid(unittest.TestCase):
         }
         config = dict(CONFIG_MIN)
         with patch.object(
-            ibrido,
+            hybrid,
             "punteggi_progressione",
-            wraps=ibrido.punteggi_progressione,
+            wraps=hybrid.punteggi_progressione,
         ) as cattura:
-            ibrido.punteggi([evento], [evento], [evento], config)
+            hybrid.punteggi([evento], [evento], [evento], config)
         self.assertTrue(cattura.called)
 
 
@@ -1052,17 +1224,17 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("ATTACKER_IP_PREFIX", self.config)
         risultati = esegui_valutazione(self.config, self.root)
         self.assertEqual(
-            set(risultati["metriche_test"]), {"T0", "A", "ibrido"}
+            set(risultati["metriche_test"]), {"01_base", "02_char_distribution", "03_hybrid"}
         )
         warmup = int(self.config["WARMUP_DURATION_DEV"].rstrip("s"))
         self.assertAlmostEqual(
-            risultati["metriche_test"]["T0"]["ore"],
+            risultati["metriche_test"]["01_base"]["ore"],
             2.0 * (3600 - warmup) / 3600.0,
         )
         self.assertEqual(
-            len(risultati["metriche_test"]["T0"]["episodi_valutati"]), 6
+            len(risultati["metriche_test"]["01_base"]["episodi_valutati"]), 6
         )
-        self.assertIsNotNone(risultati["metriche_challenge"]["T0"])
+        self.assertIsNotNone(risultati["metriche_challenge"]["01_base"])
         for nome in ("tabella_valutazione", "tabella_confronto"):
             percorso = Path(risultati[nome])
             self.assertTrue(percorso.is_file())
@@ -1084,7 +1256,7 @@ class TestIntegrazioneD28(unittest.TestCase):
             self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
         self.assertIn("calibrato su validazione", testo_val)
         self.assertNotIn("calibrato_su_val", testo_val)
-        for nome in ("T0", "A"):
+        for nome in ("01_base", "02_char_distribution"):
             self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
         self.assertIn("### Criteri D28", testo_val)
         self.assertIn("### Bootstrap appaiato", testo_val)

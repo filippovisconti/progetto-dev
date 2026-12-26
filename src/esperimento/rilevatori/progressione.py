@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from src.esperimento.impostazioni import DEFAULTS
 from src.esperimento.rilevatori.comuni import (
     Allarme,
     arrotonda_score,
@@ -21,17 +22,28 @@ from src.esperimento.rilevatori.comuni import (
 
 
 def apprendi_flusso(train: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
-    """Impara da train gli ingressi del flusso e tutti i path normali, ordinati."""
-    ingressi: set[str] = set()
+    """Impara da train gli ingressi esclusivi e tutti i path normali, ordinati.
+
+    Un path è ingresso solo se in train compare come primo evento di qualche IP
+    e mai dopo un altro path: con molti IP di traffico vario, considerare
+    ingresso ogni primo path assorbirebbe quasi tutti i path normali e terrebbe
+    gli IP in ingresso per minuti. I path visitati anche navigando sono interni.
+    """
+    primi: set[str] = set()
+    successivi: set[str] = set()
+    normali: set[str] = set()
     ips_visti: set[str] = set()
-    # Solo train, ordinato: il primo path di ogni IP è l'ingresso del flusso normale.
+    # Solo train, ordinato: il primo path di ogni IP è candidato ingresso.
     for evento in ordina_eventi(train):
         ip = str(evento["ip"])
+        path = str(evento["path"])
+        normali.add(path)
         if ip not in ips_visti:
             ips_visti.add(ip)
-            ingressi.add(str(evento["path"]))
-    normali = {str(evento["path"]) for evento in train}
-    return sorted(ingressi), sorted(normali)
+            primi.add(path)
+        else:
+            successivi.add(path)
+    return sorted(primi - successivi), sorted(normali)
 
 
 def _finestre_con_eventi(
@@ -59,9 +71,33 @@ def punteggi_progressione(
     interni: set[str],
     config: dict[str, str],
 ) -> dict[tuple[datetime, str], dict[str, Any]]:
-    """Secondi trascorsi in fase d'ingresso per ogni (finestra, IP)."""
+    """Secondi trascorsi in fase d'ingresso per ogni (finestra, IP).
+
+    Lo stato d'ingresso è per sessione: una pausa più lunga di
+    `PROGRESSIONE_SESSION_GAP_SEC` tra due eventi dello stesso IP azzera i path
+    interni visti e fa ripartire il conteggio. Il punteggio misura la striscia
+    d'ingresso corrente dall'inizio della sessione, non dal primo evento in
+    assoluto dell'IP, così una coda lunga non si trascina tra sessioni.
+    """
     finestra_sec = int(config["WINDOW_SIZE_SEC"])
     min_interni = int(config["PROGRESSIONE_MIN_INTERIOR"])
+    try:
+        gap_sec = float(
+            config.get(
+                "PROGRESSIONE_SESSION_GAP_SEC",
+                DEFAULTS["PROGRESSIONE_SESSION_GAP_SEC"],
+            )
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "progressione: PROGRESSIONE_SESSION_GAP_SEC non numerico "
+            f"{config.get('PROGRESSIONE_SESSION_GAP_SEC')!r}"
+        ) from exc
+    if gap_sec <= 0:
+        raise ValueError(
+            "progressione: PROGRESSIONE_SESSION_GAP_SEC deve essere positivo "
+            f"({gap_sec!r})"
+        )
     per_finestra, inizi = _finestre_con_eventi(events, finestra_sec)
 
     # finestre_per_ip non emette finestre vuote: restano fuori e non allarmano.
@@ -69,27 +105,38 @@ def punteggi_progressione(
         chiave: {"secondi_in_ingresso": 0.0, "interni_distinti": 0}
         for chiave in sorted(inizi)
     }
-    primi: dict[str, datetime] = {}
+    inizio_ingresso: dict[str, datetime] = {}
+    ultimo_evento: dict[str, datetime] = {}
     visti: dict[str, set[str]] = {}
+    uscito: dict[str, bool] = {}
     # Ordine esplicito per (fine, IP): le finestre di un IP sono cronologiche.
     for chiave in sorted(per_finestra):
         fine, ip = chiave
         insieme = visti.setdefault(ip, set())
         for event in ordina_eventi(per_finestra[chiave]):
+            ts = event["timestamp_utc"]
+            if ip not in ultimo_evento or (
+                ts - ultimo_evento[ip]
+            ).total_seconds() > gap_sec:
+                # Prima vista o pausa di inattività: nuova sessione d'ingresso.
+                insieme.clear()
+                inizio_ingresso[ip] = ts
+                uscito[ip] = False
+            ultimo_evento[ip] = ts
             # L'IP è solo chiave di sessione; l'unica feature è il path.
-            if ip not in primi:
-                primi[ip] = event["timestamp_utc"]
             path = str(event["path"])
             if path in interni:
                 insieme.add(path)
-        if len(insieme) >= min_interni:
+            if len(insieme) >= min_interni:
+                uscito[ip] = True
+        if uscito.get(ip, False):
             # Uscita dalla fase d'ingresso: il tempo trascorso non è anomalo.
             punteggi[chiave] = {
                 "secondi_in_ingresso": 0.0,
                 "interni_distinti": len(insieme),
             }
             continue
-        inizio = primi.get(ip)
+        inizio = inizio_ingresso.get(ip)
         # inizio è None solo per finestre vuote: score zero esplicito.
         secondi = 0.0 if inizio is None else max(0.0, (fine - inizio).total_seconds())
         punteggi[chiave] = {

@@ -11,9 +11,11 @@ from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from src.esperimento.rilevatori import caratteri as ta
-from src.esperimento.rilevatori import ibrido as ti
-from src.esperimento.rilevatori import lunghezza as t0
+from src.esperimento.rilevatori import rilevatore_01_base as base
+from src.esperimento.rilevatori import (
+    rilevatore_02_char_distribution as char_distribution,
+)
+from src.esperimento.rilevatori import rilevatore_03_hybrid as hybrid
 from src.esperimento.rilevatori.comuni import (
     Allarme,
     calibra_soglia,
@@ -25,10 +27,10 @@ BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {
     "WINDOW_SIZE_SEC": "60",
     "SCORE_DECIMAL_PLACES": "4",
-    "T0_MAD_K": "5.0",
-    "T0_VAL_PERCENTILE": "99.5",
-    "TA_SMOOTHING_ALPHA": "1e-3",
-    "TA_VAL_PERCENTILE": "99.5",
+    "BASE_MAD_K": "5.0",
+    "BASE_VAL_PERCENTILE": "99.5",
+    "CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-3",
+    "CHAR_DISTRIBUTION_VAL_PERCENTILE": "99.5",
     "PROGRESSIONE_VAL_PERCENTILE": "99.5",
     "PROGRESSIONE_MIN_INTERIOR": "2",
 }
@@ -93,9 +95,9 @@ TEST = eventi_normali("te", 4, inizio=200) + [
 ]
 
 RILEVATORI = [
-    (t0, "0", "richiesta"),
-    (ta, "A", "richiesta"),
-    (ti, "ibrido", {"richiesta", "finestra"}),
+    (base, "01_base", "richiesta"),
+    (char_distribution, "02_char_distribution", "richiesta"),
+    (hybrid, "03_hybrid", {"richiesta", "finestra"}),
 ]
 
 
@@ -153,9 +155,9 @@ class RilevatoriTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             calibra_soglia([], 99.5)
 
-        # T0 non calibra su val: usa la regola fissa >K MAD.
+        # 01_base non calibra su val: usa la regola fissa >K MAD.
         attesi = {
-            ta: len(VAL),
+            char_distribution: len(VAL),
         }
         for modulo, numero_atteso in attesi.items():
             with self.subTest(modulo=modulo.__name__), patch.object(
@@ -191,28 +193,28 @@ class RilevatoriTest(unittest.TestCase):
             for modulo, _, _ in RILEVATORI:
                 modulo.rileva(TRAIN, VAL, TEST, CONFIG)
 
-    def test_t0_regola_mad_k(self) -> None:
+    def test_base_regola_mad_k(self) -> None:
         def per_lunghezza(n: int, sec: int, rid: str) -> dict[str, Any]:
             return evento(sec, "1.1.1.1", "/" + "a" * (n - 1), rid)
 
         train = [per_lunghezza(n, i, f"tr-{i}") for i, n in enumerate([10, 11, 12, 13, 14])]
-        # Val con valori estremi: T0 non deve usarli per decidere la soglia.
+        # Val con valori estremi: 01_base non deve usarli per decidere la soglia.
         val = [per_lunghezza(n, 100 + i, f"va-{i}") for i, n in enumerate([500, 600])]
         test = [
             per_lunghezza(17, 200, "te-soglia"),  # 5 MAD: non allarma (>5, non >=5)
             per_lunghezza(22, 205, "te-bad"),  # 10 MAD: allarma
         ]
-        allarmi = t0.rileva(train, val, test, CONFIG)
+        allarmi = base.rileva(train, val, test, CONFIG)
         self.assertEqual(len(allarmi), 1)
         self.assertEqual(allarmi[0].request_id, "te-bad")
         self.assertEqual(allarmi[0].score, 10.0)  # 10 / MAD(1)
         self.assertEqual(allarmi[0].valori_normali["mediana_lunghezza_uri"], 12)
         self.assertEqual(allarmi[0].valori_normali["mad"], 1)
-        self.assertEqual(allarmi[0].valori_normali["soglia"], 5.0)  # T0_MAD_K
+        self.assertEqual(allarmi[0].valori_normali["soglia"], 5.0)  # BASE_MAD_K
         # La decisione non dipende da val: stesso esito con val vuoto.
-        self.assertEqual(allarmi, t0.rileva(train, [], test, CONFIG))
+        self.assertEqual(allarmi, base.rileva(train, [], test, CONFIG))
 
-class TentativoACarattereTest(unittest.TestCase):
+class CharDistributionCarattereTest(unittest.TestCase):
     """Carattere/parametro più raro registrato per la spiegazione, deterministico."""
 
     def test_carattere_e_parametro_a_maggior_contributo(self) -> None:
@@ -220,49 +222,72 @@ class TentativoACarattereTest(unittest.TestCase):
             evento(indice, "1.1.1.1", "/a", f"tr{indice}", query_pairs=[("q", "aaa")])
             for indice in range(5)
         ]
-        modello = ta.addestra(train, CONFIG)
+        modello = char_distribution.addestra(train, CONFIG)
         anomalo = evento(10, "1.1.1.1", "/a", "te-raro", query_pairs=[("q", "az")])
-        primo = ta._allarme_evento(modello, anomalo, CONFIG)
-        secondo = ta._allarme_evento(modello, anomalo, CONFIG)
+        primo = char_distribution._allarme_evento(modello, anomalo, CONFIG)
+        secondo = char_distribution._allarme_evento(modello, anomalo, CONFIG)
         self.assertEqual(primo.features["carattere_piu_raro"], "z")
         self.assertEqual(primo.features["parametro_piu_raro"], "q")
         self.assertGreater(primo.features["contributo"], 0.0)
         self.assertEqual(primo.features, secondo.features)
         self.assertEqual(primo.score, secondo.score)
 
+    def test_nome_parametro_sconosciuto_aumenta_score(self) -> None:
+        train = [
+            evento(indice, "1.1.1.1", "/a", f"tr{indice}", query_pairs=[("q", "aaa")])
+            for indice in range(5)
+        ]
+        modello = char_distribution.addestra(train, CONFIG)
+        noto = evento(10, "1.1.1.1", "/a", "te-noto", query_pairs=[("q", "aaa")])
+        ignoto = evento(
+            10,
+            "1.1.1.1",
+            "/a",
+            "te-ignoto",
+            query_pairs=[("q", "aaa"), ("probe", "123")],
+        )
+        allarme_noto = char_distribution._allarme_evento(modello, noto, CONFIG)
+        allarme_ignoto = char_distribution._allarme_evento(modello, ignoto, CONFIG)
+        self.assertEqual(allarme_ignoto.features["n_parametri_sconosciuti"], 1)
+        self.assertEqual(allarme_ignoto.features["parametri_sconosciuti"], ["probe"])
+        self.assertGreater(allarme_ignoto.score, allarme_noto.score)
+        self.assertEqual(
+            allarme_ignoto.valori_normali["n_parametri_sconosciuti_max"], 0.0
+        )
+
 
 class RiusoPunteggiTest(unittest.TestCase):
     """Preparazione una volta sola per giro di valutazione, stessi punteggi numerici."""
 
-    def test_caratteri_prepara_una_volta_e_stessi_punteggi(self) -> None:
-        with patch.object(ta, "addestra", wraps=ta.addestra) as spia:
-            punteggi_val, stato = ta.prepara_punteggi(TRAIN, VAL, CONFIG)
-            primo = ta.punteggi_test(stato, TEST, CONFIG)
-            secondo = ta.punteggi_test(stato, TEST, CONFIG)
+    def test_char_distribution_prepara_una_volta_e_stessi_punteggi(self) -> None:
+        with patch.object(char_distribution, "addestra", wraps=char_distribution.addestra) as spia:
+            punteggi_val, stato = char_distribution.prepara_punteggi(TRAIN, VAL, CONFIG)
+            primo = char_distribution.punteggi_test(stato, TEST, CONFIG)
+            secondo = char_distribution.punteggi_test(stato, TEST, CONFIG)
         self.assertEqual(spia.call_count, 1)
         self.assertEqual(primo, secondo)
-        val_diretto, test_diretto = ta.punteggi(TRAIN, VAL, TEST, CONFIG)
+        val_diretto, test_diretto = char_distribution.punteggi(TRAIN, VAL, TEST, CONFIG)
         self.assertEqual(punteggi_val, val_diretto)
         self.assertEqual(primo, test_diretto)
 
-    def test_ibrido_prepara_una_volta_e_stessi_allarmi(self) -> None:
+    def test_hybrid_prepara_una_volta_e_stessi_allarmi(self) -> None:
         with (
-            patch.object(ta, "addestra", wraps=ta.addestra) as addestra_spia,
-            patch.object(ti, "_campioni_val", wraps=ti._campioni_val) as campioni_spia,
+            patch.object(char_distribution, "addestra", wraps=char_distribution.addestra) as addestra_spia,
+            patch.object(hybrid, "_campioni_val", wraps=hybrid._campioni_val) as campioni_spia,
         ):
-            allarmi_val, stato = ti.prepara_punteggi(TRAIN, VAL, CONFIG)
-            primo = ti.punteggi_test(stato, TEST, CONFIG)
-            secondo = ti.punteggi_test(stato, TEST, CONFIG)
+            allarmi_val, stato = hybrid.prepara_punteggi(TRAIN, VAL, CONFIG)
+            primo = hybrid.punteggi_test(stato, TEST, CONFIG)
+            secondo = hybrid.punteggi_test(stato, TEST, CONFIG)
         self.assertEqual(addestra_spia.call_count, 1)
         self.assertEqual(campioni_spia.call_count, 1)
         self.assertEqual(primo, secondo)
-        val_diretto, test_diretto = ti.punteggi(TRAIN, VAL, TEST, CONFIG)
+        val_diretto, test_diretto = hybrid.punteggi(TRAIN, VAL, TEST, CONFIG)
         self.assertEqual(allarmi_val, val_diretto)
         self.assertEqual(primo, test_diretto)
 
 
 class RateCausaleTest(unittest.TestCase):
-    """Rate robusto e causale dell'ibrido: storia per IP, nessun dato futuro."""
+    """Rate robusto e causale di 03_hybrid: storia per IP, nessun dato futuro."""
 
     @staticmethod
     def _eventi(conteggi: list[int], ip: str = "10.0.0.1") -> list[dict[str, Any]]:
@@ -275,7 +300,7 @@ class RateCausaleTest(unittest.TestCase):
 
     def _valori(self, conteggi: list[int], **extra: str) -> dict[str, float]:
         config = dict(CONFIG, **extra)
-        return ti._valori_rate(self._eventi(conteggi), 60, config)
+        return hybrid._valori_rate(self._eventi(conteggi), 60, config)
 
     def test_prima_finestra_warmup_zero(self) -> None:
         valori = self._valori([4])
@@ -315,7 +340,7 @@ class RateCausaleTest(unittest.TestCase):
                         f"sp-{indice}-{posizione}",
                     )
                 )
-        valori_sparsi = ti._valori_rate(sparsi, 60, config)
+        valori_sparsi = hybrid._valori_rate(sparsi, 60, config)
         # Solo le due finestre attive precedenti entrano nella storia: il gap
         # non crea zeri sintetici e il picco vale come nella serie contigua.
         self.assertEqual(contigui["10.0.0.1-2-0"], 2.698)
@@ -324,11 +349,11 @@ class RateCausaleTest(unittest.TestCase):
     def test_determinismo_e_indipendenza_dal_futuro(self) -> None:
         eventi = self._eventi([1, 2, 5, 1, 1])
         config = dict(CONFIG)
-        valori = ti._valori_rate(eventi, 60, config)
-        self.assertEqual(valori, ti._valori_rate(list(reversed(eventi)), 60, config))
+        valori = hybrid._valori_rate(eventi, 60, config)
+        self.assertEqual(valori, hybrid._valori_rate(list(reversed(eventi)), 60, config))
 
         prefisso = [e for e in eventi if e["timestamp_utc"] < BASE + timedelta(seconds=240)]
-        valori_prefisso = ti._valori_rate(prefisso, 60, config)
+        valori_prefisso = hybrid._valori_rate(prefisso, 60, config)
         for request_id, valore in valori_prefisso.items():
             self.assertEqual(valore, valori[request_id])
 
@@ -340,7 +365,7 @@ class RateCausaleTest(unittest.TestCase):
 
 
 class PersistenzaRateTest(unittest.TestCase):
-    """Persistenza K su M finestre attive del rate ibrido: storia causale."""
+    """Persistenza K su M finestre attive del rate di 03_hybrid: storia causale."""
 
     def _voce(
         self, minuto: int, rate: float, ip: str = "10.0.0.1"
@@ -352,7 +377,7 @@ class PersistenzaRateTest(unittest.TestCase):
             "request_id": f"r-{minuto}-{ip}",
         }
         payload = Allarme(
-            tentativo="A",
+            tentativo="02_char_distribution",
             granularita="richiesta",
             timestamp_utc=evento["timestamp_utc"],
             ip=ip,
@@ -378,22 +403,21 @@ class PersistenzaRateTest(unittest.TestCase):
 
     def _config(self, **extra: str) -> dict[str, str]:
         # p(rate=10) = 1/101 < 0.02 = 1 - 98/100.
-        return {**CONFIG, "TA_VAL_PERCENTILE": "98", **extra}
+        return {**CONFIG, "CHAR_DISTRIBUTION_VAL_PERCENTILE": "98", **extra}
 
     def test_raffica_singola_non_supera_persistenza(self) -> None:
         config = self._config()
         voci = [self._voce(0, 0.0), self._voce(1, 0.0), self._voce(2, 10.0)]
-        mappa = ti._p_rate_effettivi(voci, self._campioni(), config)
+        mappa = hybrid._p_rate_effettivi(voci, self._campioni(), config)
         chiave = (BASE + timedelta(seconds=120), "10.0.0.1")
-        grezzo, effettivo, persistente = mappa[chiave]
+        grezzo, persistente = mappa[chiave]
         self.assertAlmostEqual(grezzo, 1.0 / 101.0)
-        self.assertEqual(effettivo, 1.0)
         self.assertFalse(persistente)
 
-        allarmi = ti._fonde_eventi(voci, self._campioni(), config)
+        allarmi = hybrid._candidati_eventi(voci, self._campioni(), config)
         finestra = [a for a in allarmi if a.timestamp_utc == BASE + timedelta(seconds=119)]
         self.assertEqual(len(finestra), 1)
-        self.assertEqual(finestra[0].features["p_rate"], 1.0)
+        self.assertEqual(finestra[0].features["score_rate"], 0.0)
         self.assertAlmostEqual(finestra[0].features["p_rate_grezzo"], 1.0 / 101.0)
         self.assertFalse(finestra[0].features["rate_persistente"])
 
@@ -401,29 +425,32 @@ class PersistenzaRateTest(unittest.TestCase):
         config = self._config()
         # Gap ampio tra finestre attive: non conta come zero sintetico.
         voci = [self._voce(0, 0.0), self._voce(10, 10.0), self._voce(200, 10.0)]
-        mappa = ti._p_rate_effettivi(voci, self._campioni(), config)
+        mappa = hybrid._p_rate_effettivi(voci, self._campioni(), config)
         prima = mappa[(BASE + timedelta(seconds=600), "10.0.0.1")]
         seconda = mappa[(BASE + timedelta(seconds=12000), "10.0.0.1")]
-        self.assertFalse(prima[2])
-        self.assertEqual(prima[1], 1.0)
-        self.assertTrue(seconda[2])
-        self.assertAlmostEqual(seconda[1], 1.0 / 101.0)
+        self.assertFalse(prima[1])
+        self.assertTrue(seconda[1])
+        self.assertAlmostEqual(seconda[0], 1.0 / 101.0)
 
-        allarmi = ti._fonde_eventi(voci, self._campioni(), config)
-        finestra = [a for a in allarmi if a.granularita == "finestra"][-1]
-        self.assertEqual(finestra.features["p_rate"], seconda[1])
+        allarmi = hybrid._candidati_eventi(voci, self._campioni(), config)
+        finestra = [
+            a
+            for a in allarmi
+            if a.granularita == "finestra" and a.features["componente"] == "rate"
+        ][-1]
+        self.assertAlmostEqual(finestra.features["p_rate_grezzo"], seconda[0])
+        self.assertEqual(finestra.features["score_rate"], 10.0)
         self.assertTrue(finestra.features["rate_persistente"])
         self.assertEqual(finestra.features["componente"], "rate")
 
     def test_k1_m1_disattiva_persistenza(self) -> None:
         config = self._config(RATE_PERSISTENCE_K="1", RATE_PERSISTENCE_M="1")
         voci = [self._voce(0, 0.0), self._voce(1, 0.0), self._voce(2, 10.0)]
-        mappa = ti._p_rate_effettivi(voci, self._campioni(), config)
-        grezzo, effettivo, persistente = mappa[
+        mappa = hybrid._p_rate_effettivi(voci, self._campioni(), config)
+        grezzo, persistente = mappa[
             (BASE + timedelta(seconds=120), "10.0.0.1")
         ]
         self.assertAlmostEqual(grezzo, 1.0 / 101.0)
-        self.assertAlmostEqual(effettivo, grezzo)
         self.assertTrue(persistente)
 
     def test_validazione_parametri(self) -> None:
@@ -435,7 +462,7 @@ class PersistenzaRateTest(unittest.TestCase):
             {"RATE_PERSISTENCE_M": "x"},
         ):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
-                ti._p_rate_effettivi([], campioni, self._config(**extra))
+                hybrid._p_rate_effettivi([], campioni, self._config(**extra))
 
     def test_causalita_e_determinismo(self) -> None:
         config = self._config()
@@ -447,16 +474,16 @@ class PersistenzaRateTest(unittest.TestCase):
             self._voce(3, 10.0, "B"),
             self._voce(4, 10.0, "A"),
         ]
-        riferimento = ti._p_rate_effettivi(voci, campioni, config)
+        riferimento = hybrid._p_rate_effettivi(voci, campioni, config)
         self.assertEqual(
-            riferimento, ti._p_rate_effettivi(list(reversed(voci)), campioni, config)
+            riferimento, hybrid._p_rate_effettivi(list(reversed(voci)), campioni, config)
         )
         prefisso = [
             voce
             for voce in voci
             if voce["finestra"][0] <= BASE + timedelta(seconds=180)
         ]
-        mappa_prefisso = ti._p_rate_effettivi(prefisso, campioni, config)
+        mappa_prefisso = hybrid._p_rate_effettivi(prefisso, campioni, config)
         for chiave, valori in mappa_prefisso.items():
             self.assertEqual(valori, riferimento[chiave])
 

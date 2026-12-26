@@ -11,6 +11,16 @@ from .compatibilita import scegli_vincitore
 from .dati import ORDINE_DIFFICOLTA, RILEVATORI_MATRICE
 
 
+def _formatta_soglie(punto: dict[str, Any]) -> str:
+    """Soglia singola o elenco ordinato `componente=soglia` per 03_hybrid."""
+    if "soglie" in punto:
+        return ", ".join(
+            f"{nome}={formatta_metrica(float(valore))}"
+            for nome, valore in sorted(punto["soglie"].items())
+        )
+    return formatta_metrica(float(punto["soglia"]))
+
+
 def _leggi_falsi_incidenti(metriche: dict[str, Any]) -> str:
     """Affianca al tasso la lettura umana: un falso incidente ogni N minuti."""
     valore = formatta_metrica(float(metriche["falsi_incidenti_ora"]))
@@ -86,7 +96,10 @@ def scrivi_tabella_valutazione(
             if punto["tipo"] == "calibrato_su_val"
             else punto["tipo"]
         )
-        descrizione = f"{tipo_visualizzato} soglia={formatta_metrica(float(punto['soglia']))}"
+        if "soglie" in punto:
+            descrizione = f"{tipo_visualizzato} soglie=({_formatta_soglie(punto)})"
+        else:
+            descrizione = f"{tipo_visualizzato} soglia={_formatta_soglie(punto)}"
         if punto["tipo"] == "regola_fissa":
             descrizione = (
                 f"regola fissa soglia={formatta_metrica(float(punto['soglia']))}"
@@ -244,7 +257,7 @@ def scrivi_tabella_confronto(
             )
             righe.append(
                 f"| {nome} | {percentile} | "
-                f"{formatta_metrica(float(punto['soglia']))} | "
+                f"{_formatta_soglie(punto)} | "
                 f"{formatta_metrica(float(punto['falsi_incidenti_ora']))} | "
                 + " | ".join(
                     formatta_metrica(float(tier.get(t, 0.0))) for t in ORDINE_DIFFICOLTA

@@ -2,7 +2,7 @@
 
 Archivio di sicurezza richiesto il 2026-12-24. I Tentativi B e C sono stati
 rimossi dal progetto attivo perché non fanno parte della terna finale
-T0/A/ibrido e i loro vecchi numeri non erano più rigenerabili dalla
+01_base/02_char_distribution/03_hybrid e i loro vecchi numeri non erano più rigenerabili dalla
 valutazione. Le informazioni restano qui nel caso si decidesse di
 reintrodurli. Stato del codice prima della rimozione: commit `4051a3b`.
 
@@ -44,7 +44,7 @@ reintrodurli. Stato del codice prima della rimozione: commit `4051a3b`.
   di realismo, discusso e documentato nel log storico.
 - **File**: `src/tentativo_c_sequenze.py` (eliminato); la funzione necessaria
   `apprendi_flusso` è stata spostata in `src/progressione.py` per il solo
-  componente di progressione dell'ibrido.
+  componente di progressione di 03_hybrid.
 - **Parametri storici**: `TC_VAL_PERCENTILE=99.5`, `WINDOW_SIZE_SEC=60`; la
   progressione usa `C_ORDER_SUPPORT`, `C_ORDER_TOLERANCE`,
   `C_ORDER_MIN_INTERIOR` (rinominati in chiavi neutre dopo la rimozione).
@@ -52,7 +52,7 @@ reintrodurli. Stato del codice prima della rimozione: commit `4051a3b`.
   - campagna realistica con path noti: C ufficiale passava da 0 falsi
     allarmi/ora e recall 1,0 (whitelist) a circa 4,14 falsi allarmi/ora e
     recall 0,269 nella variante realistica;
-  - `C-progressione`, oggi componente dell'ibrido: circa 0 falsi allarmi/ora
+  - `C-progressione`, oggi componente di 03_hybrid: circa 0 falsi allarmi/ora
     e recall 1,0 su campagna realistica e path nuovi, costo di calcolo
     indicativo ~0,035 s (valori storici da `docs/log_fasi.md`, non
     rigenerabili dalla valutazione attuale);
@@ -64,10 +64,10 @@ reintrodurli. Stato del codice prima della rimozione: commit `4051a3b`.
 
 ## Contesto di rimozione
 
-- La terna ufficiale è **T0, A, ibrido**; B e C erano controprove/ablazioni
+- La terna ufficiale è **01_base, 02_char_distribution, 03_hybrid**; B e C erano controprove/ablazioni
   storiche fuori dalla matrice primaria.
 - `C-progressione` non è un tentativo separato nella terna: è il componente
-  di progressione dell'ibrido e resta nel codice in `src/progressione.py`.
+  di progressione di 03_hybrid e resta nel codice in `src/esperimento/rilevatori/progressione.py`.
 - Le fonti e le voci di glossario relative a B, C, Isolation Forest e modello
   opaco sono state rimosse dai documenti attivi e conservate qui.
 - Per recuperare il codice storico completo:

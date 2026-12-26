@@ -10,12 +10,18 @@ from __future__ import annotations
 
 DEFAULTS: dict[str, str] = {
     # Rilevatori attivi e progressione: soglie di calibrazione e parametri.
-    "T0_MAD_K": "5.0",
-    "T0_VAL_PERCENTILE": "99.5",
-    "TA_SMOOTHING_ALPHA": "1e-3",
-    "TA_VAL_PERCENTILE": "99.5",
+    "BASE_MAD_K": "5.0",
+    "BASE_VAL_PERCENTILE": "99.5",
+    "CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-3",
+    "CHAR_DISTRIBUTION_VAL_PERCENTILE": "99.5",
     "PROGRESSIONE_VAL_PERCENTILE": "99.5",
-    "PROGRESSIONE_MIN_INTERIOR": "2",
+    # Un solo path interno basta a uscire dall'ingresso: nel traffico normale
+    # vario richiedere due path interni teneva gli IP in ingresso per minuti
+    # (es. un unico /favicon.ico), producendo una coda che non generalizza.
+    "PROGRESSIONE_MIN_INTERIOR": "1",
+    # Una pausa più lunga di questa (5 minuti, ben oltre le attese del traffico
+    # Locust) separa due sessioni e azzera lo stato d'ingresso dell'IP.
+    "PROGRESSIONE_SESSION_GAP_SEC": "300",
     "WINDOW_SIZE_SEC": "60",
     "RATE_HISTORY_WINDOWS": "12",
     "RATE_PERSISTENCE_K": "2",
@@ -23,8 +29,8 @@ DEFAULTS: dict[str, str] = {
     "MAX_URL_DECODE_PASSES": "2",
     "SCORE_DECIMAL_PLACES": "4",
     # Sweep dei parametri: elenchi separati da virgola.
-    "SWEEP_T0_MAD_K": "3,4,5,6,8",
-    "SWEEP_TA_SMOOTHING_ALPHA": "1e-4,5e-4,1e-3,5e-3,1e-2",
+    "SWEEP_BASE_MAD_K": "3,4,5,6,8",
+    "SWEEP_CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-4,5e-4,1e-3,5e-3,1e-2",
     # Elusione: passi di deriva e fattore di crescita.
     "ELUSIONE_DRIFT_STEPS": "10",
     "ELUSIONE_STEP_MULTIPLIER": "1.15",

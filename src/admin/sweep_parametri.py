@@ -8,15 +8,18 @@ from types import ModuleType
 from typing import Any
 
 from src.esperimento import dataset
-from src.esperimento.rilevatori import caratteri, lunghezza
+from src.esperimento.rilevatori import (
+    rilevatore_01_base,
+    rilevatore_02_char_distribution,
+)
 from src.esperimento.valutazione.compatibilita import valuta
 
 RigaSweep = tuple[str, str, float, float]
 
 # Una coppia per parametro dei rilevatori attivi.
 COPPIE_SWEEP: tuple[tuple[ModuleType, str], ...] = (
-    (lunghezza, "T0_MAD_K"),
-    (caratteri, "TA_SMOOTHING_ALPHA"),
+    (rilevatore_01_base, "BASE_MAD_K"),
+    (rilevatore_02_char_distribution, "CHAR_DISTRIBUTION_SMOOTHING_ALPHA"),
 )
 
 

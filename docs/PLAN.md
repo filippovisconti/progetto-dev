@@ -50,7 +50,7 @@ Il gruppo:
 
 7. riproduce tutto con `docker build` e `docker run`.
 
-**Esperimento finale (D25–D29).** Tre rilevatori — T0 scarso, A medio, ibrido ottimo — su attacchi facili, medi e difficili, con un banco di prova realistico (pool IP unico, storia benigna, attribuzione per-richiesta) e un protocollo pre-registrato. La tesi: l'ottimo non è quello che vince sui facili, è quello che degrada meno sui difficili.
+**Esperimento finale (D25–D29).** Tre rilevatori — 01_base scarso, 02_char_distribution medio, 03_hybrid ottimo — su attacchi facili, medi e difficili, con un banco di prova realistico (pool IP unico, storia benigna, attribuzione per-richiesta) e un protocollo pre-registrato. La tesi: l'ottimo non è quello che vince sui facili, è quello che degrada meno sui difficili.
 
 Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D ARIMA, attacchi elusivi, OWASP CRS, percorsi di navigazione, ZAP) restano in standby finché il nucleo non è completo.
 
@@ -106,17 +106,17 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D22 | Scelta del modello | La scelta avviene sul test (unico insieme con attacchi), dichiarata nei limiti. Falsi allarmi/ora = allarmi falsi per ora di traffico normale (per richiesta nei modelli per richiesta, per finestra e IP nei componenti a finestra). Tra i rilevatori con falsi allarmi/ora ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto; spareggio su ritardo minore, poi spiegabilità; se nessuno rientra nel budget vince il falsi allarmi/ora più basso. `valutazione.py` emette le colonne `entro_budget` e `vincitore`. La metrica primaria è ridefinita in D28 (incidenti); FA/ora resta una colonna secondaria. |
 
-| D23 | Esperimento di elusione (estensione facoltativa) | In standby finché il nucleo non è completo. Quando ripreso: `elusione.py` rigioca il log di validazione (solo normale) e inietta a ogni passo un numero crescente di richieste d'attacco con URI lungo, scalate da `ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi; confronta soglia media e mediana sulla lunghezza URI del Tentativo 0 ricalcolate su finestra scorrevole, senza nuove run Docker. |
+| D23 | Esperimento di elusione (estensione facoltativa) | In standby finché il nucleo non è completo. Quando ripreso: `elusione.py` rigioca il log di validazione (solo normale) e inietta a ogni passo un numero crescente di richieste d'attacco con URI lungo, scalate da `ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi; confronta soglia media e mediana sulla lunghezza URI del rilevatore 01_base ricalcolate su finestra scorrevole, senza nuove run Docker. |
 
 | D24 | Orchestrazione della run di test | `01_genera_traffico.sh test` possiede la finestra: avvia Locust, lancia `02_attacchi.sh` dopo `ATTACK_START_DELAY_*` misurato da `start_run_utc` e ferma tutto alla fine. |
 
-| D25 | Esperimento finale 3×3 | Tre rilevatori nella matrice principale: T0 (scarso), A (medio), ibrido (ottimo). Quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà (facile/media/difficile), 2–3 episodi per cella per run. Le 24 challenge Juice Shop sono un'appendice hard, fuori dalla matrice. |
+| D25 | Esperimento finale 3×3 | Tre rilevatori nella matrice principale: 01_base (scarso), 02_char_distribution (medio), 03_hybrid (ottimo). Quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà (facile/media/difficile), 2–3 episodi per cella per run. Le 24 challenge Juice Shop sono un'appendice hard, fuori dalla matrice. |
 
 | D26 | Pool IP unico e realismo | Un solo pool `IP_POOL_CIDR=10.55.0.0/16` (circa 65k indirizzi); normali e attaccanti scelgono dallo stesso pool. Niente `ATTACKER_IP_PREFIX` nella valutazione. Gli IP d'attacco hanno storia benigna: facili/medi con una sequenza normale generata dalla campagna, difficili su un IP Locust con traffico normale in parallelo. La storia benigna usa gli stessi endpoint del traffico Locust; la run `dev` verifica che non produca allarmi. L'IP resta solo chiave di raggruppamento: nessuna feature è l'IP, il pool o la sua novità. `VERIFY_IP` è fuori dal pool (`192.0.2.10`, TEST-NET-1). |
 
 | D27 | Attribuzione per-richiesta | Ogni episodio forza un `User-Agent` univoco (`cyberai-attack/<id>`) su tutti gli strumenti e sulle richieste Python; `campagna.py` scrive `registro_richieste_<run>.csv` (timestamp, IP, metodo, path, UA). Solo `valutazione.py` legge registro attacchi e registro richieste; i rilevatori non usano UA né registri. L'attribuzione strict richiede che l'allarme cada su una richiesta d'attacco; il matching per finestra resta secondario. |
 
-| D28 | Metrica a incidenti | Un incidente è un gruppo massimale di allarmi sullo stesso IP con distanza ≤ `INCIDENT_GAP_SEC` (default 300s in `src/esperimento/impostazioni.py`). Incidente vero se contiene almeno una richiesta d'attacco; altrimenti falso. Il recall conta un attacco come rilevato appena un allarme lo copre (richiesta puntuale o sovrapposizione di finestra); gli incidenti servono solo a contare i falsi allarmi. Metrica primaria: recall per episodio a un budget comune di falsi incidenti/ora, più curva recall–falsi incidenti/ora per tier. Secondarie: falsi incidenti/ora (con intervallo medio tra falsi incidenti, «un falso incidente ogni N minuti»), precision a livello di incidente, falsi allarmi per 1000 richieste normali, precision a livello di allarme, ritardo; accanto al recall degli episodi sono riportati i mancati rilevamenti (episodi non rilevati / totale). FA/ora resta come colonna di continuità con D22 ma non decide il vincitore. I componenti a finestra (progressione e rate) emettono un solo allarme per finestra/IP; il payload resta per richiesta. CI bootstrap appaiati sugli episodi, seed e resample di default in `src/esperimento/impostazioni.py`. |
+| D28 | Metrica a incidenti | Un incidente è un gruppo massimale di allarmi sullo stesso IP con distanza ≤ `INCIDENT_GAP_SEC` (default 300s in `src/esperimento/impostazioni.py`). Incidente vero se contiene almeno una richiesta d'attacco; altrimenti falso. Il recall conta un attacco come rilevato appena un allarme lo copre (richiesta puntuale o sovrapposizione di finestra); gli incidenti servono solo a contare i falsi allarmi. Metrica primaria: recall per episodio a un budget comune di falsi incidenti/ora, più curva recall–falsi incidenti/ora per tier. Secondarie: falsi incidenti/ora (con intervallo medio tra falsi incidenti, «un falso incidente ogni N minuti»), precision a livello di incidente, falsi allarmi per 1000 richieste normali, precision a livello di allarme, ritardo; accanto al recall degli episodi sono riportati i mancati rilevamenti (episodi non rilevati / totale). FA/ora resta come colonna di continuità con D22 ma non decide il vincitore. I componenti a finestra (progressione, rate ed enumerazione) emettono un solo allarme per finestra/IP; il payload resta per richiesta. CI bootstrap appaiati sugli episodi, seed e resample di default in `src/esperimento/impostazioni.py`. |
 
 | D29 | Run plan e congelamento dati | `train` 90m (seed 101), `val` 180m (seed 202), `test` 75m × 3 (seed 303/304/305), `challenge` 15m (seed 306), 30 utenti Locust, run `dev` ≤10m. Dataset congelato entro il 2026-12-22 alle 18:00; dopo si lavorano solo rilevatori, soglie e metriche. Il valutatore non rigenera il traffico: scarica il dataset e lancia `scripts/04_rigenera.sh`. |
 
@@ -178,7 +178,7 @@ Una sola build. Niente `docker buildx build --platform linux/amd64,linux/arm64`.
 
 | A2 | Verifica di `$request_body` | **Chiusa → T1.4 PASS.** Contro Juice Shop reale, 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; risposta 413 dal backend ma body loggato). Non serve `njs`: `$request_body` basta. | Agente, in T1.4 | Chiusa |
 
-| A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con T0, A e ibrido. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quarto rilevatore da confrontare. | Gruppo | Chiusa |
+| A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con 01_base, 02_char_distribution e 03_hybrid. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quarto rilevatore da confrontare. | Gruppo | Chiusa |
 
 | A4 | Durata run di addestramento e test | **Chiusa → D5/D29.** `train` 90m, `val` 180m, `test` 75m × 3, `challenge` 15m; `dev` ≤10m. | Gruppo | Chiusa |
 
@@ -238,10 +238,11 @@ progetto/
 │   │   ├── elusione.py        estensione sperimentale di elusione
 │   │   ├── rilevatori/
 │   │   │   ├── comuni.py      Allarme, calibrazione, p-value, tasso deviante
-│   │   │   ├── lunghezza.py   T0: lunghezza URI con mediana/MAD
-│   │   │   ├── caratteri.py   A: distribuzione dei caratteri per parametro
-│   │   │   ├── progressione.py progressione delle sessioni
-│   │   │   └── ibrido.py      payload + progressione + rate, fusione min-p
+│   │   │   ├── rilevatore_01_base.py  01_base: lunghezza URI con mediana/MAD
+│   │   │   ├── rilevatore_02_char_distribution.py  02_char_distribution: distribuzione dei caratteri per parametro
+│   │   │   ├── progressione.py componente a finestra del flusso
+│   │   │   ├── enumerazione.py componente a finestra di path/template
+│   │   │   └── rilevatore_03_hybrid.py  03_hybrid: quattro componenti, soglie per componente e unione OR
 │   │   ├── valutazione/       caricamento, incidenti, metriche, bootstrap, tabelle
 │   │   ├── attacchi/          campagna, varianti, challenge, strumenti CLI
 │   │   └── traffico/          profili Locust e traffico normale
@@ -407,7 +408,7 @@ CMD ["python", "/opt/campagna/campagna.py"]
 - T4.2 Le finestre temporali si ricavano dai log con `src/esperimento/dataset.py`. La stessa funzione serve a tutti i tentativi e applica questa pipeline deterministica:
   1. **Sanificazione raw (prima di `json.loads`):** lettura UTF-8 con `errors="replace"`; conversione delle sequenze `\xNN` generate da Nginx per byte binari/non-UTF8 in escape JSON validi (`r'(?<!\\)\\x([0-9a-fA-F]{2})'` → `r'\\u00\1'`). Eventuali righe ancora illeggibili non si scartano in silenzio ma incrementano il contatore `righe_malformate`, stampato a log e riportato in relazione.
   2. **Normalizzazione e tipizzazione:** parse rigoroso del timestamp in UTC con controllo di monotonicità; normalizzazione di eventuali prefissi IPv4-mapped (`::ffff:10.0.1.10` → `10.0.1.10`); cast sicuro di `status`, `bytes_sent` (`int`) e `request_time` (`float`). `user_agent` e `ip` sono conservati come metadati **non-feature** (solo per chiave di raggruppamento, valutazione e spiegazione).
-  3. **Parsing URI e body:** separazione path/query con `urlsplit` (mantenendo `raw_uri`); URL-decoding controllato (1–2 passaggi) con conteggio dei byte percent-encoded; troncamento coerente con `MAX_BODY_LOG_BYTES` e flag booleano `body_truncated`; estrazione coppie chiave-valore da query string e body JSON/form per il Tentativo A.
+  3. **Parsing URI e body:** separazione path/query con `urlsplit` (mantenendo `raw_uri`); URL-decoding controllato (1–2 passaggi) con conteggio dei byte percent-encoded; troncamento coerente con `MAX_BODY_LOG_BYTES` e flag booleano `body_truncated`; estrazione coppie chiave-valore da query string e body JSON/form per 02_char_distribution.
   4. **Filtri temporali e ordinamento:** scarto del prefisso `timestamp < start_run_utc + WARMUP_DURATION` (`start_run_utc` dal manifest `results/run_<run>.json`, D16); deduplica esatta su `$request_id`; ordinamento deterministico per `(timestamp_utc, request_id)` prima della costruzione delle finestre da 60 secondi.
 
 
@@ -426,23 +427,23 @@ CMD ["python", "/opt/campagna/campagna.py"]
 - Lo scaler si adatta solo sul training. Sul test si applica la stessa trasformazione.
 - **Esclusione metadati:** `ip` grezzo e `user_agent` non entrano mai come feature nei modelli; l'IP serve solo come chiave di raggruppamento per i componenti a finestra e in fase di valutazione/spiegazione.
 - **Matching per singolo episodio (D27/D28):** ogni episodio forza un `User-Agent` univoco `cyberai-attack/<run>/<id_episodio>` su tutti gli strumenti e sulle richieste Python; per gli strumenti CLI un intercettore locale normalizza `User-Agent` e `X-Forwarded-For` prima di inoltrare verso Nginx. `campagna.py` scrive `data/registro_attacchi_<run>.csv` (episodi) e `data/registro_richieste_<run>.csv` (timestamp, IP, metodo, path, `User-Agent`) con una riga per ogni richiesta d'attacco, senza righe di fallback. Solo `valutazione.py` legge i registri; i rilevatori non usano `User-Agent` né registri. Il matching è per singolo episodio e per richiesta:
-  - **Tutti i tentativi (per richiesta o per finestra):** un allarme rileva `e` se copre almeno una richiesta d'attacco dell'episodio `e` (stesso IP di `e` per la richiesta o dentro la finestra): puntuale per T0/A/payload, sovrapposizione di finestra per progressione/rate. Una richiesta è d'attacco se il suo `User-Agent` è quello dell'episodio; il registro richieste deve essere coerente con il log e serve come verifica di attribuzione, non introduce righe segnaposto. Nel matching per richiesta si usa il `request_id` del log; non si accetta la sola uguaglianza del timestamp. Niente prefisso `ATTACKER_IP_PREFIX`: l'IP è solo chiave di raggruppamento, mai feature.
+  - **Tutti i tentativi (per richiesta o per finestra):** un allarme rileva `e` se copre almeno una richiesta d'attacco dell'episodio `e` (stesso IP di `e` per la richiesta o dentro la finestra): puntuale per 01_base/02_char_distribution/payload, sovrapposizione di finestra per progressione/rate/enumerazione. Una richiesta è d'attacco se il suo `User-Agent` è quello dell'episodio; il registro richieste deve essere coerente con il log e serve come verifica di attribuzione, non introduce righe segnaposto. Nel matching per richiesta si usa il `request_id` del log; non si accetta la sola uguaglianza del timestamp. Niente prefisso `ATTACKER_IP_PREFIX`: l'IP è solo chiave di raggruppamento, mai feature.
   - **Ritardo di rilevamento:** per ogni episodio rilevato, `ritardo = primo_allarme - inizio_utc` (usando `timestamp_utc` per richiesta e `finestra_end` per finestra).
   - **Incidenti e falsi allarmi:** un incidente è un gruppo massimale di allarmi dello stesso IP con distanza ≤ `INCIDENT_GAP_SEC`; è vero se contiene almeno una richiesta d'attacco, altrimenti è un falso incidente. Falsi incidenti/ora è la metrica primaria di budget; falsi allarmi/ora resta una colonna secondaria di continuità con D22.
   - **Definizione degli IP:** normali e attaccanti scelgono dallo stesso `IP_POOL_CIDR`; nessun filtro per prefisso.
 - **Determinismo e stabilità numerica tra PC diversi:**
-  - T0 e A non usano casualità interna; l'ibrido usa p-value empirici deterministici.
+  - 01_base e 02_char_distribution non usano casualità interna; 03_hybrid usa p-value empirici deterministici.
   - Vietato iterare su `set` non ordinati o fare `groupby` senza ordinamento deterministico esplicito prima del `fit` e dello `scoring`.
   - Micro-differenze in virgola mobile dovute a istruzioni SIMD diverse (es. AVX2 vs AVX-512, ordine di $10^{-15}$) sono gestite fissando il numero di decimali in fase di esportazione delle tabelle (2–4 cifre) e una regola deterministica di spareggio sulle soglie.
   - Il **costo di calcolo in secondi** (`T6.3`) dipende dalla CPU fisica (e dall'emulazione su macOS arm64): va riportato nella tabella di confronto, ma **escluso** dal controllo di uguaglianza esatta tra macchine diverse.
 
 **Tentativi.**
 
-- **Tentativo 0, base.** Soglia MAD (scarto assoluto mediano) sulla lunghezza della URI. Regola: anomalo se più di circa 5 MAD dalla mediana. Serve a capire se i modelli successivi aggiungono qualcosa. Un confronto con il percentile del normale resta nella tabella.
+- **01_base, base.** Soglia MAD (scarto assoluto mediano) sulla lunghezza della URI. Regola: anomalo se più di circa 5 MAD dalla mediana. Serve a capire se i modelli successivi aggiungono qualcosa. Un confronto con il percentile del normale resta nella tabella.
 
-- **Tentativo A, modello di caratteri per parametro.** Ispirato a Kruegel e Vigna (2003). Per ogni parametro si impara la distribuzione dei caratteri sul normale. Il punteggio è la log-verosimiglianza negativa.
+- **02_char_distribution, modello di caratteri per parametro.** Ispirato a Kruegel e Vigna (2003). Per ogni parametro si impara la distribuzione dei caratteri sul normale; un nome di parametro mai visto in train paga una volta un costo token con la stessa smoothing. Il punteggio è la log-verosimiglianza negativa.
 
-- **Progressione delle sessioni e tasso deviante.** La progressione impara dal training gli endpoint d'ingresso e i path interni; misura quanto una sessione resti in ingresso senza raggiungere gli endpoint attesi. Il tasso confronta il conteggio di richieste di una finestra con la storia precedente dello stesso IP. Entrambi sono componenti a finestra dell'ibrido.
+- **Progressione delle sessioni e tasso deviante.** La progressione impara dal training gli endpoint d'ingresso e i path interni; misura quanto una sessione resti in ingresso senza raggiungere gli endpoint attesi. Il tasso confronta il conteggio di richieste di una finestra con la storia precedente dello stesso IP. Entrambi sono componenti a finestra di 03_hybrid.
 
 **Scelta finale.** Dalla tabella di confronto, con la regola di D22: tra i rilevatori con falsi allarmi ≤ `MAX_FA_PER_HOUR` vince il recall per episodio più alto, spareggio su ritardo minore e poi spiegabilità. Il gruppo sceglie in base ai numeri, non alla preferenza per un approccio.
 
@@ -450,13 +451,15 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 **Estensione grafici (approvata).** `src/admin/sweep_parametri.py` (CLI `python3 -m src.comandi.sweep_parametri`) varia un parametro alla volta (griglie `SWEEP_*` in `src/esperimento/impostazioni.py`) su `train`/`val`/`test` fissi e scrive in `results/` un CSV e un PNG per coppia modulo/parametro, con falsi allarmi/ora e recall per episodio. `matplotlib==3.11.2` entra nei requirements; il tag temporaneo `cyberai-grafici:local` serve solo a non disturbare la run in corso e va rimosso a lavoro finito. Il nucleo di `src/esperimento/valutazione/metriche.py` (metriche D22) è anticipato dalla Fase 6 per evitare di duplicare il calcolo: la tabella di confronto resta della Fase 6.
 
-**Sequenza e progressione del flusso (componente dell'ibrido).** Dal training si apprendono gli endpoint d'ingresso (primo path di ogni sessione) e i path interni; la sessione esce dalla fase d'ingresso dopo `PROGRESSIONE_MIN_INTERIOR` path interni distinti; lo score è il tempo trascorso in ingresso, soglia su validazione. La finestra temporale aggrega richieste dello stesso IP. La spiegazione completa è in `docs/relazione.md`.
+**Sequenza e progressione del flusso (componente di 03_hybrid).** Dal training si apprendono gli endpoint d'ingresso (path visti esclusivamente come primo evento di un IP) e i path interni; la sessione esce dalla fase d'ingresso al primo path interno distinto (`PROGRESSIONE_MIN_INTERIOR=1`). Lo stato si azzera dopo un'inattività più lunga di `PROGRESSIONE_SESSION_GAP_SEC` (300 s) e lo score è il tempo della striscia d'ingresso corrente, con soglia calibrata su validazione. La finestra temporale aggrega richieste dello stesso IP. La spiegazione completa è in `docs/relazione.md`.
 
-**Tasso deviante e migliorie ispirate al laboratorio.** Il rate usa mediana e MAD causali delle ultime `RATE_HISTORY_WINDOWS` finestre attive espresse come modified z (`0.6745 * scarto / scala`), con soglia operativa dal percentile di validazione (il `3.5` classico resta riferimento); la persistenza pre-registrata `RATE_PERSISTENCE_K=2`/`RATE_PERSISTENCE_M=3` ammette il p-value del rate solo se almeno 2 delle ultime 3 finestre attive dell'IP sono anomale sotto alpha, altrimenti il rate non contribuisce alla fusione min-p. Spiegazioni con componente dominante esplicito e sezione top 3 allarmi per punteggio; normalizzazioni e statistiche apprese solo dal training. Fonti: Chio e Freeman (2018), cap. 3; `ch03-lab` (`01_ids_heuristics.py`, `02_statistical_metrics.py`, `03_arima_forecasting.py`, `05_nn_forecast_anomaly.py`, `cpu_windows.py`).
+**Enumerazione di path e template (componente di 03_hybrid).** Componente a finestra per IDOR, verb tampering e scanning: normalizza i segmenti numerici dei path con `{n}` e per ogni (finestra, IP) somma il massimo numero di path distinti sullo stesso template e il numero di template mai visti in training. Un solo allarme per finestra/IP; nessun uso di stato HTTP, IP o user-agent come feature; soglia calibrata su validazione.
+
+**Tasso deviante e migliorie ispirate al laboratorio.** Il rate usa mediana e MAD causali delle ultime `RATE_HISTORY_WINDOWS` finestre attive espresse come modified z (`0.6745 * scarto / scala`), con soglia operativa calibrata su validazione (il `3.5` classico resta riferimento); la persistenza pre-registrata `RATE_PERSISTENCE_K=2`/`RATE_PERSISTENCE_M=3` usa il p-value empirico grezzo e ammette il punteggio del rate solo se almeno 2 delle ultime 3 finestre attive dell'IP sono anomale, altrimenti il suo punteggio è zero. Ogni componente di 03_hybrid ha una soglia empirica propria, con il budget di falsi incidenti/ora ripartito in parti uguali e verifica sull'unione; spiegazioni con componente dominante esplicito e sezione top 3 allarmi per punteggio; normalizzazioni e statistiche apprese solo dal training. Fonti: Chio e Freeman (2018), cap. 3; `ch03-lab` (`01_ids_heuristics.py`, `02_statistical_metrics.py`, `03_arima_forecasting.py`, `05_nn_forecast_anomaly.py`, `cpu_windows.py`).
 
 **Challenge OWASP Juice Shop nella campagna.** `src/esperimento/attacchi/challenges.py` esegue 24 soluzioni server-side della guida ufficiale in quattro gruppi (`config`, `access`, `auth`, `injection`), integrati come episodi in testa ad `ATTACKS`; timeout da `CHALLENGE_TIMEOUT_SEC`. Solo richieste verso `nginx` interno, senza redirect. Nella run `challenge` le ripetizioni sono distribuite nella finestra utile.
 
-**Esperimento finale 3×3 (D25–D29).** La matrice principale confronta tre rilevatori: **T0** (scarso, una statistica), **A** (medio, payload per richiesta), **ibrido** (ottimo, payload + progressione + tasso, fusione min-p con correzione di Bonferroni). Il banco di prova ha quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà:
+**Esperimento finale 3×3 (D25–D29).** La matrice principale confronta tre rilevatori: **01_base** (scarso, una statistica), **02_char_distribution** (medio, payload per richiesta), **03_hybrid** (ottimo, payload + progressione + tasso + enumerazione, soglie per componente con budget ripartito e unione OR). Il banco di prova ha quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà:
 
 | | Facile | Media | Difficile |
 |---|---|---|---|
@@ -505,7 +508,7 @@ Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella 
 
 - T7b.1 `src/esperimento/elusione.py` rigioca il log di validazione (solo normale) e a ogni passo inietta un numero crescente di richieste d'attacco con URI lungo (`ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi), senza nuove run Docker (D23).
 
-- T7b.2 Confronto tra soglia basata sulla media e soglia basata sulla mediana sulla statistica del Tentativo 0 (lunghezza URI), ricalcolate su finestra scorrevole: la media si sposta, la mediana no.
+- T7b.2 Confronto tra soglia basata sulla media e soglia basata sulla mediana sulla statistica di 01_base (lunghezza URI), ricalcolate su finestra scorrevole: la media si sposta, la mediana no.
 
 - T7b.3 Risultato nella relazione, sezione dedicata.
 
@@ -529,7 +532,7 @@ Questa fase è un'estensione facoltativa: resta in standby finché il nucleo non
 
   1. `scarica_dati.py`;
 
-  2. addestramento dei tre rilevatori principali (T0, A, ibrido);
+  2. addestramento dei tre rilevatori principali (01_base, 02_char_distribution, 03_hybrid);
 
   3. valutazione a incidenti e tabelle;
 

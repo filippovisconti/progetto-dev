@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tentativo A: distribuzione dei caratteri per parametro (Kruegel & Vigna)."""
+"""02_char_distribution: distribuzione dei caratteri per parametro (Kruegel & Vigna)."""
 from __future__ import annotations
 
 import math
@@ -18,19 +18,29 @@ from src.esperimento.rilevatori.comuni import (
 
 def addestra(train: list[dict[str, Any]], config: dict[str, str]) -> dict[str, Any]:
     """Stima da train (e solo da train) la distribuzione dei caratteri per parametro."""
-    alpha = float(config["TA_SMOOTHING_ALPHA"])
+    alpha = float(config["CHAR_DISTRIBUTION_SMOOTHING_ALPHA"])
     # Impariamo solo da train: per parametro conta i caratteri dei suoi valori.
     conteggi: dict[str, Counter[str]] = defaultdict(Counter)
     globali: Counter[str] = Counter()
+    nomi: set[str] = set()
+    totale_nomi = 0
     for evento in ordina_eventi(train):
         for chiave, valore in parametri_evento(evento):
             conteggi[chiave].update(valore)
             globali.update(valore)
+            nomi.add(chiave)
+            totale_nomi += 1
 
     # Il bucket extra (+1) dà probabilità non nulla ai caratteri mai visti:
     # evita log(0) senza soglie inventate. La distribuzione globale copre i
     # parametri nuovi, che altrimenti riceverebbero uno score zero e sfuggirebbero.
     denom_globali = sum(globali.values()) + alpha * (len(globali) + 1)
+    # Anche un nome di parametro mai visto è un token raro: stessa smoothing
+    # alpha con bucket +1, così il costo non è una soglia arbitraria.
+    denom_nomi = totale_nomi + alpha * (len(nomi) + 1)
+    costo_nome_sconosciuto = (
+        -math.log(alpha / denom_nomi) if denom_nomi > 0 else 0.0
+    )
     modelli = {
         chiave: (counter, sum(counter.values()) + alpha * (len(counter) + 1))
         for chiave, counter in conteggi.items()
@@ -41,6 +51,8 @@ def addestra(train: list[dict[str, Any]], config: dict[str, str]) -> dict[str, A
         "globali": globali,
         "denom_globali": denom_globali,
         "modelli": modelli,
+        "nomi": nomi,
+        "costo_nome_sconosciuto": costo_nome_sconosciuto,
     }
 
 
@@ -52,7 +64,10 @@ def score_evento(
     alpha = float(modello["alpha"])
     totale = 0.0
     migliore: tuple[float, str, str] | None = None
+    sconosciuti: set[str] = set()
     for chiave, valore in coppie:
+        if chiave not in modello["nomi"]:
+            sconosciuti.add(chiave)
         counter, denom = modello["modelli"].get(
             chiave,
             (modello["globali"], modello["denom_globali"]),
@@ -67,10 +82,16 @@ def score_evento(
                 and (carattere, chiave) < (migliore[1], migliore[2])
             ):
                 migliore = (contributo, carattere, chiave)
+    # Ogni nome di parametro mai visto in train paga una volta il costo del
+    # token raro, indipendentemente da quante volte appare nella richiesta.
+    costo_nome = float(modello["costo_nome_sconosciuto"])
+    totale += len(sconosciuti) * costo_nome
     dettaglio = {
         "carattere_piu_raro": migliore[1] if migliore else "",
         "parametro_piu_raro": migliore[2] if migliore else "",
         "contributo": arrotonda_score(migliore[0], config) if migliore else 0.0,
+        "n_parametri_sconosciuti": len(sconosciuti),
+        "parametri_sconosciuti": sorted(sconosciuti),
     }
     return arrotonda_score(totale, config), coppie, dettaglio
 
@@ -84,7 +105,7 @@ def _allarme_evento(
     valore, coppie, dettaglio = score_evento(modello, evento, config)
     chiavi = sorted({chiave for chiave, _ in coppie})
     return Allarme(
-        tentativo="A",
+        tentativo="02_char_distribution",
         granularita="richiesta",
         timestamp_utc=evento["timestamp_utc"],
         ip=str(evento["ip"]),
@@ -98,8 +119,10 @@ def _allarme_evento(
         },
         valori_normali={
             "alfa_smoothing": float(modello["alpha"]),
-            "percentile_val": float(config["TA_VAL_PERCENTILE"]),
+            "percentile_val": float(config["CHAR_DISTRIBUTION_VAL_PERCENTILE"]),
             "n_parametri_train": len(modello["conteggi"]),
+            "nomi_parametro_train": len(modello["nomi"]),
+            "n_parametri_sconosciuti_max": 0.0,
         },
     )
 
@@ -143,7 +166,7 @@ def rileva(
     config: dict[str, str],
 ) -> list[Allarme]:
     """Allarma per richiesta quando i caratteri dei parametri sono improbabili."""
-    percentile = float(config["TA_VAL_PERCENTILE"])
+    percentile = float(config["CHAR_DISTRIBUTION_VAL_PERCENTILE"])
     punteggi_val, punteggi_test = punteggi(train, val, test, config)
     # Soglia calibrata su val soltanto; test produce solo punteggi.
     soglia = arrotonda_score(

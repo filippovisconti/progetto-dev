@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 
 from src.admin import sweep_parametri as sweep
 from src.esperimento.dataset import parse_duration
-from src.esperimento.rilevatori import lunghezza as t0
+from src.esperimento.rilevatori import rilevatore_01_base as base
 from src.esperimento.rilevatori.comuni import Allarme
 from src.esperimento.valutazione.compatibilita import (
     carica_registro,
@@ -38,9 +38,9 @@ CONFIG_TEST: dict[str, str] = {
     "RESULTS_DIR": "results",
     "RUNS_TEST": "test1",
     "SCORE_DECIMAL_PLACES": "4",
-    "SWEEP_T0_MAD_K": "3,4",
-    "T0_MAD_K": "5",
-    "T0_VAL_PERCENTILE": "99.5",
+    "SWEEP_BASE_MAD_K": "3,4",
+    "BASE_MAD_K": "5",
+    "BASE_VAL_PERCENTILE": "99.5",
     "WARMUP_DURATION_DEV": "2m",
     "WINDOW_SIZE_SEC": "60",
 }
@@ -113,7 +113,7 @@ def allarme(
 ) -> Allarme:
     """Allarme sintetico con il formato unico di `rilevatori.comuni.Allarme`."""
     return Allarme(
-        tentativo="0",
+        tentativo="01_base",
         granularita="finestra" if finestra_start else "richiesta",
         timestamp_utc=BASE + timedelta(seconds=secondi),
         ip=ip,
@@ -231,13 +231,13 @@ class TestSweepParametri(unittest.TestCase):
                 "recall_episodio": 0.6,
                 "entro_budget": True,
             },
-            "A": {
+            "02_char_distribution": {
                 "falsi_allarmi_ora": 0.9,
                 "recall_episodio": 0.9,
                 "entro_budget": True,
             },
         }
-        self.assertEqual(scegli_vincitore(risultati, config), "A")
+        self.assertEqual(scegli_vincitore(risultati, config), "02_char_distribution")
         # Spareggio su ritardo minore, poi spiegabilità presente.
         pareggio = {
             "R2": {
@@ -307,7 +307,7 @@ class TestSweepParametri(unittest.TestCase):
         self.assertEqual(
             recall_per_episodio([successiva], episodi, CONFIG_TEST), 0.0
         )
-        # T0/A restano puntuali: w_end 10:01:00 non rileva, 10:00:52 sì.
+        # 01_base/02_char_distribution restano puntuali: w_end 10:01:00 non rileva, 10:00:52 sì.
         self.assertEqual(
             recall_per_episodio(
                 [allarme(ora + 60, "10.55.2.10")], episodi, CONFIG_TEST
@@ -364,7 +364,7 @@ class TestSweepParametri(unittest.TestCase):
             root = Path(tmp)
             config = dict(CONFIG_TEST)
             config["RUNS_TEST"] = "test1,test2"
-            config["SWEEP_T0_MAD_K"] = "3"
+            config["SWEEP_BASE_MAD_K"] = "3"
             scrivi_contesto(root, run="test1")
             scrivi_contesto(root, run="test2")
             train = [evento(i * 5, f"tr-{i}") for i in range(12)]
@@ -383,7 +383,7 @@ class TestSweepParametri(unittest.TestCase):
                     val,
                     test_per_run,
                     root,
-                    coppie=((t0, "T0_MAD_K"),),
+                    coppie=((base, "BASE_MAD_K"),),
                 )
             runs_chiamate = [call.kwargs["run"] for call in valuta_spia.call_args_list]
             self.assertEqual(runs_chiamate, ["test1", "test2"])
@@ -397,14 +397,14 @@ class TestSweepParametri(unittest.TestCase):
             val = [evento(100 + i * 5, f"va-{i}") for i in range(8)]
             test = [evento(200 + i * 5, f"te-{i}") for i in range(4)]
             atteso = []
-            for valore in sweep.parse_griglia(CONFIG_TEST["SWEEP_T0_MAD_K"]):
+            for valore in sweep.parse_griglia(CONFIG_TEST["SWEEP_BASE_MAD_K"]):
                 configurazione = dict(CONFIG_TEST)
-                configurazione["T0_MAD_K"] = valore
-                allarmi = t0.rileva(train, val, test, configurazione)
+                configurazione["BASE_MAD_K"] = valore
+                allarmi = base.rileva(train, val, test, configurazione)
                 metriche = valuta(allarmi, configurazione, root)
                 atteso.append(
                     [
-                        "T0_MAD_K",
+                        "BASE_MAD_K",
                         valore,
                         str(metriche["falsi_allarmi_ora"]),
                         str(metriche["recall_episodio"]),
@@ -412,9 +412,9 @@ class TestSweepParametri(unittest.TestCase):
                 )
             with patch.object(sweep, "disegna_grafico") as disegna:
                 sweep.esegui_sweep(
-                    CONFIG_TEST, train, val, test, root, coppie=((t0, "T0_MAD_K"),)
+                    CONFIG_TEST, train, val, test, root, coppie=((base, "BASE_MAD_K"),)
                 )
-            nome = "sweep_lunghezza_T0_MAD_K"
+            nome = "sweep_rilevatore_01_base_BASE_MAD_K"
             percorso = root / "results" / f"{nome}.csv"
             with percorso.open(encoding="utf-8", newline="") as handle:
                 righe = list(csv.reader(handle))
@@ -434,10 +434,10 @@ class TestSweepParametri(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             percorso = Path(tmp) / "sweep.png"
             righe = [
-                ("T0_MAD_K", "3", 2.0, 0.5),
-                ("T0_MAD_K", "4", 1.0, 1.0),
+                ("BASE_MAD_K", "3", 2.0, 0.5),
+                ("BASE_MAD_K", "4", 1.0, 1.0),
             ]
-            sweep.disegna_grafico(percorso, "T0_MAD_K", righe)
+            sweep.disegna_grafico(percorso, "BASE_MAD_K", righe)
             self.assertTrue(percorso.is_file())
             self.assertTrue(percorso.read_bytes().startswith(b"\x89PNG"))
 

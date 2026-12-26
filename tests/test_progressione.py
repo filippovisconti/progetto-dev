@@ -16,7 +16,8 @@ CONFIG: dict[str, str] = {
     "WINDOW_SIZE_SEC": "60",
     "PROGRESSIONE_VAL_PERCENTILE": "99.5",
     "SCORE_DECIMAL_PLACES": "4",
-    "PROGRESSIONE_MIN_INTERIOR": "2",
+    "PROGRESSIONE_MIN_INTERIOR": "1",
+    "PROGRESSIONE_SESSION_GAP_SEC": "300",
 }
 
 
@@ -45,6 +46,14 @@ TRAIN = eventi(
 
 class TestProgressione(unittest.TestCase):
     """Verifiche sul tempo trascorso in fase d'ingresso e sulla soglia."""
+
+    def test_apprendi_flusso_ingressi_solo_esclusivi(self) -> None:
+        train = eventi([(0, "A"), (1, "B"), (2, "C")], "10.0.0.1") + eventi(
+            [(0, "B"), (1, "C"), (2, "D")], "10.0.0.2"
+        )
+        ingressi, normali = progressione.apprendi_flusso(train)
+        self.assertEqual(ingressi, ["A"])
+        self.assertEqual(normali, ["A", "B", "C", "D"])
 
     def test_progressione_sessione_normale_esce(self) -> None:
         val = eventi([(0, "A"), (1, "B"), (2, "C")], "10.20.0.1")
@@ -75,7 +84,7 @@ class TestProgressione(unittest.TestCase):
             allarme.features, {"secondi_in_ingresso": 60.0, "interni_distinti": 0}
         )
         self.assertEqual(
-            allarme.valori_normali, {"soglia": 0.0, "min_interni": 2}
+            allarme.valori_normali, {"soglia": 0.0, "min_interni": 1}
         )
         self.assertEqual(allarme.finestra_start, BASE)
         self.assertEqual(allarme.finestra_end, BASE + timedelta(seconds=60))
@@ -84,7 +93,7 @@ class TestProgressione(unittest.TestCase):
         val = eventi([(0, "A"), (1, "B"), (2, "C"), (3, "D")], "10.20.0.2")
         test = eventi([(0, "A"), (1, "B"), (2, "C")], "10.21.0.3")
         config_tre = {**CONFIG, "PROGRESSIONE_MIN_INTERIOR": "3"}
-        # Con due interni esce solo con k=2; con k=3 resta in ingresso.
+        # Con un interno esce con il default; con k=3 resta in ingresso.
         self.assertEqual(
             progressione.rileva_progressione(TRAIN, val, test, CONFIG), []
         )
@@ -108,8 +117,8 @@ class TestProgressione(unittest.TestCase):
         )
 
     def test_progressione_visti_persistono_tra_finestre(self) -> None:
-        # Uscita nella prima finestra: le successive restano a zero anche se
-        # la sessione continua, perchè lo stato visti[ip] non si azzera.
+        # Uscita nella prima finestra: le successive restano a zero finché la
+        # sessione continua, perché lo stato visti[ip] non si azzera.
         sessione = eventi(
             [(0, "A"), (1, "B"), (2, "C"), (70, "A"), (130, "A")],
             "10.21.0.5",
@@ -121,6 +130,49 @@ class TestProgressione(unittest.TestCase):
             self.assertEqual(
                 punteggi[(BASE + timedelta(seconds=secondi), "10.21.0.5")],
                 {"secondi_in_ingresso": 0.0, "interni_distinti": 2},
+            )
+
+    def test_progressione_un_path_interno_basta(self) -> None:
+        # Regressione P2: un solo path interno normale (es. /favicon.ico) deve
+        # far uscire dall'ingresso, senza coda di minuti con min_interni=2.
+        sessione = eventi(
+            [(0, "A"), (10, "F"), (70, "A"), (130, "A")], "10.21.0.7"
+        )
+        punteggi = progressione.punteggi_progressione(sessione, {"F"}, CONFIG)
+        for secondi in (60, 120, 180):
+            voce = punteggi[(BASE + timedelta(seconds=secondi), "10.21.0.7")]
+            self.assertEqual(voce["secondi_in_ingresso"], 0.0)
+            self.assertEqual(voce["interni_distinti"], 1)
+        con_due = {**CONFIG, "PROGRESSIONE_MIN_INTERIOR": "2"}
+        vecchi = progressione.punteggi_progressione(sessione, {"F"}, con_due)
+        self.assertEqual(
+            vecchi[(BASE + timedelta(seconds=120), "10.21.0.7")][
+                "secondi_in_ingresso"
+            ],
+            120.0,
+        )
+
+    def test_progressione_reset_sessione_per_inattivita(self) -> None:
+        sessione = eventi(
+            [(0, "A"), (10, "B"), (400, "A"), (410, "A")], "10.21.0.8"
+        )
+        punteggi = progressione.punteggi_progressione(sessione, {"B"}, CONFIG)
+        self.assertEqual(
+            punteggi[(BASE + timedelta(seconds=60), "10.21.0.8")],
+            {"secondi_in_ingresso": 0.0, "interni_distinti": 1},
+        )
+        self.assertEqual(
+            punteggi[(BASE + timedelta(seconds=420), "10.21.0.8")],
+            {"secondi_in_ingresso": 20.0, "interni_distinti": 0},
+        )
+
+    def test_progressione_gap_sessione_non_valido(self) -> None:
+        sessione = eventi([(0, "A")], "10.21.0.9")
+        with self.assertRaises(ValueError):
+            progressione.punteggi_progressione(
+                sessione,
+                {"B"},
+                {**CONFIG, "PROGRESSIONE_SESSION_GAP_SEC": "0"},
             )
 
     def test_progressione_val_vuota_errore(self) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import bisect
 import math
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -118,3 +118,74 @@ def tasso_deviante(
     scala = max(mad, math.sqrt(max(mediana, 1.0)))
     scarto = max(0.0, float(conteggio) - mediana)
     return arrotonda_score(0.6745 * scarto / scala, config)
+
+
+def gruppi_per_componente(candidati: list[Allarme]) -> dict[str, list[Allarme]]:
+    """Raggruppa i candidati per `componente`; vuoto per rilevatori senza componenti."""
+    componenti = [allarme.features.get("componente") for allarme in candidati]
+    if not any(isinstance(voce, str) and voce for voce in componenti):
+        return {}
+    if not all(isinstance(voce, str) and voce for voce in componenti):
+        raise ValueError("gruppi_per_componente: candidati con e senza componente")
+    gruppi: dict[str, list[Allarme]] = {}
+    for allarme, componente in zip(candidati, componenti):
+        gruppi.setdefault(str(componente), []).append(allarme)
+    return gruppi
+
+
+def filtra_candidati(
+    candidati: list[Allarme], soglia: float | dict[str, float]
+) -> list[Allarme]:
+    """Applica una soglia singola o per componente (`score > soglia`).
+
+    Con soglie per componente, progressione, rate ed enumerazione nella stessa
+    finestra/IP vengono uniti in un solo allarme (D28): vince il componente col
+    margine maggiore sopra la propria soglia, perché le scale dei punteggi
+    differiscono.
+    """
+    per_componente = isinstance(soglia, dict)
+    filtrati: list[Allarme] = []
+    for allarme in candidati:
+        if per_componente:
+            componente = allarme.features.get("componente")
+            if not isinstance(componente, str) or componente not in soglia:
+                raise ValueError(
+                    f"filtra_candidati: componente mancante o sconosciuto {componente!r}"
+                )
+            limite = float(soglia[componente])
+        else:
+            limite = float(soglia)
+        if allarme.score <= limite:
+            continue
+        normali = {**allarme.valori_normali, "soglia": limite}
+        if per_componente:
+            ordinate = {c: float(soglia[c]) for c in sorted(soglia)}
+            normali.update({f"soglia_{c}": valore for c, valore in ordinate.items()})
+        filtrati.append(replace(allarme, valori_normali=normali))
+    if not per_componente:
+        return filtrati
+    return _unisci_allarmi_finestra(filtrati)
+
+
+def _dominanza(allarme: Allarme) -> tuple[float, str]:
+    soglia = float(allarme.valori_normali.get("soglia", 0.0))
+    return (allarme.score - soglia, str(allarme.features.get("componente", "")))
+
+
+def _unisci_allarmi_finestra(allarmi: list[Allarme]) -> list[Allarme]:
+    """Un solo allarme per (finestra, IP), mantenendo l'ordine di arrivo."""
+    risultato: list[Allarme] = []
+    posizioni: dict[tuple[datetime, str], int] = {}
+    for allarme in allarmi:
+        if allarme.granularita != "finestra":
+            risultato.append(allarme)
+            continue
+        chiave = (allarme.timestamp_utc, allarme.ip)
+        if chiave not in posizioni:
+            posizioni[chiave] = len(risultato)
+            risultato.append(allarme)
+            continue
+        indice = posizioni[chiave]
+        if _dominanza(allarme) > _dominanza(risultato[indice]):
+            risultato[indice] = allarme
+    return risultato

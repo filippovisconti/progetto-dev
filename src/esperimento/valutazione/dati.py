@@ -9,7 +9,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from src.esperimento.rilevatori import caratteri, ibrido, lunghezza
+from src.esperimento.rilevatori import (
+    rilevatore_01_base,
+    rilevatore_02_char_distribution,
+    rilevatore_03_hybrid,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -31,19 +35,29 @@ ORDINE_DIFFICOLTA = ("facile", "media", "difficile")
 
 # Motivazioni di spiegabilità: costanti testuali, nessun parametro di config.env.
 _SPIEGABILITA: dict[str, tuple[bool, str]] = {
-    "lunghezza": (True, "soglia MAD sulla lunghezza URI"),
-    "caratteri": (True, "contributo dei caratteri per parametro"),
-    "ibrido": (
+    "rilevatore_01_base": (True, "soglia MAD sulla lunghezza URI"),
+    "rilevatore_02_char_distribution": (
         True,
-        "min-p con correzione Bonferroni di payload (A), progressione e rate",
+        "contributo dei caratteri per parametro",
+    ),
+    "rilevatore_03_hybrid": (
+        True,
+        (
+            "soglie per componente su validazione di payload (02_char_distribution), "
+            "progressione, rate ed enumerazione"
+        ),
     ),
 }
 
 # Ordine fisso dei tre rilevatori della matrice D25 (niente set iterati).
 RILEVATORI_MATRICE: tuple[tuple[str, str, Any], ...] = (
-    ("T0", "lunghezza", lunghezza),
-    ("A", "caratteri", caratteri),
-    ("ibrido", "ibrido", ibrido),
+    ("01_base", "rilevatore_01_base", rilevatore_01_base),
+    (
+        "02_char_distribution",
+        "rilevatore_02_char_distribution",
+        rilevatore_02_char_distribution,
+    ),
+    ("03_hybrid", "rilevatore_03_hybrid", rilevatore_03_hybrid),
 )
 
 

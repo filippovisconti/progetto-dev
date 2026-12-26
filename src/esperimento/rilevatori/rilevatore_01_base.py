@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tentativo 0: mediana e MAD sulla lunghezza della URI."""
+"""01_base: mediana e MAD sulla lunghezza della URI."""
 from __future__ import annotations
 
 import statistics
@@ -19,10 +19,10 @@ def rileva(
     config: dict[str, str],
 ) -> list[Allarme]:
     """Allarma per richiesta se la URI dista più di K MAD dalla mediana."""
-    k = float(config["T0_MAD_K"])
+    k = float(config["BASE_MAD_K"])
     lunghezze_train = [len(event["raw_uri"]) for event in ordina_eventi(train)]
     if not lunghezze_train:
-        raise ValueError("lunghezza: train vuoto, impossibile stimare mediana e MAD")
+        raise ValueError("01_base: train vuoto, impossibile stimare mediana e MAD")
 
     # Mediana e MAD invece di media/deviazione standard: un outlier non li sposta
     # per questo un attacco non allarga la banda che deve rilevarlo.
@@ -33,7 +33,7 @@ def rileva(
     # senza introdurre un numero magico (K viene da config.env).
     mad_effettiva = mad if mad > 0 else 1.0 / k
 
-    # T0 usa la regola fissa del laboratorio (>K MAD): il percentile del normale
+    # 01_base usa la regola fissa del laboratorio (>K MAD): il percentile del normale
     # serve solo al confronto tra tentativi, non alla decisione né a `val`.
     soglia = k
 
@@ -45,7 +45,7 @@ def rileva(
         if valore > soglia:
             allarmi.append(
                 Allarme(
-                    tentativo="0",
+                    tentativo="01_base",
                     granularita="richiesta",
                     timestamp_utc=evento["timestamp_utc"],
                     ip=str(evento["ip"]),

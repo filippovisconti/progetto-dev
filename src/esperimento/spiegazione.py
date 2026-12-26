@@ -19,12 +19,7 @@ N_TOP_SCORE = 3
 # Chiavi che rappresentano p-value, probabilità o smoothing: 4 decimali o
 # «<0.0001», diversamente da metriche e soglie normali a 2 decimali.
 _PROBABILITA = {
-    "p_payload",
-    "p_progressione",
-    "p_rate",
     "p_rate_grezzo",
-    "p_fuso",
-    "alpha",
     "alfa_smoothing",
 }
 
@@ -32,22 +27,24 @@ _PROBABILITA = {
 # È solo metadato di presentazione: i valori arrivano già calcolati dai
 # rilevatori, così la spiegazione non duplica la loro logica.
 _RIFERIMENTI: dict[str, dict[str, tuple[str, str]]] = {
-    "0": {
+    "01_base": {
         "lunghezza_uri": ("mediana_lunghezza_uri", "!="),
         "scarto_dalla_mediana": ("mad_effettiva", ">"),
     },
-    "A": {
+    "02_char_distribution": {
         "n_parametri": ("n_parametri_train", ">"),
+        "n_parametri_sconosciuti": ("n_parametri_sconosciuti_max", ">"),
     },
     "progressione": {
         "secondi_in_ingresso": ("soglia", ">"),
         "interni_distinti": ("min_interni", "<"),
     },
-    "ibrido": {
-        "p_payload": ("alpha", "<"),
-        "p_progressione": ("alpha", "<"),
-        "p_rate": ("alpha", "<"),
-        "p_fuso": ("alpha", "<"),
+    "03_hybrid": {
+        "score_payload": ("soglia_payload", ">"),
+        "secondi_in_ingresso": ("soglia_progressione", ">"),
+        "score_rate": ("soglia_rate", ">"),
+        "score_enumerazione": ("soglia_enumerazione", ">"),
+        "n_parametri_sconosciuti": ("n_parametri_sconosciuti_max", ">"),
     },
 }
 
@@ -59,15 +56,25 @@ _ETICHETTE: dict[str, str] = {
     "interni_distinti": "interni distinti",
     "soglia": "soglia normale",
     "min_interni": "minimo interni richiesto",
-    "p_payload": "p-value del payload",
-    "p_progressione": "p-value della progressione",
-    "p_rate": "p-value del rate",
     "p_rate_grezzo": "p-value grezzo del rate",
     "rate_persistente": "rate persistente",
-    "p_min": "p-value minimo grezzo",
-    "p_fuso": "p-value fuso (Bonferroni)",
+    "score_payload": "punteggio payload",
+    "score_rate": "punteggio rate",
+    "score_enumerazione": "punteggio enumerazione",
+    "secondi_in_ingresso": "secondi in ingresso",
+    "tasso_deviante": "tasso deviante",
+    "soglia_payload": "soglia payload",
+    "soglia_progressione": "soglia progressione",
+    "soglia_rate": "soglia rate",
+    "soglia_enumerazione": "soglia enumerazione",
+    "template_piu_enumerato": "template più enumerato",
+    "valori_distinti_template": "valori distinti sul template",
+    "template_sconosciuti": "template mai visti in train",
+    "path_esempio": "path d'esempio",
+    "n_parametri_sconosciuti": "parametri con nome sconosciuto",
+    "n_parametri_sconosciuti_max": "massimo parametri sconosciuti normali",
+    "parametri_sconosciuti": "parametri con nome sconosciuto",
     "componente": "componente vincente",
-    "alpha": "soglia alpha",
     "carattere_piu_raro": "carattere più raro",
     "parametro_piu_raro": "parametro a maggior contributo",
     "contributo": "contributo del carattere",
@@ -192,11 +199,27 @@ def _frase(
     carattere = allarme.features.get("carattere_piu_raro")
     parametro = allarme.features.get("parametro_piu_raro")
     contributo = allarme.features.get("contributo")
-    if allarme.tentativo == "A" and isinstance(carattere, str) and carattere:
+    if allarme.tentativo == "02_char_distribution" and isinstance(carattere, str) and carattere:
         pezzi.append(
             f"il carattere «{carattere}» del parametro {parametro} è il più raro "
             f"(contributo {formatta_campo('contributo', contributo)})"
         )
+    nomi_nuovi = allarme.features.get("parametri_sconosciuti")
+    if isinstance(nomi_nuovi, list) and nomi_nuovi:
+        pezzi.append(
+            "i parametri con nome mai visto in train sono "
+            + ", ".join(str(nome) for nome in nomi_nuovi)
+        )
+    if allarme.features.get("componente") == "enumerazione":
+        template = allarme.features.get("template_piu_enumerato")
+        if isinstance(template, str) and template:
+            pezzi.append(
+                f"il template «{template}» ha "
+                f"{formatta_campo('valori_distinti_template', allarme.features.get('valori_distinti_template'))} "
+                f"valori distinti e "
+                f"{formatta_campo('template_sconosciuti', allarme.features.get('template_sconosciuti'))} "
+                f"template nuovi (es. {allarme.features.get('path_esempio')})"
+            )
     if not pezzi:
         pezzi.append("non sono registrate feature da confrontare")
     punteggio = f"punteggio {formatta_metrica(allarme.score)}"
@@ -221,6 +244,17 @@ def spiega_allarme(
         f"{chiave}={formatta_campo(chiave, valore)}"
         for chiave, valore, _ in contributi
     ]
+    if allarme.features.get("componente") == "enumerazione":
+        for chiave in (
+            "template_piu_enumerato",
+            "valori_distinti_template",
+            "template_sconosciuti",
+            "path_esempio",
+        ):
+            if chiave in allarme.features:
+                voci_feature.append(
+                    f"{chiave}={formatta_campo(chiave, allarme.features[chiave])}"
+                )
     componente = allarme.features.get("componente")
     if (
         isinstance(componente, str)

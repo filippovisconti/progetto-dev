@@ -33,9 +33,12 @@ def bootstrap_appaiato(
             return sum(1.0 for ep in filtro if ep[nome]) / len(filtro)
 
         if modalita == "hard":
-            ibrido = recall("ibrido", campione)
-            baseline = max(recall("T0", campione), recall("A", campione))
-            return ibrido - baseline
+            hybrid = recall("03_hybrid", campione)
+            baseline = max(
+                recall("01_base", campione),
+                recall("02_char_distribution", campione),
+            )
+            return hybrid - baseline
         # Macro: media delle recall per difficoltà; unica definizione usata anche
         # nel criterio, così test e bootstrap misurano la stessa cosa.
         tier_presenti = [
@@ -51,7 +54,9 @@ def bootstrap_appaiato(
             ]
             return sum(valori) / len(valori) if valori else 0.0
 
-        return macro("ibrido") - max(macro("T0"), macro("A"))
+        return macro("03_hybrid") - max(
+            macro("01_base"), macro("02_char_distribution")
+        )
 
     seed = int(config["SEED_BOOTSTRAP"])
     resamples = int(config["BOOTSTRAP_RESAMPLES"])
@@ -90,13 +95,13 @@ def verifica_criteri(
     bootstrap_macro: dict[str, Any],
     config: dict[str, str],
 ) -> dict[str, Any]:
-    """Verifica e restituisce i criteri D28 sui rilevatori T0, A, ibrido."""
-    ibrido = metriche["ibrido"]
+    """Verifica e restituisce i criteri D28 sui rilevatori 01_base, 02_char_distribution, 03_hybrid."""
+    hybrid = metriche["03_hybrid"]
     max_hard = max(
-        _recall_tier(metriche["T0"], "difficile"),
-        _recall_tier(metriche["A"], "difficile"),
+        _recall_tier(metriche["01_base"], "difficile"),
+        _recall_tier(metriche["02_char_distribution"], "difficile"),
     )
-    delta_hard = _recall_tier(ibrido, "difficile") - max_hard
+    delta_hard = _recall_tier(hybrid, "difficile") - max_hard
     margine_hard = float(config["MARGINE_HARD_MIN"])
 
     def macro(nome: str) -> float:
@@ -107,7 +112,9 @@ def verifica_criteri(
         ]
         return sum(valori) / len(valori) if valori else 0.0
 
-    delta_macro = macro("ibrido") - max(macro("T0"), macro("A"))
+    delta_macro = macro("03_hybrid") - max(
+        macro("01_base"), macro("02_char_distribution")
+    )
     margine_macro = float(config["MARGINE_MACRO_MIN"])
     degrado_max = float(config["DEGRADO_MAX"])
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
@@ -126,18 +133,18 @@ def verifica_criteri(
             "bootstrap": bootstrap_macro,
         },
         "easy": {
-            "delta": _recall_tier(ibrido, "facile")
-            - _recall_tier(metriche["A"], "facile"),
+            "delta": _recall_tier(hybrid, "facile")
+            - _recall_tier(metriche["02_char_distribution"], "facile"),
             "soglia": -degrado_max,
-            "esito": _recall_tier(ibrido, "facile")
-            >= _recall_tier(metriche["A"], "facile") - degrado_max,
+            "esito": _recall_tier(hybrid, "facile")
+            >= _recall_tier(metriche["02_char_distribution"], "facile") - degrado_max,
         },
         "medium": {
-            "delta": _recall_tier(ibrido, "media")
-            - _recall_tier(metriche["A"], "media"),
+            "delta": _recall_tier(hybrid, "media")
+            - _recall_tier(metriche["02_char_distribution"], "media"),
             "soglia": -degrado_max,
-            "esito": _recall_tier(ibrido, "media")
-            >= _recall_tier(metriche["A"], "media") - degrado_max,
+            "esito": _recall_tier(hybrid, "media")
+            >= _recall_tier(metriche["02_char_distribution"], "media") - degrado_max,
         },
         "budget": {
             "soglia": budget,
@@ -145,8 +152,8 @@ def verifica_criteri(
                 nome: float(metriche[nome]["falsi_incidenti_ora"]) <= budget
                 for nome in metriche
             },
-            # D28: il budget vincola il rilevatore proposto ibrido (T0 ha regola fissa).
-            "esito": float(ibrido["falsi_incidenti_ora"]) <= budget,
+            # D28: il budget vincola il rilevatore proposto 03_hybrid (01_base ha regola fissa).
+            "esito": float(hybrid["falsi_incidenti_ora"]) <= budget,
         },
     }
     return criteri

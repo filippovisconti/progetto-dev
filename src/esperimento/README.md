@@ -36,9 +36,9 @@ python /opt/campagna/challenges.py <url> <ip> <gruppo> [challenge]
 
 ### `rilevatori/`
 
-Implementa i rilevatori `T0`, `A` e `ibrido`. È una libreria senza CLI: si
+Implementa i rilevatori `01_base`, `02_char_distribution` e `03_hybrid`. È una libreria senza CLI: si
 esegue indirettamente con la valutazione. Sezione di lettura consigliata:
-`comuni.py`, `lunghezza.py`, `caratteri.py`, `progressione.py`, `ibrido.py`.
+`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`.
 
 ### `valutazione/`
 

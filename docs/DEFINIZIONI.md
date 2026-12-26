@@ -9,11 +9,11 @@ Valore centrale di un insieme ordinato di osservazioni: divide il campione in du
 Fonti: NIST/SEMATECH e-Handbook of Statistical Methods, sezione su location and spread <https://www.itl.nist.gov/div898/handbook/>; Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>.
 
 ### MAD (deviazione assoluta mediana)
-Mediana dei valori assoluti degli scostamenti dalla mediana: $\mathrm{MAD} = \operatorname{mediana}(|x_i - \operatorname{mediana}(x)|)$. È una misura robusta di dispersione: non dipende dalla media né dalla varianza e regge la presenza di code lunghe. Nel Tentativo 0 confronta la lunghezza dell'URI con mediana e MAD del traffico normale.
+Mediana dei valori assoluti degli scostamenti dalla mediana: $\mathrm{MAD} = \operatorname{mediana}(|x_i - \operatorname{mediana}(x)|)$. È una misura robusta di dispersione: non dipende dalla media né dalla varianza e regge la presenza di code lunghe. Nel rilevatore 01_base confronta la lunghezza dell'URI con mediana e MAD del traffico normale.
 Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; NIST/SEMATECH, *e-Handbook*, misure di scala robusta <https://www.itl.nist.gov/div898/handbook/>.
 
 ### z modificato (modified z-score)
-Punteggio robusto che normalizza lo scostamento dalla mediana con la MAD: $z_{\mathrm{rob}} = 0{,}6745\,(x-\operatorname{mediana}(x))/\mathrm{MAD}$. Il fattore porta la MAD sulla scala della deviazione standard gaussiana; il riferimento classico è $|z_{\mathrm{rob}}|>3{,}5$. Nel componente tasso dell'ibrido si usa questa normalizzazione causale e unilaterale (con floor sulla scala), mentre la soglia operativa resta calibrata empiricamente sul percentile di validazione.
+Punteggio robusto che normalizza lo scostamento dalla mediana con la MAD: $z_{\mathrm{rob}} = 0{,}6745\,(x-\operatorname{mediana}(x))/\mathrm{MAD}$. Il fattore porta la MAD sulla scala della deviazione standard gaussiana; il riferimento classico è $|z_{\mathrm{rob}}|>3{,}5$. Nel componente tasso di 03_hybrid si usa questa normalizzazione causale e unilaterale (con floor sulla scala), mentre la soglia operativa resta calibrata empiricamente sul percentile di validazione.
 Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; Chio e Freeman (2018), cap. 3; materiale del corso `ch03-lab/02_statistical_metrics.py`.
 
 ### Media, varianza e deviazione standard
@@ -25,7 +25,7 @@ Forma di distribuzione in cui una parte minoritaria ma non trascurabile delle os
 Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>; Tukey (1977), *Exploratory Data Analysis*, Addison-Wesley.
 
 ### P-value e p-value empirico
-Un p-value è la probabilità, calcolata sotto un'ipotesi nulla, di osservare una statistica almeno altrettanto estrema di quella misurata; più è piccolo, più l'evidenza contro l'ipotesi nulla è forte. Nella forma empirica la probabilità è stimata senza assumere una distribuzione parametrica: si confronta il punteggio osservato con un campione di riferimento di punteggi normali e si calcola la frazione di valori almeno altrettanto estremi, aggiungendo una correzione per evitare stime nulle. Nell'ibrido i p-value sono calibrati solo sulla validazione.
+Un p-value è la probabilità, calcolata sotto un'ipotesi nulla, di osservare una statistica almeno altrettanto estrema di quella misurata; più è piccolo, più l'evidenza contro l'ipotesi nulla è forte. Nella forma empirica la probabilità è stimata senza assumere una distribuzione parametrica: si confronta il punteggio osservato con un campione di riferimento di punteggi normali e si calcola la frazione di valori almeno altrettanto estremi, aggiungendo una correzione per evitare stime nulle. In 03_hybrid il p-value empirico del rate serve alla regola di persistenza ed è calibrato solo sulla validazione; anche le soglie operative sono calibrate solo sulla validazione.
 Fonti: North, Curtis e Sham (2002), DOI <https://doi.org/10.1086/341527>; Phipson e Smyth (2010), DOI <https://doi.org/10.2202/1544-6115.1585>; Wasserstein e Lazar (2016), DOI <https://doi.org/10.1080/00031305.2016.1154108>.
 
 ### Significatività statistica
@@ -37,15 +37,15 @@ Regola che riassume più p-value in uno solo prendendo il minimo, cioè il compo
 Fonti: Tippett (1931), *The Methods of Statistics*, Williams & Norgate; Westfall e Young (1993), *Resampling-Based Multiple Testing*, Wiley.
 
 ### Correzione di Šidák
-Correzione per confronti multipli che trasforma un livello di significatività globale in un livello per singolo test, o equivalentemente corregge il p-value minimo con $1-(1-p_{\min})^{m}$ per $m$ componenti. È leggermente meno conservativa della correzione di Bonferroni e richiede indipendenza dei test; per questo l'ibrido non la usa.
+Correzione per confronti multipli che trasforma un livello di significatività globale in un livello per singolo test, o equivalentemente corregge il p-value minimo con $1-(1-p_{\min})^{m}$ per $m$ componenti. È leggermente meno conservativa della correzione di Bonferroni e richiede indipendenza dei test; per questo 03_hybrid non la usa.
 Fonti: Šidák (1967), *Journal of the American Statistical Association* 62(318), DOI <https://doi.org/10.1080/01621459.1967.10482935>.
 
 ### Correzione di Bonferroni
-Correzione per confronti multipli che moltiplica il p-value minimo per il numero $m$ di componenti, troncando a 1: $p_{\mathrm{corretto}}=\min(1,\,m\,p_{\min})$. È valida anche quando i test sono dipendenti, come i tre segnali dell'ibrido, ed è quindi la correzione usata nell'ibrido.
+Correzione per confronti multipli che moltiplica il p-value minimo per il numero $m$ di componenti, troncando a 1: $p_{\mathrm{corretto}}=\min(1,\,m\,p_{\min})$. È valida anche quando i test sono dipendenti; la versione precedente di 03_hybrid la usava per i tre componenti, mentre la versione attuale calibra una soglia empirica per componente e non ha bisogno di correzioni di molteplicità.
 Fonti: Bland e Altman (1995), *Multiple significance tests: the Bonferroni method*, BMJ 310(6973), DOI <https://doi.org/10.1136/bmj.310.6973.170>.
 
 ### Metodo di Fisher per combinare p-value
-Metodo che combina $m$ p-value indipendenti nella statistica $-2\sum_{i=1}^{m}\ln p_i$, distribuita come $\chi^2$ con $2m$ gradi di libertà sotto l'ipotesi nulla. Somma le evidenze e presuppone indipendenza dei test; nell'ibrido è scartato perché i componenti hanno scale diverse e dipendono tra loro.
+Metodo che combina $m$ p-value indipendenti nella statistica $-2\sum_{i=1}^{m}\ln p_i$, distribuita come $\chi^2$ con $2m$ gradi di libertà sotto l'ipotesi nulla. Somma le evidenze e presuppone indipendenza dei test; in 03_hybrid è scartato perché i componenti hanno scale diverse e dipendono tra loro.
 Fonti: Fisher (1932), *Statistical Methods for Research Workers*, Oliver & Boyd <https://psychclassics.yorku.ca/Fisher/Methods/>; voce enciclopedica <https://en.wikipedia.org/wiki/Fisher%27s_method>.
 
 ### Bootstrap e bootstrap appaiato
@@ -74,16 +74,16 @@ Fonti: Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hin
 Sistema che impara una rappresentazione del traffico normale e segnala come anomale le richieste o le finestre che se ne discostano, senza vedere esempi d'attacco in addestramento. Il punteggio di anomalia cresce con lo scostamento; una soglia lo trasforma in allarme.
 Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <https://doi.org/10.1145/1541880.1541882>.
 
-### Rilevatori 0, A e ibrido
-Nomi dei rilevatori confrontati. Il Tentativo 0 usa lunghezza dell'URI, mediana e MAD del normale. Il Tentativo A confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale. L'ibrido combina payload di A, progressione delle sessioni e tasso di richieste deviante della finestra, quest'ultimo confrontato con la storia precedente dello stesso IP, mediante p-value empirici e correzione di Bonferroni; payload allarma per richiesta, progressione e rate una volta per finestra/IP.
-Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/esperimento/rilevatori/lunghezza.py`, `src/esperimento/rilevatori/caratteri.py`, `src/esperimento/rilevatori/progressione.py`, `src/esperimento/rilevatori/ibrido.py`.
+### Rilevatori 01_base, 02_char_distribution e 03_hybrid
+Nomi dei rilevatori confrontati. Il rilevatore 01_base usa lunghezza dell'URI, mediana e MAD del normale. Il rilevatore 02_char_distribution confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale e aggiunge un costo per i nomi di parametro mai visti in train. 03_hybrid combina quattro componenti: payload di 02_char_distribution, progressione delle sessioni, tasso di richieste deviante della finestra e enumerazione di path numerici e template nuovi. Ogni componente ha una soglia empirica calibrata solo sulla validazione, con il budget di falsi incidenti per ora ripartito in parti uguali; l'allarme è l'unione dei componenti sopra la propria soglia. Payload allarma per richiesta, mentre progressione, rate ed enumerazione emettono un solo allarme per finestra/IP.
+Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/esperimento/rilevatori/rilevatore_01_base.py`, `src/esperimento/rilevatori/rilevatore_02_char_distribution.py`, `src/esperimento/rilevatori/rilevatore_03_hybrid.py`, `src/esperimento/rilevatori/progressione.py`, `src/esperimento/rilevatori/enumerazione.py`.
 
-### Distribuzione dei caratteri (Tentativo A)
-Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il Tentativo A apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
-Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/esperimento/rilevatori/caratteri.py`.
+### Distribuzione dei caratteri (02_char_distribution)
+Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il rilevatore 02_char_distribution apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
+Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/esperimento/rilevatori/rilevatore_02_char_distribution.py`.
 
 ### Modelli eterogenei e loro combinazione
-Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure usare regole correttive, come il minimo dei p-value con correzione di Bonferroni adottato dall'ibrido.
+Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure evitarla calibrando una soglia per componente e unendo gli allarmi, come fa 03_hybrid.
 Fonti: Dietterich (2000), *Ensemble Methods in Machine Learning*, DOI <https://doi.org/10.1007/3-540-45014-9_1>; Fisher (1932), *Statistical Methods for Research Workers* <https://psychclassics.yorku.ca/Fisher/Methods/>.
 
 ### Addestramento, validazione e test
@@ -102,24 +102,28 @@ Fonti: scikit-learn Glossary, *features* <https://scikit-learn.org/stable/glossa
 Intervallo di tempo scorrevole o fisso in cui sono aggregati gli eventi di un IP per calcolare feature di tasso, conteggio o progressione. Un allarme emesso su una finestra copre un episodio se la finestra si sovrappone alle richieste dell'episodio.
 Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `docs/PLAN.md` (D25–D28) e `src/esperimento/dataset.py`.
 
-### Progressione (componente dell'ibrido)
-Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint interni del traffico normale. La sessione esce dall'ingresso dopo `PROGRESSIONE_MIN_INTERIOR` path interni distinti; secondi trascorsi in ingresso e numero di path interni distinti sono le feature confrontate con la soglia di validazione e il minimo richiesto.
+### Progressione (componente di 03_hybrid)
+Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint del traffico normale. Gli ingressi sono i path visti in train esclusivamente come primo evento di un IP; la sessione esce dall'ingresso al primo path interno distinto (`PROGRESSIONE_MIN_INTERIOR=1`) e lo stato si azzera dopo un'inattività più lunga di `PROGRESSIONE_SESSION_GAP_SEC` (300 s). Il punteggio sono i secondi della striscia d'ingresso corrente, confrontati con la soglia di validazione; numero di path interni distinti sono il contorno della feature.
 Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/esperimento/rilevatori/progressione.py`.
 
+### Enumerazione (componente di 03_hybrid)
+Componente a finestra che cerca scansioni di identificativi o path: normalizza i path sostituendo i segmenti numerici con `{n}` e per ogni (finestra, IP) somma il massimo numero di path distinti sullo stesso template e il numero di template mai visti in train. La soglia è calibrata solo sulla validazione; un solo allarme per finestra/IP e nessun uso dello stato HTTP o dell'IP come feature.
+Fonti: progetto, `docs/PLAN.md` (D25) e `src/esperimento/rilevatori/enumerazione.py`; ispirazione a Chio e Freeman (2018), cap. 3.
+
 ### Payload
-Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei parametri, query o corpo della richiesta. Nel Tentativo A e nell'ibrido il payload è valutato tramite la distribuzione dei caratteri dei valori dei parametri.
+Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei parametri, query o corpo della richiesta. Nel rilevatore 02_char_distribution e in 03_hybrid il payload è valutato tramite la distribuzione dei caratteri dei valori dei parametri; un nome di parametro mai visto in train paga una volta un costo token con la stessa smoothing.
 Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
 ### Tasso deviante della finestra
-Componente dell'ibrido che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza pre-registrata `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3): un p-value del rate è considerato solo se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, hanno p-value del rate sotto il livello di significatività; altrimenti il rate non contribuisce alla fusione min-p.
-Fonti: progetto, `src/esperimento/rilevatori/ibrido.py` e `src/esperimento/rilevatori/comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
+Componente di 03_hybrid che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza pre-registrata `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3) usa il p-value empirico grezzo del rate: il punteggio del rate vale quello corrente solo se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, sono anomale; altrimenti vale zero. Anche per il rate la soglia operativa è calibrata su validazione per componente.
+Fonti: progetto, `src/esperimento/rilevatori/rilevatore_03_hybrid.py` e `src/esperimento/rilevatori/comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
 
 ### Punteggio, soglia, percentile e calibrazione
 Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
 Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `docs/PLAN.md` e `src/esperimento/rilevatori/comuni.py`.
 
 ### Punto operativo
-Coppia soglia-granularità con cui il rilevatore decide in esercizio. Nel progetto il punto operativo si sceglie sulla validazione entro il budget di falsi incidenti per ora; il test è usato una sola volta per misurarne l'esito.
+Coppia soglia-granularità con cui il rilevatore decide in esercizio; per 03_hybrid è un insieme di soglie, una per componente. Nel progetto il punto operativo si sceglie sulla validazione entro il budget di falsi incidenti per ora: per 03_hybrid il budget è ripartito in parti uguali tra i quattro componenti e la verifica sull'unione garantisce il rispetto del budget complessivo. Il test è usato una sola volta per misurarne l'esito.
 Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; `docs/PLAN.md` (D28).
 
 ### Warmup (riscaldamento iniziale)
@@ -145,7 +149,7 @@ Una singola riga HTTP registrata dal proxy per una transazione tra client e appl
 Fonti: RFC 9110, DOI <https://doi.org/10.17487/RFC9110>; documentazione Nginx, modulo di log <https://nginx.org/en/docs/http/ngx_http_log_module.html>.
 
 ### Allarme
-Decisione del rilevatore su una richiesta o una finestra: il punteggio supera la soglia. Un allarme è l'unità tecnica emessa dal modello; è detto anche rilevamento. Nell'ibrido payload allarma per richiesta, mentre progressione e rate emettono un solo allarme per finestra/IP.
+Decisione del rilevatore su una richiesta o una finestra: il punteggio supera la soglia. Un allarme è l'unità tecnica emessa dal modello; è detto anche rilevamento. In 03_hybrid payload allarma per richiesta, mentre progressione, rate ed enumerazione emettono un solo allarme per finestra/IP.
 Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
 
 ### Incidente
@@ -219,7 +223,7 @@ Protocollo applicativo con cui client e server web si scambiano richieste e risp
 Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; RFC 9112, *HTTP/1.1*, DOI <https://doi.org/10.17487/RFC9112>.
 
 ### URI (Uniform Resource Identifier)
-Sequenza che identifica una risorsa: schema, autorità (host e porta), percorso, query e frammento. Nel log del proxy l'URI comprende percorso e query della richiesta; la sua lunghezza è la feature del Tentativo 0.
+Sequenza che identifica una risorsa: schema, autorità (host e porta), percorso, query e frammento. Nel log del proxy l'URI comprende percorso e query della richiesta; la sua lunghezza è la feature del rilevatore 01_base.
 Fonti: RFC 3986, *Uniform Resource Identifier (URI): Generic Syntax*, DOI <https://doi.org/10.17487/RFC3986>; RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
 
 ### Endpoint, path, query e parametri
@@ -343,7 +347,7 @@ Le challenge sono scenari d'attacco aggiuntivi lato server, separati dalla matri
 Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `docs/PLAN.md`.
 
 ### Spiegazione degli allarmi e triage
-La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il Tentativo A individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
+La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il rilevatore 02_char_distribution individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
 Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/esperimento/spiegazione.py`.
 
 ### Audit

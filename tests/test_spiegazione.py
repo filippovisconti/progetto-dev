@@ -54,7 +54,7 @@ def esempi_per_rilevatore() -> list[Allarme]:
     """Un allarme sintetico con i campi reali di ciascun rilevatore."""
     return [
         allarme(
-            "0",
+            "01_base",
             "richiesta",
             10,
             "2.2.2.2",
@@ -70,7 +70,7 @@ def esempi_per_rilevatore() -> list[Allarme]:
             },
         ),
         allarme(
-            "A",
+            "02_char_distribution",
             "richiesta",
             20,
             "2.2.2.2",
@@ -82,35 +82,43 @@ def esempi_per_rilevatore() -> list[Allarme]:
                 "parametri": ["id", "q"],
                 "carattere_piu_raro": "%",
                 "parametro_piu_raro": "q",
+                "n_parametri_sconosciuti": 0,
+                "parametri_sconosciuti": [],
                 "contributo": 2.5,
             },
-            {"alfa_smoothing": 0.001, "percentile_val": 99.5, "n_parametri_train": 2, "soglia": 4.0},
+            {
+                "alfa_smoothing": 0.001,
+                "percentile_val": 99.5,
+                "n_parametri_train": 2,
+                "nomi_parametro_train": 2,
+                "n_parametri_sconosciuti_max": 0.0,
+                "soglia": 4.0,
+            },
         ),
         allarme(
-            "ibrido",
+            "03_hybrid",
             "richiesta",
             130,
             "2.2.2.2",
             "rI",
             7.25,
             {
-                "p_payload": 0.001,
-                "p_progressione": 0.2,
-                "p_rate": 0.9,
-                "p_min": 0.001,
-                "p_fuso": 0.003,
                 "componente": "payload",
                 "score_payload": 3.0,
-                "secondi_in_ingresso": 99,
+                "secondi_in_ingresso": 2.0,
                 "tasso_deviante": 0.0,
+                "score_rate": 0.0,
+                "p_rate_grezzo": 1.0,
+                "rate_persistente": False,
                 "parametri": ["q"],
             },
             {
-                "metodo": "min-p Bonferroni",
+                "metodo": "soglie per componente su val",
                 "n_val": 1000,
-                "percentile_val": 99.5,
-                "alpha": 0.005,
                 "soglia": 0.5,
+                "soglia_payload": 0.5,
+                "soglia_progressione": 10.0,
+                "soglia_rate": 2.0,
             },
         ),
     ]
@@ -149,43 +157,42 @@ class SpiegazioneTest(unittest.TestCase):
 
     def test_frase_contiene_feature_e_riferimenti(self) -> None:
         casi = {a.tentativo: a for a in esempi_per_rilevatore()}
-        campi_0 = spiegazione.spiega_allarme(casi["0"], "GET /" + "a" * 79)
+        campi_0 = spiegazione.spiega_allarme(casi["01_base"], "GET /" + "a" * 79)
         self.assertIn("lunghezza_uri=80", campi_0["feature"])
         self.assertIn("scarto_dalla_mediana=68", campi_0["feature"])
         self.assertIn("mediana normale della lunghezza URI", campi_0["frase"])
         self.assertIn("5.00", campi_0["frase"])
 
-        campi_c = spiegazione.spiega_allarme(casi["ibrido"], "POST /search")
-        self.assertIn("p_payload=0.0010", campi_c["feature"])
-        self.assertIn("p_fuso=0.0030", campi_c["feature"])
-        self.assertIn("alpha=0.0050", campi_c["riferimento_normale"])
-        self.assertNotIn("p_rate", campi_c["feature"])
-        self.assertIn("soglia alpha", campi_c["frase"])
+        campi_c = spiegazione.spiega_allarme(casi["03_hybrid"], "POST /search")
+        self.assertIn("score_payload=3.00", campi_c["feature"])
+        self.assertIn("soglia_payload=0.50", campi_c["riferimento_normale"])
+        self.assertNotIn("score_rate", campi_c["feature"])
+        self.assertIn("soglia payload", campi_c["frase"])
 
-    def test_ibrido_finestra_spiegato_come_finestra(self) -> None:
+    def test_hybrid_finestra_spiegato_come_finestra(self) -> None:
         fine = BASE + timedelta(seconds=60)
         allarme_caso = allarme(
-            "ibrido",
+            "03_hybrid",
             "finestra",
             60,
             "2.2.2.2",
             "",
             0.8,
             {
-                "p_progressione": 0.001,
-                "p_rate": 0.2,
-                "p_min": 0.001,
-                "p_fuso": 0.003,
                 "componente": "progressione",
                 "secondi_in_ingresso": 12.0,
                 "tasso_deviante": 0.0,
+                "score_rate": 0.0,
+                "p_rate_grezzo": 1.0,
+                "rate_persistente": False,
             },
             {
-                "metodo": "min-p Bonferroni",
+                "metodo": "soglie per componente su val",
                 "n_val": 1000,
-                "percentile_val": 99.5,
-                "alpha": 0.005,
-                "soglia": 5.2983,
+                "soglia": 5.0,
+                "soglia_payload": 0.5,
+                "soglia_progressione": 5.0,
+                "soglia_rate": 2.0,
             },
             inizio=fine - timedelta(seconds=60),
             fine=fine,
@@ -193,12 +200,12 @@ class SpiegazioneTest(unittest.TestCase):
         campi = spiegazione.spiega_allarme(allarme_caso)
         self.assertIn("finestra", campi["richiesta"])
         self.assertIn("finestra", campi["frase"])
-        self.assertIn("p_fuso=0.0030", campi["feature"])
-        self.assertIn("alpha=0.0050", campi["riferimento_normale"])
+        self.assertIn("secondi_in_ingresso=12.00", campi["feature"])
+        self.assertIn("soglia_progressione=5.00", campi["riferimento_normale"])
 
-    def test_a_cita_carattere_e_parametro_piu_raro(self) -> None:
+    def test_char_distribution_cita_carattere_e_parametro_piu_raro(self) -> None:
         casi = {a.tentativo: a for a in esempi_per_rilevatore()}
-        campi_a = spiegazione.spiega_allarme(casi["A"], "GET /x")
+        campi_a = spiegazione.spiega_allarme(casi["02_char_distribution"], "GET /x")
         self.assertIn("carattere «%»", campi_a["frase"])
         self.assertIn("parametro q", campi_a["frase"])
         self.assertIn("è il più raro", campi_a["frase"])
@@ -206,7 +213,7 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertNotIn("carattere_piu_raro", campi_a["feature"])
 
         # Senza riferimenti normali, il campo feature elenca anche il raro.
-        non_anomalo = replace(casi["A"], valori_normali={})
+        non_anomalo = replace(casi["02_char_distribution"], valori_normali={})
         campi_normale = spiegazione.spiega_allarme(non_anomalo, "GET /x")
         self.assertIn("carattere_piu_raro=%", campi_normale["feature"])
         self.assertIn("parametro_piu_raro=q", campi_normale["feature"])
@@ -235,13 +242,13 @@ class SpiegazioneTest(unittest.TestCase):
                     )
 
         casi = {a.tentativo: a for a in esempi_per_rilevatore()}
-        campi_a = spiegazione.spiega_allarme(casi["A"], "GET /x")
+        campi_a = spiegazione.spiega_allarme(casi["02_char_distribution"], "GET /x")
         self.assertIn("n_parametri_train=2", campi_a["riferimento_normale"])
         self.assertIn("supera", campi_a["frase"])
         self.assertNotIn("non supera", campi_a["frase"])
 
         # Nessuna feature anomala: _contributi ricade sui confronti non superati.
-        c_fallback = replace(casi["A"], features={"n_parametri": 1})
+        c_fallback = replace(casi["02_char_distribution"], features={"n_parametri": 1})
         contributi_c = spiegazione._contributi(c_fallback)
         self.assertEqual(
             [chiave for chiave, _, _ in contributi_c],
@@ -279,7 +286,7 @@ class SpiegazioneTest(unittest.TestCase):
                 "attacco": True,
                 "tipo": "sqli",
                 "run": "test1",
-                "rilevatore": "T0",
+                "rilevatore": "01_base",
             },
             {
                 "allarme": attacchi[1],
@@ -287,7 +294,7 @@ class SpiegazioneTest(unittest.TestCase):
                 "attacco": True,
                 "tipo": "sqli",
                 "run": "test1",
-                "rilevatore": "A",
+                "rilevatore": "02_char_distribution",
             },
             {
                 "allarme": attacchi[2],
@@ -295,7 +302,7 @@ class SpiegazioneTest(unittest.TestCase):
                 "attacco": False,
                 "tipo": "",
                 "run": "test1",
-                "rilevatore": "ibrido",
+                "rilevatore": "03_hybrid",
             },
         ]
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,7 +365,7 @@ class SpiegazioneTest(unittest.TestCase):
                         "attacco": False,
                         "tipo": "",
                         "run": "test1",
-                        "rilevatore": "T0",
+                        "rilevatore": "01_base",
                     }
                 ],
                 ["sqli"],
@@ -401,7 +408,7 @@ class SpiegazioneTest(unittest.TestCase):
             richieste=[],
         )
         attacco = allarme(
-            "0",
+            "01_base",
             "richiesta",
             5,
             "2.2.2.2",
@@ -411,7 +418,7 @@ class SpiegazioneTest(unittest.TestCase):
             {"mediana_lunghezza_uri": 4, "mad_effettiva": 1, "soglia": 5.0},
         )
         falso = allarme(
-            "A",
+            "02_char_distribution",
             "richiesta",
             6,
             "1.1.1.1",
@@ -422,8 +429,8 @@ class SpiegazioneTest(unittest.TestCase):
         )
         risultati = {
             "rilevatori": {
-                "T0": {"allarmi_test": [[attacco, falso]]},
-                "A": {"allarmi_test": [[falso]]},
+                "01_base": {"allarmi_test": [[attacco, falso]]},
+                "02_char_distribution": {"allarmi_test": [[falso]]},
             }
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -443,11 +450,11 @@ class SpiegazioneTest(unittest.TestCase):
 
 
 class SpiegazioneNuoveFeatureTest(unittest.TestCase):
-    def _allarme_t0(
+    def _allarme_base(
         self, sec: int, score: float, request_id: str | None = None
     ) -> Allarme:
         return allarme(
-            "0",
+            "01_base",
             "richiesta",
             sec,
             "10.0.0.1",
@@ -493,50 +500,117 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
         ):
             self.assertNotIn(vecchia, spiegazione._ETICHETTE)
 
-    def test_ibrido_mostra_componente_dominante_anche_con_altre_anomalie(self) -> None:
-        allarme_ibrido = allarme(
-            "ibrido",
+    def test_hybrid_mostra_componente_dominante_anche_con_altre_anomalie(self) -> None:
+        allarme_hybrid = allarme(
+            "03_hybrid",
             "finestra",
             360,
             "10.0.0.7",
             "",
             5.5,
             {
-                "p_payload": 0.0005,
-                "p_progressione": 1.0,
-                "p_rate": 0.001,
+                "componente": "payload",
+                "score_payload": 5.5,
+                "secondi_in_ingresso": 0.0,
+                "tasso_deviante": 3.0,
+                "score_rate": 3.0,
                 "p_rate_grezzo": 0.001,
                 "rate_persistente": True,
-                "p_min": 0.0005,
-                "p_fuso": 0.0015,
-                "componente": "payload",
-                "secondi_in_ingresso": 0.0,
-                "tasso_deviante": 0.0,
             },
             {
-                "metodo": "min-p Bonferroni",
+                "metodo": "soglie per componente su val",
                 "n_val": 1000,
-                "percentile_val": 99.5,
-                "alpha": 0.005,
-                "soglia": 0.5,
+                "soglia": 1.0,
+                "soglia_payload": 1.0,
+                "soglia_progressione": 2.0,
+                "soglia_rate": 2.0,
             },
             inizio=BASE + timedelta(seconds=300),
             fine=BASE + timedelta(seconds=360),
         )
-        campi = spiegazione.spiega_allarme(allarme_ibrido)
+        campi = spiegazione.spiega_allarme(allarme_hybrid)
         self.assertIn("componente dominante", campi["frase"])
         self.assertIn("payload", campi["frase"])
         self.assertIn("componente=payload", campi["feature"])
+        self.assertIn("score_rate=3.00", campi["feature"])
         self.assertIn("p_rate_grezzo", spiegazione._PROBABILITA)
         self.assertIn("p_rate_grezzo", spiegazione._ETICHETTE)
         self.assertIn("rate_persistente", spiegazione._ETICHETTE)
 
+    def test_hybrid_enumerazione_spiega_template_e_valori(self) -> None:
+        allarme_enum = allarme(
+            "03_hybrid",
+            "finestra",
+            420,
+            "10.0.0.9",
+            "",
+            54.0,
+            {
+                "componente": "enumerazione",
+                "score_enumerazione": 54.0,
+                "template_piu_enumerato": "/api/BasketItems/{n}",
+                "valori_distinti_template": 54,
+                "template_sconosciuti": 0,
+                "path_esempio": "/api/BasketItems/1",
+            },
+            {
+                "metodo": "soglie per componente su val",
+                "n_val": 5380,
+                "soglia": 13.0,
+                "soglia_enumerazione": 13.0,
+                "soglia_payload": 142.76,
+                "soglia_progressione": 0.0,
+                "soglia_rate": 3.17,
+            },
+            inizio=BASE + timedelta(seconds=360),
+            fine=BASE + timedelta(seconds=420),
+        )
+        campi = spiegazione.spiega_allarme(allarme_enum)
+        self.assertIn("score_enumerazione=54.00", campi["feature"])
+        self.assertIn(
+            "template_piu_enumerato=/api/BasketItems/{n}", campi["feature"]
+        )
+        self.assertIn("valori_distinti_template=54", campi["feature"])
+        self.assertIn("componente=enumerazione", campi["feature"])
+        self.assertIn("/api/BasketItems/{n}", campi["frase"])
+
+    def test_char_distribution_spiega_parametro_sconosciuto(self) -> None:
+        allarme_a = allarme(
+            "02_char_distribution",
+            "richiesta",
+            10,
+            "10.0.0.1",
+            "r-probe",
+            20.0,
+            {
+                "n_parametri": 2,
+                "n_caratteri": 20,
+                "parametri": ["q", "probe"],
+                "carattere_piu_raro": "0",
+                "parametro_piu_raro": "probe",
+                "contributo": 2.0,
+                "n_parametri_sconosciuti": 1,
+                "parametri_sconosciuti": ["probe"],
+            },
+            {
+                "alfa_smoothing": 0.001,
+                "percentile_val": 99.5,
+                "n_parametri_train": 2,
+                "nomi_parametro_train": 2,
+                "n_parametri_sconosciuti_max": 0.0,
+                "soglia": 4.0,
+            },
+        )
+        campi = spiegazione.spiega_allarme(allarme_a)
+        self.assertIn("n_parametri_sconosciuti=1", campi["feature"])
+        self.assertIn("probe", campi["frase"])
+
     def test_seleziona_top_score_ordine_limite_e_determinismo(self) -> None:
         esempi = [
             {
-                "allarme": self._allarme_t0(sec, score),
+                "allarme": self._allarme_base(sec, score),
                 "richiesta": f"GET /{sec}",
-                "rilevatore": "0",
+                "rilevatore": "01_base",
                 "run": "test1",
                 "tipo": "sqli",
                 "attacco": True,
@@ -562,8 +636,8 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
             }
             for i, allarme_caso in enumerate(attacchi)
         ]
-        ibrido_top = allarme(
-            "ibrido",
+        hybrid_top = allarme(
+            "03_hybrid",
             "finestra",
             420,
             "10.0.0.8",
@@ -571,21 +645,29 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
             99.0,
             {
                 "componente": "rate",
-                "p_rate": 0.001,
+                "score_payload": 0.0,
+                "secondi_in_ingresso": 0.0,
+                "tasso_deviante": 99.0,
+                "score_rate": 99.0,
                 "p_rate_grezzo": 0.001,
                 "rate_persistente": True,
-                "p_min": 0.001,
-                "p_fuso": 0.003,
             },
-            {"alpha": 0.005, "soglia": 0.5},
+            {
+                "metodo": "soglie per componente su val",
+                "n_val": 1000,
+                "soglia": 0.5,
+                "soglia_payload": 0.5,
+                "soglia_progressione": 0.5,
+                "soglia_rate": 0.5,
+            },
             inizio=BASE + timedelta(seconds=360),
             fine=BASE + timedelta(seconds=420),
         )
         esempi.append(
             {
-                "allarme": ibrido_top,
+                "allarme": hybrid_top,
                 "richiesta": "POST /search",
-                "rilevatore": "ibrido",
+                "rilevatore": "03_hybrid",
                 "run": "test1",
                 "tipo": "sqli",
                 "attacco": True,
@@ -600,7 +682,7 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
         sezione = testo.split(intestazione, 1)[1].split("\n## ", 1)[0]
         self.assertEqual(sezione.count("- **Rilevatore:**"), 3)
         self.assertIn("99.00", sezione)
-        self.assertIn("**Rilevatore:** `ibrido`", sezione)
+        self.assertIn("**Rilevatore:** `03_hybrid`", sezione)
         self.assertIn("**Richiesta/finestra:**", sezione)
         self.assertIn("**Punteggio:**", sezione)
         self.assertIn("**Componente dominante:** rate", sezione)

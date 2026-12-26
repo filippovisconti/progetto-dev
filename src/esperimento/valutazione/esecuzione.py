@@ -70,6 +70,29 @@ def _punteggi_test(
     return candidati
 
 
+def _soglie_punto(punto: dict[str, Any]) -> float | dict[str, float]:
+    """Soglia singola (01_base/02_char_distribution) o mappa per componente (03_hybrid)."""
+    return punto["soglie"] if "soglie" in punto else punto["soglia"]
+
+
+def _voce_curva_senza_candidati(
+    punto: dict[str, Any], metriche_test: dict[str, Any]
+) -> dict[str, Any]:
+    """Voce di curva per rilevatori senza candidati test (regola fissa)."""
+    voce: dict[str, Any] = {
+        "percentile": None,
+        "falsi_incidenti_ora": metriche_test["falsi_incidenti_ora"],
+        "recall_tier": metriche_test["recall_tier"],
+        "regola_fissa": True,
+    }
+    soglie = _soglie_punto(punto)
+    if isinstance(soglie, dict):
+        voce["soglie"] = soglie
+    else:
+        voce["soglia"] = soglie
+    return voce
+
+
 def esegui_valutazione(
     config: dict[str, str] | None = None, root: Path | None = None
 ) -> dict[str, Any]:
@@ -126,7 +149,7 @@ def esegui_valutazione(
                 )
                 candidati_test.append(candidati)
             allarmi_test = [
-                filtra_candidati(candidati, punto["soglia"])
+                filtra_candidati(candidati, _soglie_punto(punto))
                 for candidati in candidati_test
             ]
             candidati_challenge: list[list[Allarme]] = []
@@ -136,7 +159,7 @@ def esegui_valutazione(
                 )
                 candidati_challenge.append(candidati)
             allarmi_challenge = [
-                filtra_candidati(candidati, punto["soglia"])
+                filtra_candidati(candidati, _soglie_punto(punto))
                 for candidati in candidati_challenge
             ]
         else:
@@ -194,13 +217,7 @@ def esegui_valutazione(
             )
         else:
             risultati["curve"][nome] = [
-                {
-                    "percentile": None,
-                    "soglia": punto["soglia"],
-                    "falsi_incidenti_ora": metriche_test["falsi_incidenti_ora"],
-                    "recall_tier": metriche_test["recall_tier"],
-                    "regola_fissa": True,
-                }
+                _voce_curva_senza_candidati(punto, metriche_test)
             ]
 
     episodi_appaiati = _episodi_appaiati(risultati["metriche_test"])
