@@ -1249,7 +1249,12 @@ class TestIntegrazioneD28(unittest.TestCase):
             self.assertTrue(percorso.is_file())
             self.assertEqual(percorso.parent, self.root / "results")
         testo_val = Path(risultati["tabella_valutazione"]).read_text(encoding="utf-8")
-        self.assertIn("## Tabella di valutazione", testo_val)
+        self.assertIn(
+            r"\captionof{table}{Prestazioni dei tre rilevatori sul test "
+            r"al punto operativo scelto.}",
+            testo_val,
+        )
+        self.assertNotIn("## Tabella di valutazione", testo_val)
         self.assertIn("precision allarmi", testo_val)
         self.assertIn("falsi allarmi/1000 richieste normali", testo_val)
         self.assertNotIn("| allarmi/1000 richieste normali", testo_val)
@@ -1290,29 +1295,32 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertIn("`alpha=", testo_criteri)
         for nome in ("01_base", "02_char_distribution"):
             self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
-        self.assertIn("### Criteri di accettazione", testo_criteri)
-        self.assertIn("### Verifica con bootstrap appaiato", testo_criteri)
+        self.assertIn(
+            "Table: Criteri di accettazione e relativo esito.", testo_criteri
+        )
+        self.assertIn(
+            "Table: Verifica con bootstrap appaiato sugli episodi.", testo_criteri
+        )
+        self.assertNotIn("### Criteri di accettazione", testo_criteri)
         testo_conf = Path(risultati["tabella_confronto"]).read_text(encoding="utf-8")
-        for sezione in (
-            "### Matrice principale",
-            "### Per famiglia",
-            "### Challenge (appendice)",
-            "### Prestazioni al punto operativo",
-            "D22",
+        for didascalia in (
+            "Table: Confronto 3×3 rilevatore × difficoltà: recall e falsi allarmi/ora.",
+            "Table: Recall per famiglia di attacco.",
+            "Table: Recall per categoria OWASP sulle challenge.",
         ):
-            self.assertIn(sezione, testo_conf)
+            self.assertIn(didascalia, testo_conf)
+        self.assertNotRegex(testo_conf, r"\bD\d{2}\b")
         self.assertIn("`vincitore=", testo_conf)
         self.assertIn("`FA/ora=", testo_conf)
-        sezione_figura = testo_conf.split("### Prestazioni al punto operativo", 1)[1]
         self.assertIn(
             "![Confronto al punto operativo: in alto i recall per difficoltà dei "
             "tre rilevatori; in basso i falsi incidenti/ora (totali) con la linea verticale "
             "del budget e i mancati rilevamenti per difficoltà]"
             "(results/confronto_punti_operativi.pdf){width=100%}",
-            sezione_figura,
+            testo_conf,
         )
-        self.assertNotIn("| parametro |", sezione_figura)
-        self.assertNotIn("| 95.00 |", sezione_figura)
+        self.assertNotIn("| parametro |", testo_conf)
+        self.assertNotIn("| 95.00 |", testo_conf)
         # Determinismo tra esecuzioni: stesse metriche e tabelle.
         secondo = esegui_valutazione(self.config, self.root)
         self.assertEqual(
