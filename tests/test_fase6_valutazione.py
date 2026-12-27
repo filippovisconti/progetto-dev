@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import shutil
 import tempfile
 import time
@@ -33,6 +34,10 @@ from src.esperimento.valutazione.esecuzione import (
     esegui_valutazione,
 )
 from src.esperimento.valutazione.incidenti import _evento_e_attacco, raggruppa_incidenti
+from src.esperimento.valutazione.intervalli import (
+    intervallo_binomiale,
+    intervallo_poisson,
+)
 from src.esperimento.valutazione.metriche import aggrega_run, valuta_run
 from src.esperimento.valutazione.soglie import (
     filtra_candidati,
@@ -42,6 +47,7 @@ from src.esperimento.valutazione.soglie import (
 from src.esperimento.valutazione.tabelle import (
     _formatta_soglie,
     _leggi_falsi_incidenti,
+    _righe_discussione,
     stampa_criteri,
 )
 
@@ -148,6 +154,47 @@ class TestIncidenti(unittest.TestCase):
     def test_gap_negativo_errore(self) -> None:
         with self.assertRaises(ValueError):
             raggruppa_incidenti([], -1)
+
+
+class TestIntervalli(unittest.TestCase):
+    def test_poisson_esatto_pochi_eventi(self) -> None:
+        inf, sup = intervallo_poisson(1, 3.7, 0.05)
+        self.assertAlmostEqual(inf, 0.00684265, places=6)
+        self.assertAlmostEqual(sup, 1.50584957, places=5)
+        inf0, sup0 = intervallo_poisson(0, 3.7, 0.05)
+        self.assertEqual(inf0, 0.0)
+        self.assertAlmostEqual(sup0, -math.log(0.025) / 3.7, places=10)
+        self.assertLessEqual(inf, 1 / 3.7)
+        self.assertGreaterEqual(sup, 1 / 3.7)
+
+    def test_poisson_argomenti_non_validi(self) -> None:
+        with self.assertRaises(ValueError):
+            intervallo_poisson(-1, 1.0)
+        with self.assertRaises(ValueError):
+            intervallo_poisson(1, 0.0)
+        with self.assertRaises(ValueError):
+            intervallo_poisson(1, 1.0, 1.0)
+
+    def test_binomiale_clopper_pearson_valori_noti(self) -> None:
+        inf, sup = intervallo_binomiale(5, 6, 0.05)
+        self.assertAlmostEqual(inf, 0.358765, places=5)
+        self.assertAlmostEqual(sup, 0.995789, places=5)
+        inf0, sup0 = intervallo_binomiale(0, 6, 0.05)
+        self.assertEqual(inf0, 0.0)
+        self.assertAlmostEqual(sup0, 0.459258, places=5)
+        inf6, sup6 = intervallo_binomiale(6, 6, 0.05)
+        self.assertAlmostEqual(inf6, 0.540742, places=5)
+        self.assertEqual(sup6, 1.0)
+
+    def test_binomiale_simmetria_e_errori(self) -> None:
+        inf, sup = intervallo_binomiale(1, 6, 0.05)
+        inf_sym, sup_sym = intervallo_binomiale(5, 6, 0.05)
+        self.assertAlmostEqual(inf, 1.0 - sup_sym, places=10)
+        self.assertAlmostEqual(sup, 1.0 - inf_sym, places=10)
+        with self.assertRaises(ValueError):
+            intervallo_binomiale(0, 0)
+        with self.assertRaises(ValueError):
+            intervallo_binomiale(2, 1)
 
 
 class TestMatching(unittest.TestCase):
@@ -405,6 +452,141 @@ class TestMetricheAllarmi(unittest.TestCase):
         self.assertEqual(arrotonda_score(27.47774, config), 27.4777)
 
 
+    def test_intervalli_esatti_e_distribuzione_ritardi(self) -> None:
+        episodi = [
+            {
+                "run": "test1",
+                "id_episodio": "ep-1",
+                "difficolta": "facile",
+                "famiglia": "injection",
+                "categoria_owasp": "A03",
+                "rilevato": True,
+                "ritardo": 10.0,
+            },
+            {
+                "run": "test1",
+                "id_episodio": "ep-2",
+                "difficolta": "media",
+                "famiglia": "injection",
+                "categoria_owasp": "A03",
+                "rilevato": True,
+                "ritardo": 30.0,
+            },
+            {
+                "run": "test2",
+                "id_episodio": "ep-3",
+                "difficolta": "difficile",
+                "famiglia": "scanning-rate",
+                "categoria_owasp": "A05",
+                "rilevato": False,
+                "ritardo": None,
+            },
+        ]
+        metriche = aggrega_run([self._run(episodi_valutati=episodi)], CONFIG_MIN)
+        self.assertEqual(metriche["ritardo_medio"], 20.0)
+        self.assertEqual(metriche["ritardo_mediano"], 20.0)
+        self.assertEqual(metriche["ritardo_p95"], 29.0)
+        self.assertEqual(metriche["episodi_rilevati"], 2)
+        self.assertAlmostEqual(metriche["recall_episodio"], 2 / 3)
+        self.assertLessEqual(
+            metriche["recall_episodio_ic_inf"], metriche["recall_episodio"]
+        )
+        self.assertGreaterEqual(
+            metriche["recall_episodio_ic_sup"], metriche["recall_episodio"]
+        )
+        self.assertIsNotNone(metriche["recall_categoria_ic"]["A03"]["inf"])
+        self.assertIsNotNone(metriche["recall_tier_ic"]["facile"]["sup"])
+        # 1 falso incidente in 2 h: IC Poisson esatto (Garwood).
+        self.assertAlmostEqual(
+            metriche["falsi_incidenti_ora_ic_inf"], 0.0253178 / 2.0, places=5
+        )
+        self.assertAlmostEqual(
+            metriche["falsi_incidenti_ora_ic_sup"], 5.5716434 / 2.0, places=4
+        )
+        self.assertLessEqual(
+            metriche["precision_incidenti_ic_inf"], metriche["precision_incidenti"]
+        )
+        self.assertGreaterEqual(
+            metriche["precision_incidenti_ic_sup"], metriche["precision_incidenti"]
+        )
+
+    def test_ic_esatti_con_zero_eventi(self) -> None:
+        metriche = aggrega_run(
+            [
+                self._run(
+                    incidenti=0,
+                    incidenti_veri=0,
+                    incidenti_falsi=0,
+                    allarmi=0,
+                    allarmi_falsi=0,
+                )
+            ],
+            CONFIG_MIN,
+        )
+        self.assertEqual(metriche["falsi_incidenti_ora_ic_inf"], 0.0)
+        self.assertAlmostEqual(
+            metriche["falsi_incidenti_ora_ic_sup"],
+            -math.log(0.025) / 2.0,
+            places=10,
+        )
+        self.assertEqual(metriche["falsi_allarmi_ora_ic_inf"], 0.0)
+        self.assertIsNone(metriche["precision_incidenti_ic_inf"])
+        self.assertIsNone(metriche["precision_incidenti_ic_sup"])
+
+
+class TestDiscussioneGenerata(unittest.TestCase):
+    def test_punti_dinamici_senza_numeri_cablati(self) -> None:
+        risultati = {
+            "rilevatori": {
+                "03_hybrid": {
+                    "punto_operativo": {
+                        "soglie": {
+                            "payload": 0.5,
+                            "progressione": 0.0,
+                            "rate": 0.0,
+                            "enumerazione": 1.0,
+                        }
+                    }
+                }
+            },
+            "metriche_test": {
+                "03_hybrid": {
+                    "episodi_valutati": [
+                        {
+                            "difficolta": "facile",
+                            "famiglia": "altra-famiglia",
+                            "rilevato": False,
+                        },
+                        {
+                            "difficolta": "media",
+                            "famiglia": "injection",
+                            "rilevato": True,
+                        },
+                        {
+                            "difficolta": "difficile",
+                            "famiglia": "injection",
+                            "rilevato": True,
+                        },
+                    ],
+                    "recall_tier": {
+                        "facile": 0.5,
+                        "media": 0.75,
+                        "difficile": 1.0,
+                    },
+                }
+            },
+        }
+        testo = "\n".join(_righe_discussione(risultati))
+        self.assertIn("micro-media", testo)
+        self.assertIn("finestra", testo)
+        self.assertIn("request_id", testo)
+        self.assertIn("progressione=0.00", testo)
+        self.assertIn("altra-famiglia (1/1)", testo)
+        self.assertNotIn("scanning-rate", testo)
+        self.assertIn("facile 0.50", testo)
+        self.assertIn("il livello più debole è facile", testo)
+
+
 class TestPuntoOperativo(unittest.TestCase):
     def test_soglia_piu_sensibile_entro_budget(self) -> None:
         candidati = [
@@ -644,8 +826,8 @@ class TestBootstrapECriteri(unittest.TestCase):
         for i, tier in enumerate(("facile", "media", "difficile") * 2):
             righe.append(
                 {
-                    "run": "test1",
-                    "id_episodio": f"e{i}",
+                    "run": f"test{i // 3 + 1}",
+                    "id_episodio": f"test{i // 3 + 1}-e{i}",
                     "difficolta": tier,
                     "famiglia": "injection",
                     "categoria_owasp": "A03",
@@ -665,6 +847,10 @@ class TestBootstrapECriteri(unittest.TestCase):
         self.assertEqual(primo["p_value"], 0.0)
         self.assertLessEqual(primo["ic_inf"], primo["delta"])
         self.assertGreaterEqual(primo["ic_sup"], primo["delta"])
+        # I due episodi difficili appartengono a due run distinte.
+        self.assertEqual(primo["cluster"], "run")
+        self.assertEqual(primo["n_cluster"], 2)
+        self.assertEqual(primo["n_episodi"], 2)
         uguale = [
             {
                 **ep,
@@ -676,6 +862,49 @@ class TestBootstrapECriteri(unittest.TestCase):
         boot = bootstrap_appaiato(uguale, CONFIG_MIN, "macro")
         self.assertEqual(boot["delta"], 0.0)
         self.assertEqual(boot["p_value"], 1.0)
+
+    def test_bootstrap_cluster_per_run_ricampiona_gruppi_interi(self) -> None:
+        righe: list[dict[str, Any]] = []
+        for run in ("test1", "test2"):
+            for indice in range(2):
+                righe.append(
+                    {
+                        "run": run,
+                        "id_episodio": f"{run}-e{indice}",
+                        "difficolta": "difficile",
+                        "famiglia": "injection",
+                        "categoria_owasp": "A03",
+                        "01_base": False,
+                        "02_char_distribution": indice == 1,
+                        "03_hybrid": indice == 0,
+                    }
+                )
+        risultato = bootstrap_appaiato(righe, CONFIG_MIN, "hard")
+        self.assertEqual(risultato["cluster"], "run")
+        self.assertEqual(risultato["n_cluster"], 2)
+        self.assertEqual(risultato["n_episodi"], 4)
+        # Dentro ogni run i due episodi si compensano: se i gruppi restano
+        # interi il delta è sempre zero, ricampionando episodi singoli no.
+        self.assertEqual(risultato["delta"], 0.0)
+        self.assertEqual(risultato["ic_inf"], 0.0)
+        self.assertEqual(risultato["ic_sup"], 0.0)
+        self.assertEqual(risultato["p_value"], 1.0)
+
+    def test_bootstrap_richiede_almeno_due_run(self) -> None:
+        episodio = {
+            "run": "test1",
+            "id_episodio": "test1-e0",
+            "difficolta": "difficile",
+            "famiglia": "injection",
+            "categoria_owasp": "A03",
+            "01_base": False,
+            "02_char_distribution": False,
+            "03_hybrid": True,
+        }
+        with self.assertRaisesRegex(ValueError, "almeno 2 run"):
+            bootstrap_appaiato([episodio], CONFIG_MIN, "hard")
+        with self.assertRaisesRegex(ValueError, "senza run"):
+            bootstrap_appaiato([{**episodio, "run": ""}], CONFIG_MIN, "hard")
 
     def test_verifica_criteri(self) -> None:
         articolo: dict[str, dict[str, Any]] = {
@@ -1280,6 +1509,12 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("02_char_distribution &", testo_val)
         self.assertIn("recall episodi (mancati/totale)", testo_val)
         self.assertRegex(testo_val, r"\(\d+/\d+ mancati\)")
+        self.assertIn("ore esposte", testo_val)
+        self.assertIn("compatibile con il budget", testo_val)
+        self.assertIn("IC 95%", testo_val)
+        self.assertIn("ritardo (s) media/mediana/p95", testo_val)
+        self.assertRegex(testo_val, r"\[\d+\.\d+–\d+\.\d+\]")
+        self.assertRegex(testo_val, r"\(\d+/\d+ incidenti\)")
         self.assertIn(
             r"\captionof{table}{Precisione e falsi allarmi dei tre rilevatori sul test.}",
             testo_prec,
@@ -1290,6 +1525,8 @@ class TestIntegrazioneD28(unittest.TestCase):
         )
         self.assertIn("precision allarmi", testo_prec)
         self.assertIn("falsi allarmi/1000 richieste normali", testo_prec)
+        self.assertIn("IC 95%", testo_prec)
+        self.assertRegex(testo_prec, r"\(\d+/\d+\)")
         self.assertNotIn("Nota: falsi allarmi/1000", testo_prec)
         self.assertNotIn(r"\begin{longtable}", testo_prec)
         for numero in ("1", "2", "3"):
@@ -1313,12 +1550,17 @@ class TestIntegrazioneD28(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertRegex(testo_criteri, r"`[0-9a-z_]+=(ok|fuori)`")
+        self.assertIn("compatibile con il budget", testo_criteri)
         self.assertIn(
             "Table: Criteri di accettazione e relativo esito.", testo_criteri
         )
         self.assertNotIn("### Criteri di accettazione", testo_criteri)
         self.assertNotIn("Table: Verifica con bootstrap", testo_criteri)
-        self.assertIn("Table: Verifica con bootstrap appaiato sugli episodi.", testo_boot)
+        self.assertIn(
+            "Table: Verifica con bootstrap appaiato a cluster per run.", testo_boot
+        )
+        self.assertIn("cluster (n)", testo_boot)
+        self.assertIn("run (2)", testo_boot)
         self.assertIn("`bootstrap=", testo_boot)
         self.assertIn("`resample=", testo_boot)
         self.assertIn("`alpha=", testo_boot)
@@ -1341,14 +1583,27 @@ class TestIntegrazioneD28(unittest.TestCase):
             "Table: Confronto 3×3 rilevatore × difficoltà: recall e falsi allarmi/ora.",
             testo_difficolta,
         )
-        self.assertIn("Tra chi rispetta il budget di falsi allarmi/ora (", testo_difficolta)
+        self.assertIn(
+            "Tra chi è compatibile con il budget di falsi allarmi/ora (", testo_difficolta
+        )
         self.assertIn("ha il recall più alto.", testo_difficolta)
+        self.assertIn("micro-media", testo_difficolta)
+        self.assertIn("finestra/IP", testo_difficolta)
+        self.assertIn("request_id", testo_difficolta)
+        self.assertIn("progressione=", testo_difficolta)
+        self.assertIn("Mancati di 03_hybrid", testo_difficolta)
+        self.assertIn("livello più debole", testo_difficolta)
+        self.assertIn("facile ", testo_difficolta)
+        self.assertIn("difficile ", testo_difficolta)
         self.assertNotIn("vincitore=", testo_difficolta)
         self.assertNotIn("FA/ora=", testo_difficolta)
         self.assertIn("Table: Recall per famiglia di attacco.", testo_famiglie)
         self.assertIn(
             "Table: Recall per categoria OWASP sulle challenge.", testo_challenge
         )
+        self.assertIn("Clopper-Pearson", testo_challenge)
+        self.assertRegex(testo_challenge, r"\[\d+\.\d+–\d+\.\d+\]")
+        self.assertRegex(testo_challenge, r"\(\d+/\d+\)")
         for testo in (
             testo_difficolta,
             testo_famiglie,

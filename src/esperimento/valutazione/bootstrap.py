@@ -9,12 +9,39 @@ from src.esperimento.rilevatori.comuni import calibra_soglia
 from .dati import ORDINE_DIFFICOLTA
 
 
+def _chiave_cluster(episodio: dict[str, Any]) -> str:
+    """La run è il cluster: le varianti al suo interno sono correlate."""
+    run = str(episodio.get("run", ""))
+    if not run:
+        raise ValueError("bootstrap_appaiato: episodio senza run")
+    return run
+
+
+def _raggruppa_cluster(
+    episodi: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    """Gruppi ordinati in modo deterministico, uno per run."""
+    gruppi: dict[str, list[dict[str, Any]]] = {}
+    ordinati = sorted(
+        episodi,
+        key=lambda ep: (str(ep.get("run", "")), str(ep.get("id_episodio", ""))),
+    )
+    for episodio in ordinati:
+        gruppi.setdefault(_chiave_cluster(episodio), []).append(episodio)
+    return [gruppi[chiave] for chiave in sorted(gruppi)]
+
+
 def bootstrap_appaiato(
     episodi: list[dict[str, Any]],
     config: dict[str, str],
     modalita: str,
 ) -> dict[str, Any]:
-    """Bootstrap appaiato sugli episodi per hard o macro (seed e B da config.env)."""
+    """Bootstrap appaiato a cluster per run sugli episodi per hard o macro (seed e B da config.env).
+
+    Dalla Fase 1 le varianti sono indipendenti tra run, quindi il cluster è la
+    run: gli episodi della stessa run condividono traffico e condizioni e vengono
+    ricampionati insieme. Con meno di due run il bootstrap non stima incertezza.
+    """
     if modalita not in ("hard", "macro"):
         raise ValueError(f"bootstrap_appaiato: modalita non valida {modalita!r}")
     if not episodi:
@@ -25,6 +52,11 @@ def bootstrap_appaiato(
         unita = [episodio for episodio in episodi if episodio["difficolta"] in ORDINE_DIFFICOLTA]
     if not unita:
         raise ValueError(f"bootstrap_appaiato: nessun episodio per {modalita}")
+    cluster = _raggruppa_cluster(unita)
+    if len(cluster) < 2:
+        raise ValueError(
+            "bootstrap_appaiato: servono almeno 2 run per stimare l'incertezza"
+        )
 
     def statistica(campione: list[dict[str, Any]]) -> float:
         def recall(nome: str, filtro: list[dict[str, Any]]) -> float:
@@ -66,9 +98,12 @@ def bootstrap_appaiato(
     rng = random.Random(seed)
     delta_osservato = statistica(unita)
     deltas: list[float] = []
+    n_cluster = len(cluster)
     for _ in range(resamples):
-        indici = [rng.randrange(len(unita)) for _ in unita]
-        deltas.append(statistica([unita[indice] for indice in indici]))
+        campione: list[dict[str, Any]] = []
+        for _ in range(n_cluster):
+            campione.extend(cluster[rng.randrange(n_cluster)])
+        deltas.append(statistica(campione))
     deltas_ordinati = sorted(deltas)
     ic_inf = calibra_soglia(deltas_ordinati, alpha / 2.0 * 100.0)
     ic_sup = calibra_soglia(deltas_ordinati, (1.0 - alpha / 2.0) * 100.0)
@@ -80,6 +115,8 @@ def bootstrap_appaiato(
         "ic_sup": ic_sup,
         "p_value": p_value,
         "n_episodi": len(unita),
+        "cluster": "run",
+        "n_cluster": n_cluster,
         "resamples": resamples,
         "seed": seed,
     }

@@ -32,6 +32,198 @@ def _leggi_falsi_incidenti(metriche: dict[str, Any]) -> str:
     return f"{valore} (1 ogni {float(minuti):.1f} min)"
 
 
+def _livello_ic(config: dict[str, str]) -> str:
+    """Livello percentuale dell'IC, derivato da BOOTSTRAP_ALPHA."""
+    return f"{100.0 * (1.0 - float(config['BOOTSTRAP_ALPHA'])):.0f}%"
+
+
+def _formatta_ic(inf: Any, sup: Any) -> str:
+    """Intervallo [inf–sup] a due decimali, oppure «—» se non definito."""
+    if inf is None or sup is None:
+        return "—"
+    return f"[{formatta_metrica(float(inf))}–{formatta_metrica(float(sup))}]"
+
+
+def _cella_falsi_incidenti(metriche: dict[str, Any]) -> str:
+    """Tasso, IC, lettura umana e conteggio assoluto dei falsi incidenti."""
+    ic = _formatta_ic(
+        metriche.get("falsi_incidenti_ora_ic_inf"),
+        metriche.get("falsi_incidenti_ora_ic_sup"),
+    )
+    conteggio = f"{metriche['incidenti_falsi']}/{metriche['incidenti']}"
+    return f"{_leggi_falsi_incidenti(metriche)} {ic} ({conteggio} incidenti)"
+
+
+def _cella_recall(metriche: dict[str, Any]) -> str:
+    """Recall, IC esatto e conteggio mancati/totale."""
+    ic = _formatta_ic(
+        metriche.get("recall_episodio_ic_inf"),
+        metriche.get("recall_episodio_ic_sup"),
+    )
+    return (
+        f"{formatta_metrica(float(metriche['recall_episodio']))} {ic} "
+        f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati)"
+    )
+
+
+def _cella_ritardi(metriche: dict[str, Any]) -> str:
+    """Media, mediana e p95 del ritardo sui soli episodi rilevati."""
+    return " / ".join(
+        formatta_metrica(float(metriche.get(campo, 0.0)))
+        for campo in ("ritardo_medio", "ritardo_mediano", "ritardo_p95")
+    )
+
+
+def _conteggi_episodi(
+    metriche: dict[str, Any], campo: str
+) -> dict[str, dict[str, int]]:
+    """Rilevati/totali per valore di `campo` (es. categoria OWASP)."""
+    conteggi: dict[str, dict[str, int]] = {}
+    for episodio in metriche.get("episodi_valutati", []):
+        chiave = str(episodio.get(campo, ""))
+        voce = conteggi.setdefault(chiave, {"rilevati": 0, "totali": 0})
+        voce["totali"] += 1
+        if episodio.get("rilevato"):
+            voce["rilevati"] += 1
+    return conteggi
+
+
+def _cella_episodi_con_ic(
+    recall: float,
+    ic: dict[str, Any] | None,
+    conteggio: dict[str, int] | None,
+) -> str:
+    """Recall con IC esatto e, se disponibile, conteggio rilevati/totali."""
+    parti = [formatta_metrica(float(recall))]
+    if ic is not None:
+        parti.append(_formatta_ic(ic.get("inf"), ic.get("sup")))
+    if conteggio is not None:
+        parti.append(f"({conteggio['rilevati']}/{conteggio['totali']})")
+    return " ".join(parti)
+
+
+def _cella_challenge_categoria(
+    metriche: dict[str, Any] | None, categoria: str
+) -> str:
+    """Recall di una categoria challenge con IC esatto e conteggio."""
+    if metriche is None:
+        return _cella_episodi_con_ic(0.0, None, None)
+    ic = metriche.get("recall_categoria_ic", {}).get(categoria)
+    conteggi = _conteggi_episodi(metriche, "categoria_owasp")
+    return _cella_episodi_con_ic(
+        float(metriche["recall_categoria"].get(categoria, 0.0)),
+        ic,
+        conteggi.get(categoria),
+    )
+
+
+def _cella_challenge_totale(metriche: dict[str, Any] | None) -> str:
+    """Recall complessivo delle challenge con IC esatto e conteggio."""
+    if metriche is None:
+        return _cella_episodi_con_ic(0.0, None, None)
+    ic = {
+        "inf": metriche.get("recall_episodio_ic_inf"),
+        "sup": metriche.get("recall_episodio_ic_sup"),
+    }
+    conteggio = {
+        "rilevati": int(metriche["episodi_totali"])
+        - int(metriche["episodi_non_rilevati"]),
+        "totali": int(metriche["episodi_totali"]),
+    }
+    return _cella_episodi_con_ic(
+        float(metriche["recall_episodio"]), ic, conteggio
+    )
+
+
+def _righe_discussione(risultati: dict[str, Any]) -> list[str]:
+    """Punti di discussione generati dai numeri, senza costanti di risultato."""
+    metriche = risultati.get("metriche_test", {})
+    righe = [
+        (
+            "Il recall complessivo è una micro-media: somma gli episodi rilevati e li "
+            "divide per il totale su tutte le run, pesando ogni episodio allo stesso modo. "
+            "I componenti a finestra (progressione, rate, enumerazione) emettono un solo "
+            "allarme per finestra/IP e coprono l'episodio per sovrapposizione temporale; "
+            "il payload resta per richiesta e si confronta con il request_id."
+        )
+    ]
+    punti_soglie: list[str] = []
+    zeri: list[str] = []
+    for nome, _modulo, _ in RILEVATORI_MATRICE:
+        punto = (
+            risultati.get("rilevatori", {}).get(nome, {}).get("punto_operativo", {})
+        )
+        if "soglie" in punto:
+            punti_soglie.append(f"{nome}: {_formatta_soglie(punto)}")
+            for componente, valore in sorted(punto["soglie"].items()):
+                if float(valore) == 0.0:
+                    zeri.append(f"{componente}={formatta_metrica(float(valore))}")
+        elif "soglia" in punto:
+            punti_soglie.append(f"{nome}: soglia={_formatta_soglie(punto)}")
+            if float(punto["soglia"]) == 0.0:
+                zeri.append(f"{nome}={formatta_metrica(float(punto['soglia']))}")
+    if punti_soglie:
+        righe.append(
+            "Soglie adottate (calibrate su validazione): "
+            + "; ".join(punti_soglie)
+            + ". Per 03_hybrid payload è il punteggio di 02_char_distribution, "
+            "progressione i secondi in ingresso, rate il punteggio di tasso ed "
+            "enumerazione il punteggio di enumerazione; i valori osservati sono "
+            "confrontati con il valore normale o la soglia nella spiegazione."
+        )
+    if zeri:
+        righe.append(
+            "Le soglie pari a zero ("
+            + ", ".join(zeri)
+            + ") fanno scattare l'allarme al primo valore strettamente positivo."
+        )
+    hybrid = metriche.get("03_hybrid")
+    if not hybrid:
+        return righe
+    conteggi_famiglia = _conteggi_episodi(hybrid, "famiglia")
+    famiglie_con_mancati = sorted(
+        (
+            (famiglia, voce["totali"] - voce["rilevati"], voce["totali"])
+            for famiglia, voce in conteggi_famiglia.items()
+            if voce["totali"] > voce["rilevati"]
+        ),
+        key=lambda voce: (-voce[1], voce[0]),
+    )
+    totale_mancati = sum(man for _, man, _ in famiglie_con_mancati)
+    totale_episodi = sum(voce["totali"] for voce in conteggi_famiglia.values())
+    if not famiglie_con_mancati:
+        righe.append(f"Mancati di 03_hybrid: nessuno su {totale_episodi} episodi.")
+    else:
+        dettaglio = ", ".join(
+            f"{famiglia} ({man}/{tot})" for famiglia, man, tot in famiglie_con_mancati
+        )
+        if len(famiglie_con_mancati) == 1:
+            testo = (
+                f"Mancati di 03_hybrid: {totale_mancati} su {totale_episodi}, "
+                f"tutti nella famiglia {dettaglio}."
+            )
+        else:
+            testo = (
+                f"Mancati di 03_hybrid: {totale_mancati} su {totale_episodi}, "
+                f"concentrati in {dettaglio}."
+            )
+        righe.append(testo)
+    tier = hybrid.get("recall_tier", {})
+    presenti = [nome for nome in ORDINE_DIFFICOLTA if nome in tier]
+    if presenti:
+        valori = ", ".join(
+            f"{nome} {formatta_metrica(float(tier[nome]))}" for nome in presenti
+        )
+        peggiore = min(
+            presenti,
+            key=lambda nome: (float(tier[nome]), ORDINE_DIFFICOLTA.index(nome)),
+        )
+        righe.append(
+            f"03_hybrid per difficoltà: {valori}; il livello più debole è {peggiore}."
+        )
+    return righe
+
+
 def _righe_criteri(criteri: dict[str, Any]) -> list[str]:
     righe = ["| criterio | valore | soglia | esito |", "| --- | --- | --- | --- |"]
     for nome in ("hard", "macro", "easy", "medium"):
@@ -47,7 +239,7 @@ def _righe_criteri(criteri: dict[str, Any]) -> list[str]:
         for nome, esito in sorted(budget["per_rilevatore"].items())
     )
     righe.append(
-        f"| budget falsi incidenti/ora | {dettaglio} | "
+        f"| falsi incidenti/ora (compatibile con il budget) | {dettaglio} | "
         f"<= {formatta_metrica(float(budget['soglia']))} | "
         f"{formatta_metrica(bool(budget['esito']))} |"
     )
@@ -56,8 +248,8 @@ def _righe_criteri(criteri: dict[str, Any]) -> list[str]:
 
 def _righe_bootstrap(bootstrap: dict[str, Any]) -> list[str]:
     righe = [
-        "| modalità | delta | IC inf | IC sup | p-value | episodi |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| modalità | delta | IC inf | IC sup | p-value | episodi | cluster (n) |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for modalita in ("hard", "macro"):
         voce = bootstrap[modalita]
@@ -65,7 +257,8 @@ def _righe_bootstrap(bootstrap: dict[str, Any]) -> list[str]:
             f"| {modalita} | {formatta_metrica(float(voce['delta']))} | "
             f"{formatta_metrica(float(voce['ic_inf']))} | "
             f"{formatta_metrica(float(voce['ic_sup']))} | "
-            f"{formatta_probabilita(float(voce['p_value']))} | {voce['n_episodi']} |"
+            f"{formatta_probabilita(float(voce['p_value']))} | {voce['n_episodi']} | "
+            f"{voce.get('cluster', '—')} ({voce.get('n_cluster', '—')}) |"
         )
     return righe
 
@@ -120,21 +313,23 @@ def scrivi_tabelle_valutazione(
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
     percorso = cartella / "tabella_valutazione.md"
+    livello = _livello_ic(config)
     intestazioni_rilevamento = [
         "rilevatore",
         "soglie adottate",
-        "falsi incidenti/ora",
+        "ore esposte",
+        f"falsi incidenti/ora [IC {livello}]",
         "falsi incidenti/ora val",
-        "entro budget",
-        "recall episodi (mancati/totale)",
-        "ritardo medio (s)",
+        "compatibile con il budget",
+        f"recall episodi (mancati/totale) [IC {livello}]",
+        "ritardo (s) media/mediana/p95",
     ]
     intestazioni_precisione = [
         "rilevatore",
         "precision incidenti",
         "precision allarmi",
         "falsi allarmi/1000 richieste normali",
-        "falsi allarmi/ora",
+        f"falsi allarmi/ora [IC {livello}]",
     ]
     righe_rilevamento: list[list[str]] = []
     righe_precisione: list[list[str]] = []
@@ -160,25 +355,45 @@ def scrivi_tabelle_valutazione(
             [
                 str(indice),
                 descrizione,
-                _leggi_falsi_incidenti(metriche),
+                formatta_metrica(float(metriche["ore"])),
+                _cella_falsi_incidenti(metriche),
                 formatta_metrica(float(punto["falsi_incidenti_ora_val"])),
                 formatta_metrica(bool(metriche["falsi_incidenti_ora"] <= budget)),
-                (
-                    f"{formatta_metrica(float(metriche['recall_episodio']))} "
-                    f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati)"
-                ),
-                formatta_metrica(float(metriche["ritardo_medio"])),
+                _cella_recall(metriche),
+                _cella_ritardi(metriche),
             ]
+        )
+        allarmi = int(metriche["allarmi"])
+        falsi_allarmi = int(metriche["allarmi_falsi"])
+        normali = int(metriche["richieste_normali"])
+        per_mille = formatta_metrica(
+            float(metriche["falsi_allarmi_per_1000_richieste_normali"])
+        )
+        ic_falsi_allarmi = _formatta_ic(
+            metriche.get("falsi_allarmi_ora_ic_inf"),
+            metriche.get("falsi_allarmi_ora_ic_sup"),
+        )
+        ic_precision_incidenti = _formatta_ic(
+            metriche.get("precision_incidenti_ic_inf"),
+            metriche.get("precision_incidenti_ic_sup"),
         )
         righe_precisione.append(
             [
                 str(indice),
-                formatta_metrica(float(metriche["precision_incidenti"])),
-                formatta_metrica(float(metriche["precision_allarmi"])),
-                formatta_metrica(
-                    float(metriche["falsi_allarmi_per_1000_richieste_normali"])
+                (
+                    f"{formatta_metrica(float(metriche['precision_incidenti']))} "
+                    f"{ic_precision_incidenti} "
+                    f"({metriche['incidenti_veri']}/{metriche['incidenti']})"
                 ),
-                formatta_metrica(float(metriche["falsi_allarmi_ora"])),
+                (
+                    f"{formatta_metrica(float(metriche['precision_allarmi']))} "
+                    f"({allarmi - falsi_allarmi}/{allarmi})"
+                ),
+                f"{per_mille} ({falsi_allarmi}/{normali})",
+                (
+                    f"{formatta_metrica(float(metriche['falsi_allarmi_ora']))} "
+                    f"{ic_falsi_allarmi} (n={falsi_allarmi})"
+                ),
             ]
         )
     legenda = ", ".join(
@@ -199,8 +414,23 @@ def scrivi_tabelle_valutazione(
             colonne_rilevamento,
         )
     )
+    nota_metodo = (
+        f"IC {livello} esatto (Clopper-Pearson per il recall, Poisson per i tassi); "
+        "il recall è una micro-media sugli episodi. Per 03_hybrid le soglie sono per "
+        "componente: payload = punteggio di 02_char_distribution, progressione = "
+        "secondi in ingresso, rate = punteggio di tasso, enumerazione = punteggio di "
+        "enumerazione. Tra parentesi i conteggi assoluti."
+    )
     righe_uscita.extend(
-        ["", f"Rilevatori: {legenda}.", "", "```{=latex}", r"\par\medskip", "```"]
+        [
+            "",
+            f"Rilevatori: {legenda}.",
+            nota_metodo,
+            "",
+            "```{=latex}",
+            r"\par\medskip",
+            "```",
+        ]
     )
     percorso.write_text("\n".join(righe_uscita) + "\n", encoding="utf-8")
     percorso_precisione = cartella / "tabella_precisione.md"
@@ -253,7 +483,7 @@ def scrivi_bootstrap_appaiato(
     righe.extend(
         [
             "",
-            "Table: Verifica con bootstrap appaiato sugli episodi.",
+            "Table: Verifica con bootstrap appaiato a cluster per run.",
             "",
             "```{=latex}",
             r"\smallskip",
@@ -347,6 +577,7 @@ def scrivi_tabelle_confronto(
     )
     righe_famiglie = righe
     righe = []
+    livello = _livello_ic(config)
     challenge = risultati["metriche_challenge"]
     if any(challenge[nome] is not None for nome, _, _ in RILEVATORI_MATRICE):
         righe.append(
@@ -367,11 +598,7 @@ def scrivi_tabelle_confronto(
             righe.append(
                 f"| {categoria} | "
                 + " | ".join(
-                    formatta_metrica(
-                        float(challenge[nome]["recall_categoria"].get(categoria, 0.0))
-                        if challenge[nome] is not None
-                        else 0.0
-                    )
+                    _cella_challenge_categoria(challenge[nome], categoria)
                     for nome, _, _ in RILEVATORI_MATRICE
                 )
                 + " |"
@@ -379,11 +606,7 @@ def scrivi_tabelle_confronto(
         righe.append(
             "| *tutti* | "
             + " | ".join(
-                formatta_metrica(
-                    float(challenge[nome]["recall_episodio"])
-                    if challenge[nome] is not None
-                    else 0.0
-                )
+                _cella_challenge_totale(challenge[nome])
                 for nome, _, _ in RILEVATORI_MATRICE
             )
             + " |"
@@ -392,6 +615,11 @@ def scrivi_tabelle_confronto(
             [
                 "",
                 "Table: Recall per categoria OWASP sulle challenge.",
+                "",
+                (
+                    f"IC {livello} esatto (Clopper-Pearson) tra parentesi quadre; "
+                    "tra parentesi tonde gli episodi rilevati/totali."
+                ),
                 "",
                 "```{=latex}",
                 r"\smallskip",
@@ -419,22 +647,25 @@ def scrivi_tabelle_confronto(
     budget_fa = formatta_metrica(float(config["MAX_FA_PER_HOUR"]))
     if vincitore_secondario is None:
         nota_secondaria = (
-            f"Nessun rilevatore rispetta il budget di falsi allarmi/ora ({budget_fa})."
+            f"Nessun rilevatore è compatibile con il budget di falsi allarmi/ora "
+            f"({budget_fa})."
         )
     elif metriche[vincitore_secondario]["falsi_allarmi_ora"] <= float(
         config["MAX_FA_PER_HOUR"]
     ):
         nota_secondaria = (
-            f"Tra chi rispetta il budget di falsi allarmi/ora ({budget_fa}), "
+            f"Tra chi è compatibile con il budget di falsi allarmi/ora ({budget_fa}), "
             f"{vincitore_secondario} ha il recall più alto."
         )
     else:
         nota_secondaria = (
-            f"Nessun rilevatore rispetta il budget di falsi allarmi/ora ({budget_fa}); "
-            f"{vincitore_secondario} ha il valore più basso."
+            f"Nessun rilevatore è compatibile con il budget di falsi allarmi/ora "
+            f"({budget_fa}); {vincitore_secondario} ha il valore più basso."
         )
     righe_difficolta.extend(
-        ["", nota_secondaria, "", "```{=latex}", r"\par\medskip", "```"]
+        ["", nota_secondaria, ""]
+        + _righe_discussione(risultati)
+        + ["", "```{=latex}", r"\par\medskip", "```"]
     )
     righe.extend(
         [
