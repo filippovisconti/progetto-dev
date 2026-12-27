@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import random
 import sys
+import time
 import types
 import unittest
 from itertools import pairwise
@@ -96,6 +98,8 @@ class _FakeClient:
         self._item_id = 10
         self.captcha_status = 200
         self.captcha_payload: dict[str, object] = {"captchaId": 7, "answer": "abc123"}
+        self.login_status = 200
+        self.login_token = "tok"
 
     def _response(self, method: str, path: str) -> _FakeResponse:
         if path == "/rest/captcha/" and method == "GET":
@@ -109,9 +113,11 @@ class _FakeClient:
         if path == "/api/Quantitys" and method == "GET":
             return _FakeResponse(200, {"data": [{"ProductId": i, "quantity": 5} for i in range(1, 11)]})
         if path == "/rest/user/login" and method == "POST":
+            if self.login_status != 200:
+                return _FakeResponse(self.login_status)
             return _FakeResponse(
                 200,
-                {"authentication": {"token": "tok", "bid": 1}},
+                {"authentication": {"token": self.login_token, "bid": 1}},
             )
         if path == "/api/Users" and method == "POST":
             return _FakeResponse(201)
@@ -168,7 +174,10 @@ class TrafficoNormaleTest(unittest.TestCase):
         user = _make_user(navigatore.NavigatorUser, 1)
         user._send("GET", "/api/Products")
         user._send("GET", "/api/Products")
-        calls = [(method, path) for method, path, _ in user.client.calls]
+        calls = [
+            (method, path) for method, path, _ in user.client.calls
+            if path not in base._AUTH_PATHS
+        ]
         self.assertEqual(len(calls), 3)
         for before, after in pairwise(calls):
             self.assertNotEqual(before, after)
@@ -281,19 +290,87 @@ class TrafficoNormaleTest(unittest.TestCase):
         broken = _make_user(navigatore.NavigatorUser, 11)
         broken.client.captcha_status = 503
         broken.submit_feedback()
-        self.assertEqual(
-            [path for _, path, _ in broken.client.calls], ["/rest/captcha/"]
-        )
-        self.assertTrue(broken.client.calls[0][2]["catch_response"])
+        broken_captcha = [
+            (path, kwargs) for _, path, kwargs in broken.client.calls
+            if path == "/rest/captcha/"
+        ]
+        self.assertEqual([path for path, _ in broken_captcha], ["/rest/captcha/"])
+        self.assertTrue(broken_captcha[0][1]["catch_response"])
         self.assertTrue(all(not r.failures for r in broken.client.responses))
-        self.assertGreaterEqual(broken.client.responses[0].successes, 1)
+        self.assertGreaterEqual(broken.client.responses[-1].successes, 1)
 
         incomplete = _make_user(navigatore.NavigatorUser, 12)
         incomplete.client.captcha_payload = {"captchaId": 7}
         incomplete.submit_feedback()
         self.assertEqual(
-            [path for _, path, _ in incomplete.client.calls], ["/rest/captcha/"]
+            [path for _, path, _ in incomplete.client.calls if path == "/rest/captcha/"],
+            ["/rest/captcha/"],
         )
+
+    def test_tutti_i_profili_si_autenticano_in_warmup(self) -> None:
+        profili = (
+            navigatore.NavigatorUser,
+            acquirente.BuyerUser,
+            distratto.DistractedUser,
+        )
+        for index, cls in enumerate(profili, start=30):
+            with (
+                self.subTest(profilo=cls.__name__),
+                mock.patch.object(
+                    base,
+                    "WARMUP_END_MONOTONIC",
+                    time.monotonic() + impostazioni.WARMUP_SECONDS,
+                ),
+            ):
+                user = _make_user(cls, index)
+                paths = [(method, path) for method, path, _ in user.client.calls]
+                self.assertEqual(
+                    paths[:2],
+                    [("POST", "/api/Users"), ("POST", "/rest/user/login")],
+                )
+                self.assertEqual(user.token, "tok")
+                self.assertEqual(user.client.headers["Authorization"], "Bearer tok")
+
+    def test_refresh_post_warmup_rifa_login_e_aggiorna_token(self) -> None:
+        user = _make_user(navigatore.NavigatorUser, 31)
+        user.client.login_token = "nuovo-token"
+        user._next_session_refresh = 0.0
+        user._send("GET", "/rest/tags")
+        logins = [
+            (method, path) for method, path, _ in user.client.calls
+            if path == "/rest/user/login"
+        ]
+        self.assertEqual(logins, [("POST", "/rest/user/login")] * 2)
+        self.assertEqual(user.token, "nuovo-token")
+        self.assertEqual(user.client.headers["Authorization"], "Bearer nuovo-token")
+        self.assertEqual(user.client.calls[-1][1], "/rest/tags")
+
+    def test_refresh_fallito_non_fa_cadere_utente(self) -> None:
+        user = _make_user(navigatore.NavigatorUser, 32)
+        user.client.login_status = 503
+        user._next_session_refresh = 0.0
+        user._send("GET", "/rest/tags")
+        self.assertEqual(user.token, "tok")
+        self.assertEqual(user.client.headers["Authorization"], "Bearer tok")
+        self.assertEqual(user.client.calls[-1][1], "/rest/tags")
+
+    def test_validazione_intervallo_refresh_da_config(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "impostazioni_isolata", impostazioni.__file__
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        for min_sec, max_sec in (("0", "120"), ("-1", "120"), ("60", "30"), ("30", "0")):
+            with self.subTest(min=min_sec, max=max_sec):
+                env = dict(_IMPORT_ENV)
+                env["LOCUST_SESSION_REFRESH_MIN_SEC"] = min_sec
+                env["LOCUST_SESSION_REFRESH_MAX_SEC"] = max_sec
+                module = importlib.util.module_from_spec(spec)
+                with (
+                    mock.patch.dict(os.environ, env, clear=True),
+                    self.assertRaises(RuntimeError),
+                ):
+                    spec.loader.exec_module(module)
 
     def test_attese_lognormali_clippate_deterministiche(self) -> None:
         low, high = impostazioni.WAIT_MIN_SEC, impostazioni.WAIT_MAX_SEC

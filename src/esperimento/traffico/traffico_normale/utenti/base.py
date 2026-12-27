@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import random
+import time
 from typing import Any
 
 from locust import HttpUser, task
@@ -22,15 +23,36 @@ from ..impostazioni import (
     NOISE_WEIGHT,
     PACE_MAX,
     PACE_MIN,
+    RUN_NAME,
     SEED,
+    SESSION_REFRESH_MAX_SEC,
+    SESSION_REFRESH_MIN_SEC,
     TARGET_URL,
     USER_AGENTS,
     WAIT_MAX_SEC,
     WAIT_MIN_SEC,
     WAIT_SIGMA,
+    WARMUP_END_MONOTONIC,
 )
 
 logger = logging.getLogger(__name__)
+
+# Percorsi di autenticazione: non devono innescare un refresh di sessione
+# (sarebbe ricorsivo durante il login stesso).
+_AUTH_PATHS = frozenset({"/api/Users", "/rest/user/login"})
+
+
+def _is_duplicate_email(response: Any) -> bool:
+    """Riconosce il 400 di Juice Shop per email gia registrata ("email must be unique")."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    errors = payload.get("errors", []) if isinstance(payload, dict) else []
+    return any(
+        isinstance(error, dict) and "unique" in str(error.get("message", "")).lower()
+        for error in errors
+    )
 
 
 def _clipped_lognormal(
@@ -90,6 +112,90 @@ class BaseUser(HttpUser):
         self._search_seq = 0
         self._noise_seq = 0
         self._empty_searched = False
+        # Credenziali deterministiche per utente e run: niente collisioni tra run/utenti.
+        self.email = f"locust.{RUN_NAME}.{SEED}.{self.index}@example.com"
+        self.password = f"Locust-{SEED}-{self.index}!"
+        self.token: str | None = None
+        self.basket_id: int | None = None
+        self._next_session_refresh = float("inf")
+        # RNG separato per il refresh: non consuma lo stream condiviso con
+        # wait_time/scelte, cosi il traffico resta riproducibile tra PC.
+        self._refresh_rng = random.Random(f"{SEED}:{self.index}:refresh")
+        # Registrazione dentro il warmup (prefisso scartato dal dataset) e login
+        # iniziale per tutti i profili; il fallback copre account mancanti o
+        # utenti creati dopo il warmup (es. riavvio).
+        if time.monotonic() < WARMUP_END_MONOTONIC:
+            self._register()
+        if not self._login():
+            logger.warning("utente %s non autenticato al primo login: registro e riaccedo", self.email)
+            self._register()
+            self._login()
+        self._schedule_session_refresh()
+
+    def _register(self) -> None:
+        with self._send(
+            "POST",
+            "/api/Users",
+            json={
+                "email": self.email,
+                "password": self.password,
+                "passwordRepeat": self.password,
+            },
+            catch_response=True,
+            name="POST /api/Users",
+        ) as response:
+            if response.status_code in (200, 201):
+                response.success()
+            elif response.status_code == 409 or (
+                response.status_code == 400 and _is_duplicate_email(response)
+            ):
+                # Account gia esistente (es. utente ricreato nella stessa run): basta il login.
+                response.success()
+            else:
+                response.failure(f"registrazione Juice Shop fallita: HTTP {response.status_code}")
+
+    def _login(self) -> bool:
+        """POST /rest/user/login e aggiornamento di token, carrello e header Authorization."""
+        response = self._send(
+            "POST",
+            "/rest/user/login",
+            json={"email": self.email, "password": self.password},
+            name="POST /rest/user/login",
+        )
+        if response.status_code != 200:
+            return False
+        try:
+            authentication = response.json()["authentication"]
+            self.token = authentication["token"]
+            self.basket_id = int(authentication["bid"])
+        except (ValueError, TypeError, KeyError) as exc:
+            logger.warning("risposta di login non interpretabile: %s", exc)
+            return False
+        self.client.headers["Authorization"] = f"Bearer {self.token}"
+        return True
+
+    def _schedule_session_refresh(self) -> None:
+        """Fissa il prossimo refresh sessione con intervallo deterministico per utente."""
+        self._next_session_refresh = time.monotonic() + self._refresh_rng.uniform(
+            SESSION_REFRESH_MIN_SEC, SESSION_REFRESH_MAX_SEC
+        )
+
+    def _maybe_refresh_session(self) -> None:
+        """Rifa il login periodicamente durante il run, senza influire sulle richieste."""
+        if time.monotonic() < self._next_session_refresh:
+            return
+        # Il prossimo intervallo si programma prima del tentativo: un errore non blocca i refresh.
+        self._schedule_session_refresh()
+        try:
+            if not self._login():
+                logger.warning("refresh login fallito per %s", self.email)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            logger.warning("refresh sessione fallito per %s: %s", self.email, exc)
+
+    def _ensure_authenticated(self) -> bool:
+        if self.token is not None and self.basket_id is not None:
+            return True
+        return self._login()
 
     def _next_nonce(self) -> int:
         self._nonce += 1
@@ -114,6 +220,8 @@ class BaseUser(HttpUser):
         if not path.startswith("/") or path.startswith("//"):
             raise ValueError(f"percorso non interno per il traffico normale: {path!r}")
         method = method.upper()
+        if path not in _AUTH_PATHS:
+            self._maybe_refresh_session()
         if getattr(self, "_last_request", None) == (method, path):
             # Interpone una risorsa pubblica sicura: il client non rispedisce
             # subito la stessa coppia metodo+URI, mantenendo comunque il flusso.

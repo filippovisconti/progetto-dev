@@ -141,6 +141,7 @@ def _scanning_details(
 
 
 def _matrix_episode(
+    run: str,
     famiglia: str,
     difficolta: str,
     occurrence: int,
@@ -152,7 +153,8 @@ def _matrix_episode(
 ) -> Episodio:
     """Costruisce un episodio della matrice applicando le leve della difficoltà."""
     rng = random.Random(f"{seed}:matrice:{famiglia}:{difficolta}:{occurrence}")
-    fascicolo = f"{famiglia}-{difficolta}-{occurrence:02d}"
+    # Il nome run rende gli ID disgiunti tra run anche a parità di famiglia/difficoltà.
+    fascicolo = f"{run}-{famiglia}-{difficolta}-{occurrence:02d}"
     if cycle > 1:
         fascicolo = f"{fascicolo}-c{cycle}"
     known_selection = known_paths or DEFAULT_KNOWN_PATHS

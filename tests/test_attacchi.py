@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import csv
+import dataclasses
 import importlib.util
 import io
 import json
@@ -273,6 +274,32 @@ class VariantiTest(unittest.TestCase):
                 elif episode.famiglia == "injection" and episode.difficolta == "difficile":
                     self.assertIn(json.loads(episode.payload)["rating"], range(1, 6))
         self.assertEqual(len(set(signatures)), 108)
+
+    def test_id_e_varianti_disgiunti_per_run(self) -> None:
+        runs = (("test1", 411), ("test2", 412), ("test3", 413))
+        ids_per_run: dict[str, set[str]] = {}
+        signatures_per_run: dict[str, set[tuple[Any, ...]]] = {}
+        for run, seed in runs:
+            episodes = varianti.episodi_matriz(
+                run, seed, episodi_per_cella=self.episodi
+            )
+            self.assertEqual(
+                episodes,
+                varianti.episodi_matriz(run, seed, episodi_per_cella=self.episodi),
+            )
+            for episode in episodes:
+                self.assertTrue(episode.id_episodio.startswith(f"{run}-"))
+            ids_per_run[run] = {e.id_episodio for e in episodes}
+            signatures_per_run[run] = {self._signature(e) for e in episodes}
+        for i, (run_a, _) in enumerate(runs):
+            for run_b, _ in runs[i + 1:]:
+                self.assertFalse(ids_per_run[run_a] & ids_per_run[run_b])
+                self.assertNotEqual(
+                    signatures_per_run[run_a], signatures_per_run[run_b]
+                )
+                self.assertTrue(
+                    signatures_per_run[run_a] - signatures_per_run[run_b]
+                )
 
     def test_challenge_24_una_volta(self) -> None:
         episodes = varianti.episodi_challenge("challenge", 414)
@@ -655,6 +682,47 @@ class CampagnaTest(unittest.TestCase):
         # Nessun fallback: le righe del registro richieste arrivano solo dal proxy.
         self.assertEqual(len(sink), 0)
 
+    def test_gobuster_command_budget_e_wrapper(self) -> None:
+        episode = dataclasses.replace(
+            next(
+                e
+                for e in varianti.episodi_matriz(
+                    "test1", 411, episodi_per_cella=self.episodi
+                )
+                if e.runner == "ffuf.sh"
+            ),
+            runner="gobuster.sh",
+            strumento="gobuster",
+        )
+        with mock.patch.dict(os.environ, self.config, clear=True):
+            command, tmp_log = strumenti._wrapper_command(
+                episode, "http://nginx:8080/", "10.55.1.10", dict(self.config)
+            )
+            self.assertIsNone(tmp_log)
+            self.assertEqual(command[0], str(strumenti.SCRIPT_DIR / "gobuster.sh"))
+            self.assertEqual(command[-1], self.config["WORDLIST_PATH"])
+            self.assertEqual(
+                strumenti._episode_tool_budget(episode, 5.0),
+                float(self.config["GOBUSTER_MAX_DURATION_SEC"]),
+            )
+            sink: list[tuple[str, str, str, str, str]] = []
+            completed = mock.Mock(returncode=0, stdout="", stderr="")
+            with mock.patch.object(
+                strumenti.subprocess, "run", return_value=completed
+            ) as run:
+                strumenti._wrapper(
+                    episode,
+                    "http://nginx:8080/",
+                    "10.55.1.10",
+                    5.0,
+                    "cyberai-attack/test1/g",
+                    sink,
+                )
+        self.assertEqual(run.call_args.kwargs["env"]["ATTACK_USER_AGENT"], "cyberai-attack/test1/g")
+        self.assertTrue(run.call_args.kwargs["env"]["TARGET_URL"].startswith("http://127.0.0.1:"))
+        self.assertEqual(run.call_args.args[0][0], str(strumenti.SCRIPT_DIR / "gobuster.sh"))
+        self.assertEqual(sink, [])
+
     def test_send_http_forza_ua_e_xff(self) -> None:
         with mock.patch.object(episodi.requests, "get") as get:
             episodi._send_http(
@@ -771,6 +839,33 @@ class NiktoScriptTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2)
             self.assertFalse(args_file.exists())
+
+
+class GobusterScriptTest(unittest.TestCase):
+    """gobuster.sh rifiuta bersagli fuori da TARGET_URL prima di eseguire gobuster."""
+
+    def test_bersaglio_fuori_target_url_rifiutato(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        script = root / "scripts" / "attacco" / "gobuster.sh"
+        with tempfile.TemporaryDirectory() as tmp_name:
+            wordlist = Path(tmp_name) / "wordlist.txt"
+            wordlist.write_text("admin\nlogin\n", encoding="utf-8")
+            env = {
+                "TARGET_URL": "http://nginx:8080",
+                "WORDLIST_PATH": str(wordlist),
+                "PATH": os.environ["PATH"],
+            }
+            for target in ("http://evil.example/", "http://nginx:8080.evil/"):
+                with self.subTest(target=target):
+                    result = subprocess.run(
+                        [str(script), target, "10.55.1.10", str(wordlist)],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("fuori da TARGET_URL", result.stderr)
 
 
 class _FakeResponse:

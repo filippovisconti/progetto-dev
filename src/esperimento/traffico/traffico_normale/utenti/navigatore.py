@@ -1,4 +1,4 @@
-"""Profilo Locust NavigatorUser: sfoglia il catalogo senza autenticarsi."""
+"""Profilo Locust NavigatorUser: sfoglia il catalogo con sessione autenticata."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class NavigatorUser(BaseUser):
-    """Utente che sfoglia il catalogo senza autenticarsi."""
+    """Utente che sfoglia il catalogo e rinnova periodicamente la sessione."""
 
     weight = WEIGHT_NAVIGATORE
 

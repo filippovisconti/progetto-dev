@@ -80,6 +80,7 @@ def episodi_matriz(
     }
     return [
         _matrix_episode(
+            run,
             famiglia,
             difficolta,
             occurrence,

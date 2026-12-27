@@ -114,6 +114,17 @@ if WAIT_MIN_SEC <= 0 or WAIT_MAX_SEC < WAIT_MIN_SEC:
         f"LOCUST_WAIT_MAX_SEC={WAIT_MAX_SEC} (richiesti 0 < min <= max)"
     )
 
+# Intervallo di refresh login/sessione per utente Locust, da config.env:
+# periodicamente ogni utente rifa il login per rinnovare token e carrello.
+SESSION_REFRESH_MIN_SEC = _env_int("LOCUST_SESSION_REFRESH_MIN_SEC")
+SESSION_REFRESH_MAX_SEC = _env_int("LOCUST_SESSION_REFRESH_MAX_SEC")
+if SESSION_REFRESH_MIN_SEC <= 0 or SESSION_REFRESH_MAX_SEC < SESSION_REFRESH_MIN_SEC:
+    raise RuntimeError(
+        f"intervallo refresh sessione non valido: LOCUST_SESSION_REFRESH_MIN_SEC="
+        f"{SESSION_REFRESH_MIN_SEC}, LOCUST_SESSION_REFRESH_MAX_SEC="
+        f"{SESSION_REFRESH_MAX_SEC} (richiesti 0 < min <= max)"
+    )
+
 # Generatore di attese: lognormale clippata nei limiti config.env, con burst brevi.
 WAIT_SIGMA = 0.55
 IDLE_SIGMA = 0.40

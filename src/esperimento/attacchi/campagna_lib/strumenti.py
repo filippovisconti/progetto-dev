@@ -37,7 +37,7 @@ def _wrapper_command(
         env["CHALLENGE_REQUEST_LOG_FILE"] = tmp_log
         return command, tmp_log
     command = [str(SCRIPT_DIR / episode.runner), url, ip]
-    if episode.runner == "ffuf.sh":
+    if episode.runner in ("ffuf.sh", "gobuster.sh"):
         command.append(_env("WORDLIST_PATH"))
     elif episode.runner == "sqlmap.sh" and episode.payload:
         command.append(episode.payload)
@@ -144,6 +144,8 @@ def _episode_tool_budget(episode: varianti.Episodio, challenge_timeout: float) -
         return _env_float("SQLMAP_MAX_DURATION_SEC")
     if episode.runner == "nikto.sh":
         return _env_float("NIKTO_MAX_DURATION_SEC")
+    if episode.runner == "gobuster.sh":
+        return _env_float("GOBUSTER_MAX_DURATION_SEC")
     if episode.runner in ("ffuf.sh", "challenges.py"):
         return challenge_timeout
     return 0.0

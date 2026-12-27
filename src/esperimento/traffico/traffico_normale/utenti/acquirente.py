@@ -1,35 +1,16 @@
-"""Profilo Locust BuyerUser: registrazione in warmup, login, carrello e checkout."""
+"""Profilo Locust BuyerUser: carrello e checkout con sessione gestita da BaseUser."""
 
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 
 from locust import task
 
-from ..impostazioni import (
-    RUN_NAME,
-    SEED,
-    WARMUP_END_MONOTONIC,
-    WEIGHT_ACQUIRENTE,
-)
+from ..impostazioni import WEIGHT_ACQUIRENTE
 from .base import BaseUser
 
 logger = logging.getLogger(__name__)
-
-
-def _is_duplicate_email(response: Any) -> bool:
-    """Riconosce il 400 di Juice Shop per email gia registrata ("email must be unique")."""
-    try:
-        payload = response.json()
-    except ValueError:
-        return False
-    errors = payload.get("errors", []) if isinstance(payload, dict) else []
-    return any(
-        isinstance(error, dict) and "unique" in str(error.get("message", "")).lower()
-        for error in errors
-    )
 
 
 def _is_out_of_stock(response: Any) -> bool:
@@ -43,77 +24,17 @@ def _is_out_of_stock(response: Any) -> bool:
 
 
 class BuyerUser(BaseUser):
-    """Utente autenticato: registrazione in warmup, ricerca, carrello e checkout."""
+    """Utente autenticato: ricerca, carrello e checkout."""
 
     weight = WEIGHT_ACQUIRENTE
 
     def on_start(self) -> None:
         super().on_start()
-        # Credenziali deterministiche per utente e run: niente collisioni tra run/utenti.
-        self.email = f"locust.{RUN_NAME}.{SEED}.{self.index}@example.com"
-        self.password = f"Locust-{SEED}-{self.index}!"
-        self.token: str | None = None
-        self.basket_id: int | None = None
         self.products_in_basket: set[int] = set()
         self.basket_item_ids: dict[int, int] = {}
         # Disponibilita per prodotto da /api/Quantitys: /api/Products non espone lo stock,
         # ma POST /api/BasketItems risponde 400 "out of stock" se la quantita richiesta manca.
         self.in_stock: set[int] | None = None
-
-        if time.monotonic() < WARMUP_END_MONOTONIC:
-            self._register()
-        if not self._login():
-            # Utente creato dopo la finestra di warmup (es. riavvio): registra comunque,
-            # cosi il profilo resta funzionante; il traffico e normale ma non nel prefisso scartato.
-            logger.warning("utente %s creato dopo il warmup: registro e riaccedo", self.email)
-            self._register()
-            self._login()
-
-    def _register(self) -> None:
-        with self._send(
-            "POST",
-            "/api/Users",
-            json={
-                "email": self.email,
-                "password": self.password,
-                "passwordRepeat": self.password,
-            },
-            catch_response=True,
-            name="POST /api/Users",
-        ) as response:
-            if response.status_code in (200, 201):
-                response.success()
-            elif response.status_code == 409 or (
-                response.status_code == 400 and _is_duplicate_email(response)
-            ):
-                # Account gia esistente (es. utente ricreato nella stessa run): basta il login.
-                response.success()
-            else:
-                response.failure(f"registrazione Juice Shop fallita: HTTP {response.status_code}")
-
-    def _login(self) -> bool:
-        response = self._send(
-            "POST",
-            "/rest/user/login",
-            json={"email": self.email, "password": self.password},
-            name="POST /rest/user/login",
-        )
-        if response.status_code != 200:
-            return False
-        try:
-            authentication = response.json()["authentication"]
-            self.token = authentication["token"]
-            self.basket_id = int(authentication["bid"])
-        except (ValueError, TypeError, KeyError) as exc:
-            logger.warning("risposta di login non interpretabile: %s", exc)
-            return False
-        self.client.headers["Authorization"] = f"Bearer {self.token}"
-        return True
-
-    def _ensure_authenticated(self) -> bool:
-        if self.token is not None and self.basket_id is not None:
-            return True
-        return self._login()
 
     def _load_in_stock(self) -> set[int]:
         """Id prodotti acquistabili: quantita >= 1 e limite utente compatibile con 1 pezzo."""
