@@ -1242,22 +1242,26 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertIsNotNone(risultati["metriche_challenge"]["01_base"])
         for nome in (
             "tabella_valutazione",
-            "criteri_bootstrap",
-            "tabella_confronto",
+            "tabella_precisione",
+            "criteri_accettazione",
+            "bootstrap_appaiato",
+            "confronto_difficolta",
+            "confronto_famiglie",
+            "confronto_challenge",
+            "confronto_figura",
         ):
             percorso = Path(risultati[nome])
             self.assertTrue(percorso.is_file())
             self.assertEqual(percorso.parent, self.root / "results")
         testo_val = Path(risultati["tabella_valutazione"]).read_text(encoding="utf-8")
+        testo_prec = Path(risultati["tabella_precisione"]).read_text(encoding="utf-8")
         self.assertIn(
-            r"\captionof{table}{Prestazioni dei tre rilevatori sul test "
-            r"al punto operativo scelto.}",
+            r"\captionof{table}{Rilevamento degli attacchi con le soglie adottate.}",
             testo_val,
         )
+        self.assertNotIn("Precisione e falsi allarmi", testo_val)
+        self.assertEqual(testo_val.count(r"\begin{tabulary}"), 1)
         self.assertNotIn("## Tabella di valutazione", testo_val)
-        self.assertIn("precision allarmi", testo_val)
-        self.assertIn("falsi allarmi/1000 richieste normali", testo_val)
-        self.assertNotIn("| allarmi/1000 richieste normali", testo_val)
         self.assertIn("(nessuno)", testo_val)
         self.assertNotIn("Nota: falsi allarmi/1000", testo_val)
         self.assertIn(
@@ -1268,13 +1272,29 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertIn(r"\begin{tabulary}{\linewidth}", testo_val)
         self.assertNotIn(r"\begin{longtable}", testo_val)
         self.assertIn(
-            r"\textbf{rilevatore} & \textbf{punto operativo} & ", testo_val
+            r"\textbf{rilevatore} & \textbf{soglie adottate} & ", testo_val
         )
+        self.assertRegex(testo_val, r"p\{0\.\d+\\linewidth\}")
         for numero in ("1", "2", "3"):
             self.assertRegex(testo_val, rf"(?m)^{numero} & ")
         self.assertNotIn("02_char_distribution &", testo_val)
         self.assertIn("recall episodi (mancati/totale)", testo_val)
         self.assertRegex(testo_val, r"\(\d+/\d+ mancati\)")
+        self.assertIn(
+            r"\captionof{table}{Precisione e falsi allarmi dei tre rilevatori sul test.}",
+            testo_prec,
+        )
+        self.assertEqual(testo_prec.count(r"\begin{tabulary}"), 1)
+        self.assertIn(
+            r"\textbf{rilevatore} & \textbf{precision incidenti} & ", testo_prec
+        )
+        self.assertIn("precision allarmi", testo_prec)
+        self.assertIn("falsi allarmi/1000 richieste normali", testo_prec)
+        self.assertNotIn("Nota: falsi allarmi/1000", testo_prec)
+        self.assertNotIn(r"\begin{longtable}", testo_prec)
+        for numero in ("1", "2", "3"):
+            self.assertRegex(testo_prec, rf"(?m)^{numero} & ")
+        self.assertNotIn("02_char_distribution &", testo_prec)
         for metriche in risultati["metriche_test"].values():
             self.assertIn("falsi_allarmi_per_1000_richieste_normali", metriche)
             self.assertIn("precision_allarmi", metriche)
@@ -1286,49 +1306,74 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("calibrato_su_val", testo_val)
         self.assertRegex(testo_val, r"\\texttt\{soglia=[0-9]")
         self.assertRegex(testo_val, r"\\texttt\{soglie=\(enumerazione=[0-9]")
-        testo_criteri = Path(risultati["criteri_bootstrap"]).read_text(
+        testo_criteri = Path(risultati["criteri_accettazione"]).read_text(
+            encoding="utf-8"
+        )
+        testo_boot = Path(risultati["bootstrap_appaiato"]).read_text(
             encoding="utf-8"
         )
         self.assertRegex(testo_criteri, r"`[0-9a-z_]+=(ok|fuori)`")
-        self.assertIn("`bootstrap=", testo_criteri)
-        self.assertIn("`resample=", testo_criteri)
-        self.assertIn("`alpha=", testo_criteri)
-        for nome in ("01_base", "02_char_distribution"):
-            self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
         self.assertIn(
             "Table: Criteri di accettazione e relativo esito.", testo_criteri
         )
-        self.assertIn(
-            "Table: Verifica con bootstrap appaiato sugli episodi.", testo_criteri
-        )
         self.assertNotIn("### Criteri di accettazione", testo_criteri)
-        testo_conf = Path(risultati["tabella_confronto"]).read_text(encoding="utf-8")
-        for didascalia in (
-            "Table: Confronto 3×3 rilevatore × difficoltà: recall e falsi allarmi/ora.",
-            "Table: Recall per famiglia di attacco.",
-            "Table: Recall per categoria OWASP sulle challenge.",
-        ):
-            self.assertIn(didascalia, testo_conf)
-        self.assertNotRegex(testo_conf, r"\bD\d{2}\b")
-        self.assertIn("`vincitore=", testo_conf)
-        self.assertIn("`FA/ora=", testo_conf)
+        self.assertNotIn("Table: Verifica con bootstrap", testo_criteri)
+        self.assertIn("Table: Verifica con bootstrap appaiato sugli episodi.", testo_boot)
+        self.assertIn("`bootstrap=", testo_boot)
+        self.assertIn("`resample=", testo_boot)
+        self.assertIn("`alpha=", testo_boot)
+        self.assertNotIn("Table: Criteri di accettazione", testo_boot)
+        for nome in ("01_base", "02_char_distribution"):
+            self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
+        testo_difficolta = Path(risultati["confronto_difficolta"]).read_text(
+            encoding="utf-8"
+        )
+        testo_famiglie = Path(risultati["confronto_famiglie"]).read_text(
+            encoding="utf-8"
+        )
+        testo_challenge = Path(risultati["confronto_challenge"]).read_text(
+            encoding="utf-8"
+        )
+        testo_figura = Path(risultati["confronto_figura"]).read_text(
+            encoding="utf-8"
+        )
         self.assertIn(
-            "![Confronto al punto operativo: in alto i recall per difficoltà dei "
+            "Table: Confronto 3×3 rilevatore × difficoltà: recall e falsi allarmi/ora.",
+            testo_difficolta,
+        )
+        self.assertIn("Tra chi rispetta il budget di falsi allarmi/ora (", testo_difficolta)
+        self.assertIn("ha il recall più alto.", testo_difficolta)
+        self.assertNotIn("vincitore=", testo_difficolta)
+        self.assertNotIn("FA/ora=", testo_difficolta)
+        self.assertIn("Table: Recall per famiglia di attacco.", testo_famiglie)
+        self.assertIn(
+            "Table: Recall per categoria OWASP sulle challenge.", testo_challenge
+        )
+        for testo in (
+            testo_difficolta,
+            testo_famiglie,
+            testo_challenge,
+            testo_figura,
+        ):
+            self.assertNotRegex(testo, r"\bD\d{2}\b")
+        self.assertNotIn("Table: Confronto", testo_figura)
+        self.assertIn(
+            "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
             "tre rilevatori; in basso i falsi incidenti/ora (totali) con la linea verticale "
             "del budget e i mancati rilevamenti per difficoltà]"
             "(results/confronto_punti_operativi.pdf){width=100%}",
-            testo_conf,
+            testo_figura,
         )
-        self.assertNotIn("| parametro |", testo_conf)
-        self.assertNotIn("| 95.00 |", testo_conf)
+        self.assertNotIn("| parametro |", testo_figura)
+        self.assertNotIn("| 95.00 |", testo_figura)
         # Determinismo tra esecuzioni: stesse metriche e tabelle.
         secondo = esegui_valutazione(self.config, self.root)
         self.assertEqual(
             risultati["metriche_test"], secondo["metriche_test"]
         )
         self.assertEqual(
-            Path(risultati["tabella_confronto"]).read_text(encoding="utf-8"),
-            Path(secondo["tabella_confronto"]).read_text(encoding="utf-8"),
+            Path(risultati["confronto_difficolta"]).read_text(encoding="utf-8"),
+            Path(secondo["confronto_difficolta"]).read_text(encoding="utf-8"),
         )
         output = io.StringIO()
         with redirect_stdout(output):

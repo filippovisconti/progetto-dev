@@ -135,7 +135,7 @@ def disegna_confronto_punti_operativi(
         assi_recall.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
         assi_recall.set_ylabel("Recall per episodio")
         assi_recall.set_title(
-            "Recall per difficoltà al punto operativo",
+            "Recall per difficoltà con le soglie adottate",
             loc="left",
             fontweight="bold",
             fontsize=10.5,
@@ -358,7 +358,7 @@ def disegna_confronto_punti_operativi(
             bbox_inches="tight",
             pad_inches=0.18,
             metadata={
-                "Title": "Prestazioni al punto operativo: recall, falsi incidenti e mancati rilevamenti"
+                "Title": "Prestazioni con le soglie adottate: recall, falsi incidenti e mancati rilevamenti"
             },
         )
         plt.close(figura)

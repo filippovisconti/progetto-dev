@@ -82,15 +82,20 @@ def _cella_latex(testo: str) -> str:
 
 
 def _tabella_latex(
-    intestazioni: list[str], righe: list[list[str]], didascalia: str
+    intestazioni: list[str],
+    righe: list[list[str]],
+    didascalia: str,
+    colonne: str | None = None,
 ) -> list[str]:
     """Tabella LaTeX con didascalia; `tabulary` calcola le larghezze."""
-    colonne = "@{}l" + "L" * (len(intestazioni) - 1) + "@{}"
+    if colonne is None:
+        colonne = "@{}l" + "L" * (len(intestazioni) - 1) + "@{}"
     uscita = [
         "```{=latex}",
+        r"\par\smallskip",
         r"\noindent",
         rf"\captionof{{table}}{{{didascalia}}}",
-        r"\par\medskip",
+        r"\par\smallskip",
         rf"\begin{{tabulary}}{{\linewidth}}{{{colonne}}}",
         r"\toprule",
         (
@@ -101,32 +106,38 @@ def _tabella_latex(
     ]
     for riga in righe:
         uscita.append(" & ".join(_cella_latex(cella) for cella in riga) + r" \\")
-    uscita.extend([r"\bottomrule", r"\end{tabulary}", "```"])
+    uscita.extend(
+        [r"\bottomrule", r"\end{tabulary}", r"\par\smallskip", "```"]
+    )
     return uscita
 
 
-def scrivi_tabella_valutazione(
+def scrivi_tabelle_valutazione(
     risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
-) -> Path:
-    """Scrive `results/tabella_valutazione.md` da dati reali (nessun numero a mano)."""
+) -> tuple[Path, Path]:
+    """Scrive le tabelle di rilevamento e precisione da dati reali."""
     base = _base(root)
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
     percorso = cartella / "tabella_valutazione.md"
-    intestazioni = [
+    intestazioni_rilevamento = [
         "rilevatore",
-        "punto operativo",
+        "soglie adottate",
         "falsi incidenti/ora",
         "falsi incidenti/ora val",
         "entro budget",
+        "recall episodi (mancati/totale)",
+        "ritardo medio (s)",
+    ]
+    intestazioni_precisione = [
+        "rilevatore",
         "precision incidenti",
         "precision allarmi",
         "falsi allarmi/1000 richieste normali",
-        "recall episodi (mancati/totale)",
-        "ritardo medio (s)",
         "falsi allarmi/ora",
     ]
-    righe: list[list[str]] = []
+    righe_rilevamento: list[list[str]] = []
+    righe_precisione: list[list[str]] = []
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
     for indice, (nome, _modulo, _) in enumerate(RILEVATORI_MATRICE, start=1):
         metriche = risultati["metriche_test"][nome]
@@ -145,56 +156,111 @@ def scrivi_tabella_valutazione(
                 f"regola fissa `soglia={formatta_metrica(float(punto['soglia']))}`"
                 f" ({punto['motivo']})"
             )
-        righe.append(
+        righe_rilevamento.append(
             [
                 str(indice),
                 descrizione,
                 _leggi_falsi_incidenti(metriche),
                 formatta_metrica(float(punto["falsi_incidenti_ora_val"])),
                 formatta_metrica(bool(metriche["falsi_incidenti_ora"] <= budget)),
-                formatta_metrica(float(metriche["precision_incidenti"])),
-                formatta_metrica(float(metriche["precision_allarmi"])),
-                formatta_metrica(
-                    float(metriche["falsi_allarmi_per_1000_richieste_normali"])
-                ),
                 (
                     f"{formatta_metrica(float(metriche['recall_episodio']))} "
                     f"({metriche['episodi_non_rilevati']}/{metriche['episodi_totali']} mancati)"
                 ),
                 formatta_metrica(float(metriche["ritardo_medio"])),
+            ]
+        )
+        righe_precisione.append(
+            [
+                str(indice),
+                formatta_metrica(float(metriche["precision_incidenti"])),
+                formatta_metrica(float(metriche["precision_allarmi"])),
+                formatta_metrica(
+                    float(metriche["falsi_allarmi_per_1000_richieste_normali"])
+                ),
                 formatta_metrica(float(metriche["falsi_allarmi_ora"])),
             ]
         )
-    righe_uscita: list[str] = []
-    righe_uscita.extend(
-        _tabella_latex(
-            intestazioni,
-            righe,
-            "Prestazioni dei tre rilevatori sul test al punto operativo scelto.",
-        )
-    )
     legenda = ", ".join(
         f"{indice} = `{nome}`"
         for indice, (nome, _modulo, _) in enumerate(RILEVATORI_MATRICE, start=1)
     )
-    righe_uscita.extend(["", f"Rilevatori: {legenda}."])
+    righe_uscita: list[str] = []
+    colonne_rilevamento = (
+        r"@{}l>{\raggedright\arraybackslash}p{0.28\linewidth}"
+        + "L" * (len(intestazioni_rilevamento) - 2)
+        + "@{}"
+    )
+    righe_uscita.extend(
+        _tabella_latex(
+            intestazioni_rilevamento,
+            righe_rilevamento,
+            "Rilevamento degli attacchi con le soglie adottate.",
+            colonne_rilevamento,
+        )
+    )
+    righe_uscita.extend(
+        ["", f"Rilevatori: {legenda}.", "", "```{=latex}", r"\par\medskip", "```"]
+    )
     percorso.write_text("\n".join(righe_uscita) + "\n", encoding="utf-8")
-    return percorso
+    percorso_precisione = cartella / "tabella_precisione.md"
+    righe_precisione_uscita = _tabella_latex(
+        intestazioni_precisione,
+        righe_precisione,
+        "Precisione e falsi allarmi dei tre rilevatori sul test.",
+    )
+    percorso_precisione.write_text(
+        "\n".join(righe_precisione_uscita) + "\n", encoding="utf-8"
+    )
+    return percorso, percorso_precisione
 
 
-def scrivi_criteri_bootstrap(
+def scrivi_criteri_accettazione(
     risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
 ) -> Path:
-    """Scrive `results/criteri_bootstrap.md` con criteri e verifica bootstrap."""
+    """Scrive `results/criteri_accettazione.md`."""
     base = _base(root)
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
-    percorso = cartella / "criteri_bootstrap.md"
-    righe: list[str] = []
+    percorso = cartella / "criteri_accettazione.md"
+    righe: list[str] = ["```{=latex}", r"\smallskip", "```", ""]
     righe.extend(_righe_criteri(risultati["criteri"]))
-    righe.extend(["", "Table: Criteri di accettazione e relativo esito.", ""])
+    righe.extend(
+        [
+            "",
+            "Table: Criteri di accettazione e relativo esito.",
+            "",
+            "```{=latex}",
+            r"\smallskip",
+            "```",
+            "",
+        ]
+    )
+    percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
+    return percorso
+
+
+def scrivi_bootstrap_appaiato(
+    risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
+) -> Path:
+    """Scrive `results/bootstrap_appaiato.md`."""
+    base = _base(root)
+    cartella = base / config["RESULTS_DIR"]
+    cartella.mkdir(parents=True, exist_ok=True)
+    percorso = cartella / "bootstrap_appaiato.md"
+    righe: list[str] = ["```{=latex}", r"\smallskip", "```", ""]
     righe.extend(_righe_bootstrap(risultati["bootstrap"]))
-    righe.extend(["", "Table: Verifica con bootstrap appaiato sugli episodi.", ""])
+    righe.extend(
+        [
+            "",
+            "Table: Verifica con bootstrap appaiato sugli episodi.",
+            "",
+            "```{=latex}",
+            r"\smallskip",
+            "```",
+            "",
+        ]
+    )
     righe.append(
         f"Seed `bootstrap={config['SEED_BOOTSTRAP']}`, "
         f"`resample={config['BOOTSTRAP_RESAMPLES']}`, "
@@ -204,16 +270,23 @@ def scrivi_criteri_bootstrap(
     return percorso
 
 
-def scrivi_tabella_confronto(
+def scrivi_tabelle_confronto(
     risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
-) -> Path:
-    """Scrive `results/tabella_confronto.md`: matrice 3×3, famiglie, challenge, figura."""
+) -> tuple[Path, Path, Path, Path]:
+    """Scrive le tabelle di confronto e la figura in file separati."""
     base = _base(root)
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
-    percorso = cartella / "tabella_confronto.md"
+    percorso_difficolta = cartella / "confronto_difficolta.md"
+    percorso_famiglie = cartella / "confronto_famiglie.md"
+    percorso_challenge = cartella / "confronto_challenge.md"
+    percorso_figura = cartella / "confronto_figura.md"
     metriche = risultati["metriche_test"]
     righe = [
+        "```{=latex}",
+        r"\smallskip",
+        "```",
+        "",
         "| rilevatore | facile | media | difficile | macro | falsi allarmi/ora |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
@@ -234,8 +307,14 @@ def scrivi_tabella_confronto(
             "",
             "Table: Confronto 3×3 rilevatore × difficoltà: recall e falsi allarmi/ora.",
             "",
+            "```{=latex}",
+            r"\smallskip",
+            "```",
+            "",
         ]
     )
+    righe_difficolta = righe
+    righe = []
     # Le famiglie si ricavano dalle righe episodio; ordine alfabetico stabile.
     famiglie = sorted(
         {voce for nome in metriche for voce in metriche[nome]["recall_famiglia"]}
@@ -255,7 +334,19 @@ def scrivi_tabella_confronto(
             )
             + " |"
         )
-    righe.extend(["", "Table: Recall per famiglia di attacco.", ""])
+    righe.extend(
+        [
+            "",
+            "Table: Recall per famiglia di attacco.",
+            "",
+            "```{=latex}",
+            r"\smallskip",
+            "```",
+            "",
+        ]
+    )
+    righe_famiglie = righe
+    righe = []
     challenge = risultati["metriche_challenge"]
     if any(challenge[nome] is not None for nome, _, _ in RILEVATORI_MATRICE):
         righe.append(
@@ -298,10 +389,20 @@ def scrivi_tabella_confronto(
             + " |"
         )
         righe.extend(
-            ["", "Table: Recall per categoria OWASP sulle challenge.", ""]
+            [
+                "",
+                "Table: Recall per categoria OWASP sulle challenge.",
+                "",
+                "```{=latex}",
+                r"\smallskip",
+                "```",
+                "",
+            ]
         )
     else:
         righe.append("Nessuna run challenge configurata.")
+    righe_challenge = righe
+    righe = []
     # La colonna secondaria resta distinta dal criterio primario a incidenti.
     risultati_secondari = {
         nome: {
@@ -315,24 +416,58 @@ def scrivi_tabella_confronto(
         for nome, _, _ in RILEVATORI_MATRICE
     }
     vincitore_secondario = scegli_vincitore(risultati_secondari, config)
+    budget_fa = formatta_metrica(float(config["MAX_FA_PER_HOUR"]))
+    if vincitore_secondario is None:
+        nota_secondaria = (
+            f"Nessun rilevatore rispetta il budget di falsi allarmi/ora ({budget_fa})."
+        )
+    elif metriche[vincitore_secondario]["falsi_allarmi_ora"] <= float(
+        config["MAX_FA_PER_HOUR"]
+    ):
+        nota_secondaria = (
+            f"Tra chi rispetta il budget di falsi allarmi/ora ({budget_fa}), "
+            f"{vincitore_secondario} ha il recall più alto."
+        )
+    else:
+        nota_secondaria = (
+            f"Nessun rilevatore rispetta il budget di falsi allarmi/ora ({budget_fa}); "
+            f"{vincitore_secondario} ha il valore più basso."
+        )
+    righe_difficolta.extend(
+        ["", nota_secondaria, "", "```{=latex}", r"\par\medskip", "```"]
+    )
     righe.extend(
         [
+            "```{=latex}",
+            r"\smallskip",
+            "```",
             "",
             (
-                f"Colonna secondaria: `vincitore={vincitore_secondario or 'nessuno'}` "
-                f"(budget `FA/ora={formatta_metrica(float(config['MAX_FA_PER_HOUR']))}`)."
-            ),
-            "",
-            (
-                "![Confronto al punto operativo: in alto i recall per difficoltà dei "
+                "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
                 "tre rilevatori; in basso i falsi incidenti/ora (totali) con la linea verticale "
                 "del budget e i mancati rilevamenti per difficoltà]"
                 f"(results/{NOME_FILE_CONFRONTO}){{width=100%}}"
             ),
+            "",
+            "```{=latex}",
+            r"\smallskip",
+            "```",
+            "",
         ]
     )
-    percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
-    return percorso
+    for percorso, contenuto in (
+        (percorso_difficolta, righe_difficolta),
+        (percorso_famiglie, righe_famiglie),
+        (percorso_challenge, righe_challenge),
+        (percorso_figura, righe),
+    ):
+        percorso.write_text("\n".join(contenuto) + "\n", encoding="utf-8")
+    return (
+        percorso_difficolta,
+        percorso_famiglie,
+        percorso_challenge,
+        percorso_figura,
+    )
 
 
 def stampa_criteri(risultati: dict[str, Any]) -> None:

@@ -123,10 +123,15 @@ docker run --rm --network none --platform linux/amd64 \
 
 Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
 
-- `results/tabella_valutazione.md` — tabella di valutazione con metriche per run (unica tabella in orizzontale);
-- `results/criteri_bootstrap.md` — criteri di accettazione D28 e verifica con bootstrap appaiato (in verticale);
-- `results/tabella_confronto.md` — 3×3, famiglie, challenge e prestazioni al punto operativo;
-- `results/confronto_punti_operativi.pdf` — grafico vettoriale con recall per difficoltà, falsi incidenti/ora e mancati rilevamenti per rilevatore al punto operativo;
+- `results/tabella_valutazione.md` — tabella di rilevamento con le soglie adottate, falsi incidenti, budget, recall e ritardo;
+- `results/tabella_precisione.md` — tabella di precisione e falsi allarmi;
+- `results/criteri_accettazione.md` — criteri di accettazione ed esito;
+- `results/bootstrap_appaiato.md` — verifica con bootstrap appaiato sugli episodi;
+- `results/confronto_difficolta.md` — confronto per difficoltà, media macro e falsi allarmi/ora;
+- `results/confronto_famiglie.md` — recall per famiglia di attacco;
+- `results/confronto_challenge.md` — recall per categoria OWASP sulle challenge;
+- `results/confronto_figura.md` — figura vettoriale con recall per difficoltà, falsi incidenti/ora e mancati rilevamenti per le soglie adottate;
+- `results/confronto_punti_operativi.pdf` — grafico vettoriale;
 - `results/allarmi_esempi.md` — esempi spiegati degli allarmi.
 
 Le metriche primarie sono a incidenti (D28); D22 è secondaria. Nella tabella,

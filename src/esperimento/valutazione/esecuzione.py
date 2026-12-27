@@ -36,9 +36,10 @@ from .soglie import (
     scegli_punto_operativo,
 )
 from .tabelle import (
-    scrivi_criteri_bootstrap,
-    scrivi_tabella_confronto,
-    scrivi_tabella_valutazione,
+    scrivi_bootstrap_appaiato,
+    scrivi_criteri_accettazione,
+    scrivi_tabelle_confronto,
+    scrivi_tabelle_valutazione,
     stampa_criteri,
 )
 
@@ -219,15 +220,27 @@ def esegui_valutazione(
     risultati["criteri"] = verifica_criteri(
         risultati["metriche_test"], bootstrap_hard, bootstrap_macro, cfg
     )
-    risultati["tabella_valutazione"] = str(
-        scrivi_tabella_valutazione(risultati, cfg, base)
+    tabella_valutazione, tabella_precisione = scrivi_tabelle_valutazione(
+        risultati, cfg, base
     )
-    risultati["criteri_bootstrap"] = str(
-        scrivi_criteri_bootstrap(risultati, cfg, base)
+    risultati["tabella_valutazione"] = str(tabella_valutazione)
+    risultati["tabella_precisione"] = str(tabella_precisione)
+    risultati["criteri_accettazione"] = str(
+        scrivi_criteri_accettazione(risultati, cfg, base)
     )
-    risultati["tabella_confronto"] = str(
-        scrivi_tabella_confronto(risultati, cfg, base)
+    risultati["bootstrap_appaiato"] = str(
+        scrivi_bootstrap_appaiato(risultati, cfg, base)
     )
+    (
+        confronto_difficolta,
+        confronto_famiglie,
+        confronto_challenge,
+        confronto_figura,
+    ) = scrivi_tabelle_confronto(risultati, cfg, base)
+    risultati["confronto_difficolta"] = str(confronto_difficolta)
+    risultati["confronto_famiglie"] = str(confronto_famiglie)
+    risultati["confronto_challenge"] = str(confronto_challenge)
+    risultati["confronto_figura"] = str(confronto_figura)
     risultati["allarmi_esempi"] = str(
         scrivi_esempi_allarmi(risultati, test_contexts, cfg, base)
     )
@@ -244,7 +257,12 @@ def main() -> int:
     )
     stampa_criteri(risultati)
     print(risultati["tabella_valutazione"])
-    print(risultati["criteri_bootstrap"])
-    print(risultati["tabella_confronto"])
+    print(risultati["tabella_precisione"])
+    print(risultati["criteri_accettazione"])
+    print(risultati["bootstrap_appaiato"])
+    print(risultati["confronto_difficolta"])
+    print(risultati["confronto_famiglie"])
+    print(risultati["confronto_challenge"])
+    print(risultati["confronto_figura"])
     print(risultati["figura_confronto"])
     return 0
