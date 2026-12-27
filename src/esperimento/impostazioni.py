@@ -15,6 +15,10 @@ DEFAULTS: dict[str, str] = {
     "CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-3",
     "CHAR_DISTRIBUTION_VAL_PERCENTILE": "99.5",
     "PROGRESSIONE_VAL_PERCENTILE": "99.5",
+    # Baseline 04_isolation_forest (fuori criteri D28): seed fisso storico del
+    # Tentativo B archiviato e soglia percentile calibrata su validazione.
+    "SEED_ISOLATION_FOREST": "505",
+    "ISOLATION_FOREST_VAL_PERCENTILE": "99.5",
     # Un solo path interno basta a uscire dall'ingresso: nel traffico normale
     # vario richiedere due path interni teneva gli IP in ingresso per minuti
     # (es. un unico /favicon.ico), producendo una coda che non generalizza.

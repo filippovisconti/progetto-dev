@@ -38,7 +38,7 @@ python /opt/campagna/challenges.py <url> <ip> <gruppo> [challenge]
 
 Implementa i rilevatori `01_base`, `02_char_distribution` e `03_hybrid`. È una libreria senza CLI: si
 esegue indirettamente con la valutazione. Sezione di lettura consigliata:
-`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`.
+`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`, `rilevatore_04_isolation_forest.py` (baseline fuori criteri D28).
 
 ### `valutazione/`
 
