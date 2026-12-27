@@ -25,7 +25,6 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/log_format.conf:/etc/nginx/log_format.conf:ro
-      - ./nginx/body_logger.js:/etc/nginx/body_logger.js:ro
       - nginx_logs:/var/log/nginx
     networks:
       - lab_net
@@ -60,6 +59,8 @@ services:
         PYTHON_SLIM_IMAGE: ${PYTHON_SLIM_IMAGE}
         FFUF_VERSION: ${FFUF_VERSION}
         FFUF_LINUX_AMD64_SHA256: ${FFUF_LINUX_AMD64_SHA256}
+        GOBUSTER_VERSION: ${GOBUSTER_VERSION}
+        GOBUSTER_LINUX_AMD64_SHA256: ${GOBUSTER_LINUX_AMD64_SHA256}
         NIKTO_TAG: ${NIKTO_TAG}
         SQLMAP_TAG: ${SQLMAP_TAG}
         REQUESTS_VERSION: ${REQUESTS_VERSION}
