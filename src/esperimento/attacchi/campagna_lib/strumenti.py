@@ -37,7 +37,9 @@ def _wrapper_command(
         env["CHALLENGE_REQUEST_LOG_FILE"] = tmp_log
         return command, tmp_log
     command = [str(SCRIPT_DIR / episode.runner), url, ip]
-    if episode.runner in ("ffuf.sh", "gobuster.sh"):
+    if episode.runner == "gobuster.sh":
+        command.append(_env("GOBUSTER_WORDLIST_PATH"))
+    elif episode.runner == "ffuf.sh":
         command.append(_env("WORDLIST_PATH"))
     elif episode.runner == "sqlmap.sh" and episode.payload:
         command.append(episode.payload)

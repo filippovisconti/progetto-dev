@@ -310,6 +310,32 @@ class VariantiTest(unittest.TestCase):
         self.assertTrue(all(e.runner == "challenges.py" for e in episodes))
         self.assertEqual({e.famiglia for e in episodes}, set(challenges.GROUPS))
 
+    def test_generalizzazione_18_episodi_deterministici(self) -> None:
+        episodes = varianti.episodi_generalizzazione("conferma", 411)
+        self.assertEqual(len(episodes), 18)
+        self.assertEqual(
+            episodes,
+            varianti.episodi_generalizzazione("conferma", 411),
+        )
+        self.assertEqual(
+            {e.id_episodio for e in episodes},
+            {f"conferma-gobuster-{index:02d}" for index in range(1, 19)},
+        )
+        for episode in episodes:
+            self.assertEqual(episode.id_episodio[: len("conferma-")], "conferma-")
+            self.assertEqual(episode.strumento, "gobuster")
+            self.assertEqual(episode.runner, "gobuster.sh")
+            self.assertEqual(episode.tipo_attacco, "scanning-gobuster")
+            self.assertEqual(episode.famiglia, "scanning-rate")
+            self.assertEqual(episode.difficolta, "media")
+            self.assertEqual(episode.path, "/")
+            self.assertEqual(episode.method, "GET")
+            self.assertEqual(episode.richieste, 0)
+            self.assertFalse(episode.slow)
+            self.assertTrue(episode.history)
+            self.assertFalse(episode.shared_ip)
+            self.assertEqual(episode.variazioni, ())
+
 
 class CampagnaTest(unittest.TestCase):
     """Piano, registri, IP, UA e storia benigna senza rete reale."""
@@ -547,6 +573,70 @@ class CampagnaTest(unittest.TestCase):
         self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
         self.assertGreater((max(starts) - min(starts)).total_seconds(), 500)
 
+    def test_generalizzazione_18_episodi_senza_cicli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            pool = _pool_file(tmp, "conferma", self.active)
+            self._run(
+                mode="generalizzazione",
+                run="conferma",
+                seed=411,
+                tmp=tmp,
+                pool_path=pool,
+            )
+            rows = _csv_rows(tmp / "registro_attacchi_conferma.csv")
+        self.assertEqual(len(rows), 18)
+        ids = [row["id_episodio"] for row in rows]
+        self.assertEqual(len(set(ids)), 18)
+        self.assertTrue(all(i.startswith("conferma-gobuster-") for i in ids))
+        self.assertTrue(all(row["strumento"] == "gobuster" for row in rows))
+        self.assertTrue(all(row["tipo_attacco"] == "scanning-gobuster" for row in rows))
+        self.assertTrue(all(row["categoria_owasp"].startswith("A02:") for row in rows))
+        starts = [parse_utc(row["inizio_utc"]) for row in rows]
+        ends = [parse_utc(row["fine_utc"]) for row in rows]
+        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC) + timedelta(seconds=10000)
+        self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
+        self.assertGreater((max(starts) - min(starts)).total_seconds(), 500)
+
+    def test_generalizzazione_dev_riduce_e_avvia(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            pool = _pool_file(tmp, "conferma", self.active)
+            _, benign = self._run(
+                mode="generalizzazione",
+                run="conferma",
+                seed=411,
+                profile="dev",
+                seconds=260,
+                tmp=tmp,
+                pool_path=pool,
+            )
+            rows = _csv_rows(tmp / "registro_attacchi_conferma.csv")
+        self.assertGreater(len(rows), 0)
+        self.assertLess(len(rows), 18)
+        self.assertEqual(len(benign), len(rows))
+
+    def test_mode_generalizzazione_valido_e_invalido(self) -> None:
+        env = dict(self.config)
+        env.update({
+            "RUN_NAME": "conferma",
+            "RUN_PROFILE": "prod",
+            "ATTACK_MODE": "generalizzazione",
+            "SEED_ATTACK": "411",
+            "ATTACK_DEADLINE_UTC": impostazioni._stamp(
+                datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
+            ),
+        })
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                impostazioni.carica_configurazione().mode, "generalizzazione"
+            )
+        env["ATTACK_MODE"] = "sconosciuto"
+        with mock.patch.dict(os.environ, env, clear=True), \
+                self.assertRaises(RuntimeError) as raised:
+            impostazioni.carica_configurazione()
+        self.assertIn("generalizzazione", str(raised.exception))
+
     def test_dev_riduce_esplicitamente(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_name:
             tmp = Path(tmp_name)
@@ -700,7 +790,10 @@ class CampagnaTest(unittest.TestCase):
             )
             self.assertIsNone(tmp_log)
             self.assertEqual(command[0], str(strumenti.SCRIPT_DIR / "gobuster.sh"))
-            self.assertEqual(command[-1], self.config["WORDLIST_PATH"])
+            self.assertEqual(command[-1], self.config["GOBUSTER_WORDLIST_PATH"])
+            self.assertTrue(
+                (impostazioni.PACKAGE_DIR / "wordlist_generale.txt").is_file()
+            )
             self.assertEqual(
                 strumenti._episode_tool_budget(episode, 5.0),
                 float(self.config["GOBUSTER_MAX_DURATION_SEC"]),
@@ -722,6 +815,33 @@ class CampagnaTest(unittest.TestCase):
         self.assertTrue(run.call_args.kwargs["env"]["TARGET_URL"].startswith("http://127.0.0.1:"))
         self.assertEqual(run.call_args.args[0][0], str(strumenti.SCRIPT_DIR / "gobuster.sh"))
         self.assertEqual(sink, [])
+
+    def test_gobuster_wrapper_passa_ua_ip_e_sink_al_proxy(self) -> None:
+        episode = varianti.episodi_generalizzazione("conferma", 411, 1)[0]
+        sink: list[tuple[str, str, str, str, str]] = []
+        completed = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.dict(os.environ, self.config, clear=True), \
+                mock.patch.object(strumenti, "Intercettore") as proxy, \
+                mock.patch.object(strumenti.subprocess, "run", return_value=completed):
+            proxy.return_value.__enter__.return_value = "http://127.0.0.1:43210"
+            strumenti._wrapper(
+                episode,
+                "http://nginx:8080/",
+                "10.55.1.10",
+                5.0,
+                "cyberai-attack/conferma/g",
+                sink,
+            )
+        self.assertEqual(
+            proxy.call_args.args,
+            (
+                self.config["TARGET_URL"],
+                "10.55.1.10",
+                "cyberai-attack/conferma/g",
+                sink,
+                5.0,
+            ),
+        )
 
     def test_send_http_forza_ua_e_xff(self) -> None:
         with mock.patch.object(episodi.requests, "get") as get:

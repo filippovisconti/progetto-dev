@@ -131,8 +131,11 @@ def carica_configurazione() -> ConfigurazioneCampagna:
     """Legge e valida i parametri della campagna nell'ordine storico di config.env."""
     run = _env("RUN_NAME")
     mode = _env("ATTACK_MODE")
-    if mode not in ("matrice", "challenge"):
-        raise RuntimeError(f"ATTACK_MODE non valido {mode!r} (ammessi: matrice, challenge)")
+    if mode not in ("matrice", "challenge", "generalizzazione"):
+        raise RuntimeError(
+            f"ATTACK_MODE non valido {mode!r} "
+            "(ammessi: matrice, challenge, generalizzazione)"
+        )
     profile = _env("RUN_PROFILE")
     if profile not in ("prod", "dev"):
         raise RuntimeError(f"RUN_PROFILE non valido {profile!r} (ammessi: prod, dev)")

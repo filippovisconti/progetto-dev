@@ -70,7 +70,8 @@ run_pattern_file() {
 }
 
 # resolve_run <run>: valida la run contro RUNS_* e imposta RUN, RUN_GROUP e ATTACK_MODE
-# (matrice per RUNS_TEST, challenge per RUNS_CHALLENGE, vuoto per le run senza campagna).
+# (matrice per RUNS_TEST, challenge per RUNS_CHALLENGE, generalizzazione per RUNS_CONFERMA,
+# vuoto per le run senza campagna).
 resolve_run() {
     local run="$1" key list
     case "$run" in
@@ -79,7 +80,7 @@ resolve_run() {
             exit 2
             ;;
     esac
-    for key in TRAIN VAL TEST CHALLENGE; do
+    for key in TRAIN VAL TEST CHALLENGE CONFERMA; do
         list="$(read_config "RUNS_$key")"
         case ",$list," in
             *",$run,"*)
@@ -88,6 +89,7 @@ resolve_run() {
                 case "$key" in
                     TEST) ATTACK_MODE=matrice ;;
                     CHALLENGE) ATTACK_MODE=challenge ;;
+                    CONFERMA) ATTACK_MODE=generalizzazione ;;
                     *) ATTACK_MODE="" ;;
                 esac
                 return 0

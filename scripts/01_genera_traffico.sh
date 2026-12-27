@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Genera una run di traffico normale con Locust: train, val, test1..3 o challenge.
+# Genera una run di traffico normale con Locust: train, val, test1..3, challenge o lunga.
 # Apre lo stack, tronca il log di Nginx, scrive il manifest e chiude tutto anche su errore.
 set -euo pipefail
 
@@ -10,7 +10,7 @@ MANIFEST_TOOL="src.admin.strumenti.manifest_traffico"
 cd "$ROOT_DIR"
 
 usage() {
-    printf 'Uso: bash scripts/01_genera_traffico.sh <train|val|test1|test2|test3|challenge>\n' >&2
+    printf 'Uso: bash scripts/01_genera_traffico.sh <train|val|test1|test2|test3|challenge|lunga>\n' >&2
 }
 
 if [ "$#" -ne 1 ]; then

@@ -23,6 +23,7 @@ if __package__:  # package su host (`src.esperimento.attacchi.varianti`)
         DIFFICOLTA_CHALLENGE,
         FAMIGLIE,
     )
+    from .varianti_lib.generalizzazione import _generalization_episodes
     from .varianti_lib.matrice import _matrix_episode
     from .varianti_lib.modello import Episodio
 else:  # pragma: no cover - modulo piatto nel container attacker
@@ -34,6 +35,7 @@ else:  # pragma: no cover - modulo piatto nel container attacker
         DIFFICOLTA_CHALLENGE,
         FAMIGLIE,
     )
+    from varianti_lib.generalizzazione import _generalization_episodes  # type: ignore[no-redef]
     from varianti_lib.matrice import _matrix_episode  # type: ignore[no-redef]
     from varianti_lib.modello import Episodio  # type: ignore[no-redef]
 
@@ -123,4 +125,17 @@ def episodi_challenge(run: str, seed: int) -> list[Episodio]:
             )
     # L'ordine resta deterministico e stabile per run/seed.
     random.Random(f"{seed}:challenge-order").shuffle(episodes)
+    return episodes
+
+
+def episodi_generalizzazione(
+    run: str,
+    seed: int,
+    episodi: int | None = None,
+) -> list[Episodio]:
+    """Genera gli episodi gobuster della run di conferma, tutti una volta."""
+    count = _env_positive_int("GENERALIZZAZIONE_EPISODI", episodi)
+    episodes = _generalization_episodes(run, count)
+    # L'ordine resta deterministico e stabile per run/seed.
+    random.Random(f"{seed}:generalizzazione-order").shuffle(episodes)
     return episodes

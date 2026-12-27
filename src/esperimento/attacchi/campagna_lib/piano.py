@@ -62,7 +62,8 @@ def _build_episodes(
     config: ConfigurazioneCampagna,
     cycle: int = 1,
 ) -> list[varianti.Episodio]:
-    """Costruisce gli episodi matrice o challenge secondo ATTACK_MODE."""
+    """Costruisce gli episodi matrice, challenge o generalizzazione."""
+
     if config.mode == "matrice":
         return varianti.episodi_matriz(
             config.run,
@@ -72,6 +73,8 @@ def _build_episodes(
             episodi_per_cella=_env_int("EPISODI_PER_CELLA"),
             cycle=cycle,
         )
+    if config.mode == "generalizzazione":
+        return varianti.episodi_generalizzazione(config.run, config.seed)
     return varianti.episodi_challenge(config.run, config.seed)
 
 
@@ -162,7 +165,7 @@ def _challenge_schedule(
     start: datetime,
     config: ConfigurazioneCampagna,
 ) -> list[datetime]:
-    """Distribuisce gli episodi challenge nella finestra utile con pause seedate."""
+    """Distribuisce gli episodi challenge/generalizzazione nella finestra con pause seedate."""
     if not episodes:
         return []
     max_cost = max(_episode_cost(episode, config) for episode in episodes)
@@ -212,13 +215,11 @@ def main(
     episodes = _build_episodes(config, 1)
     available = (config.deadline - utc_now()).total_seconds()
     planned = _plan_episodes(episodes, available, config)
-    # In challenge le 24 prove vanno distribuite nella finestra utile, non
-    # concentrate in pochi secondi; la matrice mantiene i suoi cicli pieni.
-    challenge_targets: list[datetime] = []
-    if config.mode == "challenge":
-        challenge_targets = _challenge_schedule(
-            planned, utc_now(), config
-        )
+    # In challenge e generalizzazione le prove vanno distribuite nella finestra
+    # utile, non concentrate in pochi secondi; la matrice mantiene i suoi cicli pieni.
+    scheduled_targets: list[datetime] = []
+    if config.mode in ("challenge", "generalizzazione"):
+        scheduled_targets = _challenge_schedule(planned, utc_now(), config)
     # D15: in matrice si ripetono cicli pieni fino ad ATTACK_DEADLINE_UTC (già
     # planned_end_utc - ATTACK_END_MARGIN_*), con nuovi ID e seed per ciclo.
     # Una riduzione esplicita dev resta un subset singolo, non un ciclo pieno.
@@ -238,8 +239,8 @@ def main(
             )
             stopped = False
             for index, (episode, ip) in enumerate(plan):
-                if challenge_targets:
-                    _wait_until(challenge_targets[index], utc_now, sleep)
+                if scheduled_targets:
+                    _wait_until(scheduled_targets[index], utc_now, sleep)
                 remaining = (config.deadline - utc_now()).total_seconds()
                 if not _assert_episode_fits(episode, remaining, config):
                     stopped = True

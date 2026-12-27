@@ -4,7 +4,7 @@ set -euo pipefail
 
 target="${1:-${TARGET_URL:-}}"
 xff="${2:-}"
-wordlist="${3:-${WORDLIST_PATH:-}}"
+wordlist="${3:-${GOBUSTER_WORDLIST_PATH:-${WORDLIST_PATH:-}}}"
 
 if [ -z "$target" ] || [ -z "$wordlist" ]; then
     printf 'ERRORE: gobuster.sh richiede bersaglio e wordlist.\n' >&2
@@ -28,7 +28,9 @@ if [ ! -r "$wordlist" ]; then
     exit 2
 fi
 
-args=(dir -u "$target" -w "$wordlist" -q --no-progress)
+# Juice Shop risponde 200 a percorsi inesistenti (SPA): -b 200,404 evita
+# l'abort del controllo wildcard di gobuster lasciando inviare tutte le richieste.
+args=(dir -u "$target" -w "$wordlist" -q --no-progress -b 200,404)
 if [ -n "${ATTACK_USER_AGENT:-}" ]; then
     # UA univoco per episodio (D27), propagato dalla campagna via ambiente.
     args+=(-a "$ATTACK_USER_AGENT")
