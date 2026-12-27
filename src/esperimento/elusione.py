@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Esperimento offline di elusione (decisione 11 e Fase 2 punto 3 di findings.md).
+
+Si rigiocano i log pubblicati delle run di test senza nuove run Docker:
+- `rotazione_ip`: ogni richiesta d'attacco riceve un IP sintetico a rotazione
+  (round-robin deterministico), spezzando i raggruppamenti per IP dei
+  componenti a finestra;
+- `diluizione_temporale`: per episodio i timestamp d'attacco sono stirati su
+  più finestre, abbassando i conteggi per finestra.
+
+I modelli e le soglie restano quelli calibrati su train/val originali: il test
+eluso non partecipa mai alla calibrazione (niente data leakage). `ip` e
+`user_agent` restano metadati, non feature. Il componente payload è per
+richiesta e non dipende da IP o tempo: offuscamento del payload o parametri
+noti restano fuori da questo esperimento minimo.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from src.esperimento.dataset import lista_run, load_config, parse_utc
+from src.esperimento.rilevatori.comuni import Allarme, filtra_candidati
+from src.esperimento.valutazione.caricamento import carica_contesto
+from src.esperimento.valutazione.dati import (
+    RILEVATORI_MATRICE,
+    ROOT,
+    ContestoRun,
+    RichiestaAttacco,
+)
+from src.esperimento.valutazione.esecuzione import (
+    prepara_rilevatore,
+    prepara_train_val,
+    punteggi_test,
+    soglie_punto,
+)
+from src.esperimento.valutazione.metriche import aggrega_run, valuta_run
+
+SCENARI = ("baseline", "rotazione_ip", "diluizione_temporale")
+COMPONENTI_REPORT = ("payload", "rate", "progressione", "enumerazione")
+
+# Range RFC 2544 per documentazione/benchmark: fuori dal pool Locust (10.55/16),
+# così gli IP ruotati non collidono con il traffico normale.
+ELUSIONE_IP_PREFISSO = "198.18.0."
+ELUSIONE_IP_POOL = 8
+
+# Diluizione: allunga gli intervalli dell'episodio e garantisce almeno qualche
+# finestra di ampiezza, così anche una raffica quasi istantanea si distribuisce.
+ELUSIONE_FATTORE_TEMPORALE = 3.0
+ELUSIONE_FINESTRE_DILUIZIONE = 3
+
+
+def _ordina_richieste(richieste: list[RichiestaAttacco]) -> list[RichiestaAttacco]:
+    return sorted(
+        richieste,
+        key=lambda r: (r.timestamp_utc, r.id_episodio, r.request_id or "", r.ip),
+    )
+
+
+def _ricostruisci(
+    contesto: ContestoRun,
+    *,
+    nuovi_ts: dict[str, datetime] | None = None,
+    nuovi_ip: dict[str, str] | None = None,
+) -> ContestoRun:
+    """Copia il contesto applicando solo i cambi per request_id, in ordine deterministico."""
+    nuovi_ts = nuovi_ts or {}
+    nuovi_ip = nuovi_ip or {}
+    eventi: list[dict[str, Any]] = []
+    for evento in contesto.eventi:
+        copia = dict(evento)
+        request_id = str(evento.get("request_id", ""))
+        if request_id in nuovi_ts:
+            copia["timestamp_utc"] = nuovi_ts[request_id]
+        if request_id in nuovi_ip:
+            copia["ip"] = nuovi_ip[request_id]
+        eventi.append(copia)
+    eventi.sort(key=lambda e: (e["timestamp_utc"], e["request_id"]))
+    richieste = [
+        replace(
+            richiesta,
+            timestamp_utc=nuovi_ts.get(richiesta.request_id or "", richiesta.timestamp_utc),
+            ip=nuovi_ip.get(richiesta.request_id or "", richiesta.ip),
+        )
+        for richiesta in contesto.richieste
+    ]
+    return ContestoRun(
+        run=contesto.run,
+        eventi=eventi,
+        manifest=dict(contesto.manifest),
+        ore=contesto.ore,
+        episodi=[dict(episodio) for episodio in contesto.episodi],
+        richieste=richieste,
+    )
+
+
+def ruota_ip(contesto: ContestoRun, config: dict[str, str] | None = None) -> ContestoRun:
+    """Assegna a ogni richiesta d'attacco un IP sintetico a rotazione deterministica."""
+    ordinate = _ordina_richieste(contesto.richieste)
+    nuovi_ip: dict[str, str] = {}
+    for indice, richiesta in enumerate(ordinate):
+        if not richiesta.request_id:
+            raise ValueError("elusione: richiesta d'attacco senza request_id")
+        nuovi_ip[richiesta.request_id] = (
+            f"{ELUSIONE_IP_PREFISSO}{indice % ELUSIONE_IP_POOL + 1}"
+        )
+    return _ricostruisci(contesto, nuovi_ip=nuovi_ip)
+
+
+def diluisci_tempo(
+    contesto: ContestoRun, config: dict[str, str]
+) -> ContestoRun:
+    """Stira i timestamp d'attacco di ogni episodio su più finestre."""
+    finestra_sec = int(config["WINDOW_SIZE_SEC"])
+    per_episodio: dict[str, list[RichiestaAttacco]] = {}
+    for richiesta in contesto.richieste:
+        if not richiesta.request_id:
+            raise ValueError("elusione: richiesta d'attacco senza request_id")
+        per_episodio.setdefault(richiesta.id_episodio, []).append(richiesta)
+
+    nuovi_ts: dict[str, datetime] = {}
+    for id_episodio in sorted(per_episodio):
+        richieste = sorted(
+            per_episodio[id_episodio],
+            key=lambda r: (r.timestamp_utc, r.request_id or ""),
+        )
+        if len(richieste) < 2:
+            continue
+        t0 = richieste[0].timestamp_utc
+        span = (richieste[-1].timestamp_utc - t0).total_seconds()
+        target = max(
+            span * ELUSIONE_FATTORE_TEMPORALE,
+            float(finestra_sec * ELUSIONE_FINESTRE_DILUIZIONE),
+        )
+        for indice, richiesta in enumerate(richieste):
+            if span > 0:
+                frazione = (richiesta.timestamp_utc - t0).total_seconds() / span
+            else:
+                frazione = indice / (len(richieste) - 1)
+            nuovi_ts[richiesta.request_id] = t0 + timedelta(seconds=frazione * target)
+
+    contesto_diluito = _ricostruisci(contesto, nuovi_ts=nuovi_ts)
+    # Estende la fine dell'episodio per coprire gli attacchi diluiti (la verità
+    # resta coerente con i timestamp modificati).
+    per_ep_nuovi: dict[str, list[datetime]] = {}
+    for richiesta in contesto_diluito.richieste:
+        per_ep_nuovi.setdefault(richiesta.id_episodio, []).append(
+            richiesta.timestamp_utc
+        )
+    for episodio in contesto_diluito.episodi:
+        tempi = per_ep_nuovi.get(str(episodio["id_episodio"]), [])
+        if tempi:
+            fine = max(parse_utc(episodio["fine_utc"]), max(tempi))
+            episodio["fine_utc"] = fine.isoformat()
+    return contesto_diluito
+
+
+def _valuta(
+    cfg: dict[str, str],
+    contesti: list[ContestoRun],
+    allarmi_per_run: list[list[Allarme]],
+) -> dict[str, Any]:
+    risultati = [
+        valuta_run(allarmi, contesto, cfg)
+        for allarmi, contesto in zip(allarmi_per_run, contesti)
+    ]
+    return aggrega_run(risultati, cfg)
+
+
+def _scenari_base(
+    cfg: dict[str, str], test_contexts: list[ContestoRun]
+) -> dict[str, list[ContestoRun]]:
+    return {
+        "baseline": test_contexts,
+        "rotazione_ip": [ruota_ip(contesto, cfg) for contesto in test_contexts],
+        "diluizione_temporale": [
+            diluisci_tempo(contesto, cfg) for contesto in test_contexts
+        ],
+    }
+
+
+def _righe_rilevatore(
+    nome: str,
+    modulo: Any,
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    val_context: ContestoRun,
+    scenari: dict[str, list[ContestoRun]],
+    cfg: dict[str, str],
+) -> list[dict[str, Any]]:
+    righe: list[dict[str, Any]] = []
+    stato, punto = prepara_rilevatore(
+        modulo, train, val, val_context, cfg
+    )
+    if hasattr(modulo, "punteggi"):
+        soglie = soglie_punto(punto)
+        for scenario in SCENARI:
+            contesti = scenari[scenario]
+            candidati = [
+                punteggi_test(modulo, stato, train, val, contesto.eventi, cfg)
+                for contesto in contesti
+            ]
+            allarmi = [
+                filtra_candidati(c, soglie) for c in candidati
+            ]
+            righe.append(
+                {
+                    "scenario": scenario,
+                    "rilevatore": nome,
+                    "componente": "-" if nome != "02_char_distribution" else "payload",
+                    "metriche": _valuta(cfg, contesti, allarmi),
+                }
+            )
+            if nome == "03_hybrid":
+                if not isinstance(soglie, dict):
+                    raise ValueError("03_hybrid: attese soglie per componente")
+                for componente in COMPONENTI_REPORT:
+                    if componente not in soglie:
+                        continue
+                    allarmi_comp = []
+                    for c in candidati:
+                        sub = [
+                            a
+                            for a in c
+                            if a.features.get("componente") == componente
+                        ]
+                        allarmi_comp.append(
+                            filtra_candidati(sub, soglie[componente])
+                        )
+                    righe.append(
+                        {
+                            "scenario": scenario,
+                            "rilevatore": nome,
+                            "componente": componente,
+                            "metriche": _valuta(cfg, contesti, allarmi_comp),
+                        }
+                    )
+    else:
+        # 01_base: regola fissa >K MAD, calibrata solo su train.
+        for scenario in SCENARI:
+            contesti = scenari[scenario]
+            allarmi = [
+                modulo.rileva(train, val, contesto.eventi, cfg)
+                for contesto in contesti
+            ]
+            righe.append(
+                {
+                    "scenario": scenario,
+                    "rilevatore": nome,
+                    "componente": "-",
+                    "metriche": _valuta(cfg, contesti, allarmi),
+                }
+            )
+    return righe
+
+
+def _formatta_report(
+    righe: list[dict[str, Any]],
+    test_runs: list[str],
+) -> str:
+    linee = [
+        "# Elusione offline dei rilevatori",
+        "",
+        "Esperimento offline sui log pubblicati (nessuna nuova run Docker).",
+        f"Run di test: {', '.join(test_runs)}.",
+        "",
+        "Scenari:",
+        "- `baseline`: log delle run di test senza modifiche.",
+        (
+            "- `rotazione_ip`: ogni richiesta d'attacco usa un IP sintetico a "
+            f"rotazione round-robin su {ELUSIONE_IP_POOL} indirizzi "
+            f"`{ELUSIONE_IP_PREFISSO}x`."
+        ),
+        (
+            "- `diluizione_temporale`: per episodio i timestamp d'attacco sono "
+            f"stirati di un fattore {ELUSIONE_FATTORE_TEMPORALE:g} (minimo "
+            f"{ELUSIONE_FINESTRE_DILUIZIONE} finestre)."
+        ),
+        "",
+        (
+            "Soglie e modelli sono calibrati solo su train/val originali e "
+            "riusati invariati sui test elusi."
+        ),
+        "",
+        "| scenario | rilevatore | componente | recall | episodi | falsi incidenti/h |",
+        "| --- | --- | --- | ---: | ---: | ---: |",
+    ]
+    for riga in righe:
+        m = riga["metriche"]
+        linee.append(
+            f"| {riga['scenario']} | {riga['rilevatore']} | {riga['componente']} | "
+            f"{float(m['recall_episodio']):.2f} | "
+            f"{int(m['episodi_rilevati'])}/{int(m['episodi_totali'])} | "
+            f"{float(m['falsi_incidenti_ora']):.2f} |"
+        )
+    linee.extend(
+        [
+            "",
+            "## Limite: payload e offuscamento",
+            "",
+            (
+                "Il componente `payload` (e il rilevatore "
+                "`02_char_distribution`) è per-richiesta: non dipende né "
+                "dall'IP né dal timestamp, quindi rotazione IP e diluizione "
+                "temporale non lo aggirano. L'elusione del payload richiede "
+                "offuscamento o parametri noti, fuori dallo scope di questo "
+                "esperimento minimo."
+            ),
+            "",
+        ]
+    )
+    return "\n".join(linee)
+
+
+def esegui_elusione(
+    config: dict[str, str] | None = None,
+    base: Path = ROOT,
+) -> dict[str, Any]:
+    """Esegue l'esperimento offline e scrive `results/elusione.md`."""
+    cfg = config if config is not None else load_config(base / "config" / "config.env")
+    train, val, val_context = prepara_train_val(cfg, base)
+    test_runs = lista_run(cfg, "RUNS_TEST")
+    test_contexts = [carica_contesto(run, base, cfg) for run in test_runs]
+    scenari = _scenari_base(cfg, test_contexts)
+
+    righe: list[dict[str, Any]] = []
+    for nome, _, modulo in RILEVATORI_MATRICE:
+        righe.extend(
+            _righe_rilevatore(
+                nome, modulo, train, val, val_context, scenari, cfg
+            )
+        )
+    report = _formatta_report(righe, test_runs)
+    results_dir = base / cfg["RESULTS_DIR"]
+    results_dir.mkdir(parents=True, exist_ok=True)
+    percorso = results_dir / "elusione.md"
+    percorso.write_text(report, encoding="utf-8")
+    return {"report": str(percorso), "righe": righe}
+
+
+def main() -> int:
+    risultati = esegui_elusione()
+    print(risultati["report"])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

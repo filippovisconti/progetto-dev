@@ -53,26 +53,28 @@ def _allarme_copre_episodio(
 ) -> bool:
     """Vero se l'allarme copre una richiesta d'attacco dell'episodio (stesso IP)."""
     ip_attaccante = str(episodio["ip_attaccante"])
-    if allarme.ip != ip_attaccante:
-        return False
     inizio = parse_utc(episodio["inizio_utc"])
     fine = parse_utc(episodio["fine_utc"])
     finestra = allarme.finestra_start is not None and allarme.finestra_end is not None
     if richieste_ep:
+        # Con il registro richieste l'IP rilevante è quello della richiesta:
+        # un episodio può usare IP ruotati (esperimento di elusione).
         if finestra:
             return any(
-                richiesta.ip == ip_attaccante
+                richiesta.ip == allarme.ip
                 and allarme.finestra_start <= richiesta.timestamp_utc <= allarme.finestra_end
                 for richiesta in richieste_ep
             )
         # Solo il request_id identifica la richiesta: il timestamp da solo non basta,
         # neanche se una delle due parti non ha request_id (eliminata in P0).
         return any(
-            richiesta.ip == ip_attaccante
+            richiesta.ip == allarme.ip
             and bool(allarme.request_id)
             and richiesta.request_id == allarme.request_id
             for richiesta in richieste_ep
         )
+    if allarme.ip != ip_attaccante:
+        return False
     # Fallback senza registro richieste: l'intervallo dell'episodio è la copertura.
     if finestra:
         return allarme.finestra_start <= fine and allarme.finestra_end >= inizio

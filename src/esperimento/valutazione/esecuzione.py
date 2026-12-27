@@ -58,7 +58,7 @@ def _prepara_punteggi(
     return candidati_val, None
 
 
-def _punteggi_test(
+def punteggi_test(
     modulo: ModuleType,
     stato: Any,
     train: list[dict[str, Any]],
@@ -66,15 +66,62 @@ def _punteggi_test(
     test: list[dict[str, Any]],
     config: dict[str, str],
 ) -> list[Allarme]:
+    """Candidati grezzi di test (senza soglia), riusando lo stato calibrato su train/val."""
     if stato is not None:
         return modulo.punteggi_test(stato, test, config)
     _, candidati = modulo.punteggi(train, val, test, config)
     return candidati
 
 
-def _soglie_punto(punto: dict[str, Any]) -> float | dict[str, float]:
-    """Soglia singola (01_base/02_char_distribution) o mappa per componente (03_hybrid)."""
+def soglie_punto(punto: dict[str, Any]) -> float | dict[str, float]:
+    """Soglie del punto operativo (scalare o mappa per componente)."""
     return punto["soglie"] if "soglie" in punto else punto["soglia"]
+
+
+def prepara_train_val(
+    cfg: dict[str, str], base: Path
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], ContestoRun]:
+    """Carica train/val aggregati e contesto val senza richiedere registri attacchi."""
+    train_events: list[dict[str, Any]] = []
+    for run in lista_run(cfg, "RUNS_TRAIN"):
+        train_events.extend(load_events(run, base, cfg).events)
+    val_events: list[dict[str, Any]] = []
+    val_ore = 0.0
+    val_runs = lista_run(cfg, "RUNS_VAL")
+    for run in val_runs:
+        val_events.extend(load_events(run, base, cfg).events)
+        val_ore += ore_normali(load_manifest(run, base, cfg), cfg)
+    val_context = ContestoRun(
+        run=",".join(val_runs),
+        eventi=val_events,
+        manifest={},
+        ore=val_ore,
+        episodi=[],
+        richieste=[],
+    )
+    return train_events, val_events, val_context
+
+
+def prepara_rilevatore(
+    modulo: ModuleType,
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    val_context: ContestoRun,
+    config: dict[str, str],
+) -> tuple[Any, dict[str, Any]]:
+    """Calibra il rilevatore su train/val e restituisce (stato punteggi, punto operativo)."""
+    if hasattr(modulo, "punteggi"):
+        candidati_val, stato = _prepara_punteggi(modulo, train, val, config)
+        punto = scegli_punto_operativo(candidati_val, val_context, config)
+        return stato, punto
+    allarmi_val = modulo.rileva(train, val, val, config)
+    punto = punto_operativo_regola_fissa(
+        allarmi_val,
+        val_context,
+        config,
+        "regola fissa >K MAD: non regolabile su val",
+    )
+    return None, punto
 
 
 def _voce_curva_senza_candidati(
@@ -87,7 +134,7 @@ def _voce_curva_senza_candidati(
         "recall_tier": metriche_test["recall_tier"],
         "regola_fissa": True,
     }
-    soglie = _soglie_punto(punto)
+    soglie = soglie_punto(punto)
     if isinstance(soglie, dict):
         voce["soglie"] = soglie
     else:
@@ -102,23 +149,7 @@ def esegui_valutazione(
     base = _base(root)
     cfg = _config(config, base)
 
-    train_events: list[dict[str, Any]] = []
-    for run in lista_run(cfg, "RUNS_TRAIN"):
-        train_events.extend(load_events(run, base, cfg).events)
-    val_events: list[dict[str, Any]] = []
-    val_ore = 0.0
-    for run in lista_run(cfg, "RUNS_VAL"):
-        risultato_val = load_events(run, base, cfg)
-        val_events.extend(risultato_val.events)
-        val_ore += ore_normali(load_manifest(run, base, cfg), cfg)
-    val_context = ContestoRun(
-        run=",".join(lista_run(cfg, "RUNS_VAL")),
-        eventi=val_events,
-        manifest={},
-        ore=val_ore,
-        episodi=[],
-        richieste=[],
-    )
+    train_events, val_events, val_context = prepara_train_val(cfg, base)
     test_contexts = [
         carica_contesto(run, base, cfg) for run in lista_run(cfg, "RUNS_TEST")
     ]
@@ -138,39 +169,31 @@ def esegui_valutazione(
     }
 
     for nome, nome_modulo, modulo in RILEVATORI_MATRICE:
+        stato_punteggi, punto = prepara_rilevatore(
+            modulo, train_events, val_events, val_context, cfg
+        )
         if hasattr(modulo, "punteggi"):
-            candidati_val, stato_punteggi = _prepara_punteggi(
-                modulo, train_events, val_events, cfg
-            )
-            punto = scegli_punto_operativo(candidati_val, val_context, cfg)
             candidati_test: list[list[Allarme]] = []
             for contesto in test_contexts:
-                candidati = _punteggi_test(
+                candidati = punteggi_test(
                     modulo, stato_punteggi, train_events, val_events, contesto.eventi, cfg
                 )
                 candidati_test.append(candidati)
             allarmi_test = [
-                filtra_candidati(candidati, _soglie_punto(punto))
+                filtra_candidati(candidati, soglie_punto(punto))
                 for candidati in candidati_test
             ]
             candidati_challenge: list[list[Allarme]] = []
             for contesto in challenge_contexts:
-                candidati = _punteggi_test(
+                candidati = punteggi_test(
                     modulo, stato_punteggi, train_events, val_events, contesto.eventi, cfg
                 )
                 candidati_challenge.append(candidati)
             allarmi_challenge = [
-                filtra_candidati(candidati, _soglie_punto(punto))
+                filtra_candidati(candidati, soglie_punto(punto))
                 for candidati in candidati_challenge
             ]
         else:
-            allarmi_val = modulo.rileva(train_events, val_events, val_events, cfg)
-            punto = punto_operativo_regola_fissa(
-                allarmi_val,
-                val_context,
-                cfg,
-                "regola fissa >K MAD: non regolabile su val",
-            )
             candidati_test = []
             allarmi_test = [
                 modulo.rileva(train_events, val_events, contesto.eventi, cfg)
