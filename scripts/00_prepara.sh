@@ -23,7 +23,7 @@ for key in JUICE_SHOP_IMAGE PYTHON_SLIM_IMAGE NGINX_IMAGE LOCUST_IMAGE; do
     printf '  OK   %s (%s)\n' "$key" "$actual"
 done
 
-printf '[00_prepara] Verifica piano B njs (D14)...\n'
+printf '[00_prepara] Verifica modulo njs...\n'
 NGINX_IMAGE="$(read_config NGINX_IMAGE)"
 # Il marcatore distingue l'assenza reale del modulo da un errore di Docker.
 if njs_check="$(docker run --rm --platform "$PLATFORM" "$NGINX_IMAGE" \
@@ -33,7 +33,7 @@ if njs_check="$(docker run --rm --platform "$PLATFORM" "$NGINX_IMAGE" \
             printf 'OK    ngx_http_js_module.so presente in %s\n' "$NGINX_IMAGE"
             ;;
         no)
-            printf 'ERRORE: piano B D14 non disponibile: ngx_http_js_module.so assente in %s\n' "$NGINX_IMAGE" >&2
+            printf 'ERRORE: modulo njs non disponibile: ngx_http_js_module.so assente in %s\n' "$NGINX_IMAGE" >&2
             exit 1
             ;;
         *)
@@ -74,7 +74,7 @@ if [ -s deploy/Dockerfile.attacker ]; then
     fi
     printf 'OK    %s (%s)\n' "$ATTACKER_IMAGE" "$actual"
 else
-    printf '[00_prepara] SALTO build attacker: deploy/Dockerfile.attacker è vuoto (stub di Fase 3/T3.1). La build sarà esercitata in Fase 3.\n'
+    printf '[00_prepara] SALTO build attacker: deploy/Dockerfile.attacker è vuoto (immagine attacker non ancora definita).\n'
 fi
 
 printf '[00_prepara] Completato.\n'

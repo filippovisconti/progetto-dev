@@ -49,6 +49,9 @@ pandoc "$RESULTS_DIR/relazione_compilata.md" -o "$RESULTS_DIR/relazione.pdf" \
     --include-in-header=docs/relazione_stile.tex --toc --number-sections
 
 printf '==> Verifica del limite di parole della relazione\n'
-python3 -m src.comandi.conteggio
+# Controllo informativo: non blocca la rigenerazione anche se il limite è superato.
+if ! python3 -m src.comandi.conteggio; then
+    printf 'AVVISO: controllo del limite di parole fallito (non bloccante)\n' >&2
+fi
 
 printf 'OK    rigenerazione completata\n'

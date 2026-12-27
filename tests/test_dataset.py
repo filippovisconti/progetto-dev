@@ -277,7 +277,7 @@ class DatasetTest(unittest.TestCase):
             REPO_ROOT / "config" / "config.env",
         )
         if not all(path.is_file() for path in artifacts):
-            raise unittest.SkipTest("artefatti Fase 2/4 assenti: log o manifest mancanti")
+            raise unittest.SkipTest("artefatti delle run assenti: log o manifest mancanti")
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             result = load_events("train")

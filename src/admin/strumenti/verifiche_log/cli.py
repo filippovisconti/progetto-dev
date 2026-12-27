@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI della verifica T1.4 di log JSON, X-Forwarded-For e $request_body."""
+"""CLI della verifica di log JSON, X-Forwarded-For e $request_body."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def main() -> int:
 
     access_log_path = config["NGINX_ACCESS_LOG"]
     print(
-        f"[T1.4] Lettura di {access_log_path} dal container '{nginx_container}'..."
+        f"Lettura di {access_log_path} dal container '{nginx_container}'..."
     )
     log_res = run_cmd(
         ["docker", "exec", nginx_container, "cat", access_log_path]
@@ -48,7 +48,7 @@ def main() -> int:
         log_res.stdout.splitlines(), user_agent
     )
 
-    print(f"\n[T1.4] Risultati per User-Agent={user_agent}:")
+    print(f"\nRisultati per User-Agent={user_agent}:")
     print(f"  - Righe trovate: {len(matched_entries)}/{len(requests_spec)}")
     print(f"  - Righe JSON non valide: {invalid_lines}")
     print(f"  - Righe sanificate da \\xNN: {hex_sanitized_count}")
@@ -59,12 +59,12 @@ def main() -> int:
 
     if errors == 0:
         print(
-            "\n[T1.4] ESITO: PASS (struttura JSON, campi e X-Forwarded-For verificati)."
+            "\nESITO: PASS (struttura JSON, campi e X-Forwarded-For verificati)."
         )
         print(
-            "Annotare l'esito dei body POST (specialmente il payload oltre buffer) in docs/log_fasi.md."
+            "Annotare l'esito dei body POST (specialmente il payload oltre buffer)."
         )
         return 0
 
-    print(f"\n[T1.4] ESITO: FAIL ({errors} errori rilevati).")
+    print(f"\nESITO: FAIL ({errors} errori rilevati).")
     return 1

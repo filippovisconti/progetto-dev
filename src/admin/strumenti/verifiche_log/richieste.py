@@ -125,7 +125,7 @@ for req_spec in payload["requests"]:
         }
     )
     print(
-        f"[T1.4] Invio di {len(requests_spec)} richieste verso {target_url} sulla rete '{network}'..."
+        f"Invio di {len(requests_spec)} richieste verso {target_url} sulla rete '{network}'..."
     )
     res = run_cmd(
         [

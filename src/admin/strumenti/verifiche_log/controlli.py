@@ -66,7 +66,7 @@ def valida_voci(
             )
             if not body:
                 print(
-                    "    [ATTENZIONE] $request_body vuoto: valutare attivazione piano B njs (D14) "
+                    "    [ATTENZIONE] $request_body vuoto: valutare attivazione modulo njs "
                     "oppure verificare client_body_buffer_size."
                 )
                 # Il controllo di uscita richiede il body su tutte le POST.

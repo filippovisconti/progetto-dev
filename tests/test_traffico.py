@@ -167,13 +167,14 @@ class TrafficoTest(unittest.TestCase):
             for run in ("test1", "test2", "test3", "challenge")
         ):
             raise unittest.SkipTest(
-                "artefatti D25–D30 assenti (nessuna run test1..3/challenge): "
+                "artefatti delle run assenti (nessuna run test1..3/challenge): "
                 "esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
             )
         all_missing = all(not any(path.is_file() for path in paths) for paths in artifacts.values())
         if all_missing:
             raise unittest.SkipTest(
-                "artefatti Fase 2 assenti: esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
+                "artefatti di train/val/test/challenge assenti: "
+                "esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
             )
 
         cls.network = ipaddress.ip_network(cls.config["IP_POOL_CIDR"], strict=False)
