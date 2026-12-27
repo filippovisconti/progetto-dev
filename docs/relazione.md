@@ -11,11 +11,23 @@ La relazione esamina se un rilevatore di anomalie, addestrato solo sul normale, 
 
 Glossario: `docs/DEFINIZIONI.md`.
 
-L'ambiente isolato comprende OWASP Juice Shop, un proxy inverso che registra le richieste, utenti virtuali e strumenti di attacco; il traffico resta in reti interne. Il proxy registra richieste e corpo troncato; una normalizzazione deduplica, ordina e segnala righe malformate.
+L'ambiente isolato comprende OWASP Juice Shop, un proxy inverso Nginx che registra le richieste, Locust per gli utenti virtuali e un container di attacco; tutto il traffico resta su due reti Docker interne. Il proxy registra richieste e corpo troncato; una normalizzazione deduplica, ordina e segnala righe malformate.
+
+| Voce | Valori |
+| --- | --- |
+| Immagini | Juice Shop `v20.5.0`, Nginx `1.27`, Python `3.13-slim`, Locust `latest` con digest fisso; immagini locali `cyberai-valutazione:local` e `cyberai-attacker:local`; piattaforma unica `linux/amd64` |
+| Reti isolate | `lab_net` (`172.28.0.0/16`) per client, Nginx e attacker; `shop_net` (`172.29.0.0/16`) solo per Nginx e Juice Shop |
+| Volumi Docker | `nginx_logs`, `locust_results`, `attacker_out` |
+| Profili Locust | tre profili pesati: navigatore, acquirente e distratto; 30 utenti virtuali nella configurazione di produzione |
+| Run, durate e seed | `train` 90 minuti (seed 101); `val` 180 minuti (seed 202); `test1`, `test2`, `test3` 75 minuti ciascuna (seed 303, 304, 305); `challenge` 15 minuti (seed 306); warmup 60 secondi scartato |
+| Campagna matrice | quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) per tre difficoltà (facile, media, difficile), con 3 episodi per cella: 36 episodi per ciclo ripetuti nella finestra utile dei test |
+| Campagna challenge | 24 challenge Juice Shop in quattro gruppi, ciascuna ripetuta 5 volte |
+| Strumenti | `ffuf` 2.3.0, Nikto 2.6.1, sqlmap 1.10.12 e script Python; seed di campagna 411, 412, 413 per `test1`–`test3` e 414 per `challenge` |
+| Log e body | access log JSON di Nginx; corpo registrato fino a 131072 byte; manifest e registri per run |
 
 # Traffico e attacchi
 
-Il traffico normale nasce da utenti virtuali che navigano ricerche, schede prodotto, carrello e login con ritmi variabili, pause ed errori. Utenti e attaccanti condividono lo stesso pool di IP, con storia benigna degli IP d'attacco: l'IP non è una caratteristica. Gli attacchi coprono tre difficoltà e quattro famiglie: injection; accesso e insecure direct object reference (IDOR); autenticazione; scanning e rate abuse. Gli strumenti sono scanner, fuzzer e script; la campagna ripete cicli di trentasei episodi con varianti da seed.
+Il traffico normale nasce da utenti virtuali che navigano ricerche, schede prodotto, carrello e login con ritmi variabili, pause ed errori. Utenti e attaccanti condividono lo stesso pool di IP, con storia benigna degli IP d'attacco: l'IP non è una caratteristica. Gli attacchi coprono tre difficoltà e quattro famiglie: injection; accesso e insecure direct object reference (IDOR); autenticazione; scanning e rate abuse. Gli strumenti sono `ffuf`, Nikto, sqlmap e script; la campagna ripete cicli di trentasei episodi con varianti da seed.
 
 # Rilevatori
 
@@ -41,7 +53,7 @@ La valutazione misura il riconoscimento degli attacchi con rumore gestibile e il
 
 La misura principale è il `recall per episodio`, quota di episodi rilevati a budget concordato di falsi incidenti/ora normali; il budget principale di un falso incidente per ora e quello secondario di un falso allarme per ora sono scelte arbitrarie stabilite all'inizio del progetto, non ottimizzate sui dati. Le secondarie sono falsi incidenti/ora con intervallo medio tra incidenti, falsi allarmi per mille richieste normali, precisioni (quota di non falsi su incidenti o allarmi) e falsi allarmi/ora. Il ritardo medio misura sui rilevati i secondi tra inizio e primo allarme (fine finestra per i modelli a finestra).
 
-Nella prima tabella i modelli sono 1, 2, 3: riporta le soglie adottate (valore calibrato su validazione, quattro soglie per 03_hybrid, regola fissa per 01_base), falsi incidenti/ora sul test con intervallo tra incidenti e valore di validazione, esito del budget, recall con mancati/totale e ritardo medio. Recall alti, falsi incidenti e ritardo bassi sono migliori.
+Nella prima tabella i modelli sono 1, 2, 3: riporta le soglie adottate (valore calibrato su validazione, quattro soglie per 03_hybrid, regola fissa per 01_base), ore esposte, falsi incidenti/ora sul test con IC, lettura `1 ogni N min` e conteggio assoluto, valore di validazione e compatibilità con il budget, recall con IC e mancati/totale, e ritardo in secondi come media, mediana e p95. Recall alti, falsi incidenti e ritardo bassi sono migliori.
 
 <!-- TABELLA: results/tabella_valutazione.md -->
 
@@ -57,7 +69,7 @@ I criteri di accettazione sono fissati prima di osservare il test e hanno funzio
 
 Il criterio `hard` confronta 03_hybrid con il migliore tra 01_base e 02_char_distribution sugli episodi difficili: il termine di confronto è il massimo dei due recall e la differenza deve raggiungere il margine positivo in `soglia`. `macro` applica lo stesso confronto alla media aritmetica dei tre livelli di difficoltà, che pesano ugualmente a prescindere dal numero di episodi; serve a verificare che il vantaggio non dipenda da un solo livello. `easy` e `medium` confrontano 03_hybrid con 02_char_distribution ai rispettivi livelli: qui la soglia è negativa e rappresenta il calo massimo tollerato, perché l'obiettivo è non peggiorare rispetto al concorrente più forte, non vincere. Il riferimento è 02_char_distribution e non 01_base perché quest'ultimo, con regola fissa e fuori dal budget, è un termine di paragone debole nei livelli facili e medi. L'ultima riga verifica il budget di falsi incidenti/ora: `valore` riporta l'esito dei tre rilevatori, `esito` riguarda il solo 03_hybrid, perché il vincolo decisivo è che il rilevatore proposto rispetti il budget.
 
-Il test si basa su un numero limitato di episodi: la differenza osservata è una stima che può dipendere dal campione particolare di attacchi usato. Il bootstrap appaiato stima questa variabilità senza raccogliere nuovi dati. Si estraggono ripetutamente campioni della stessa numerosità con reimmissione dagli episodi del test (ogni episodio, una volta pescato, torna nel cesto e può ricomparire più volte o non essere estratto) e su ciascun campione si ricalcola il `delta` con la stessa regola del criterio. L'estrazione è appaiata perché ogni episodio porta con sé l'esito di tutti i rilevatori: il confronto avviene sempre sugli stessi casi. Ricampionare i rilevatori in modo indipendente mescolerebbe episodi diversi e gonfierebbe la variabilità della differenza, rispondendo a una domanda diversa. `hard` ricampiona solo gli episodi difficili, `macro` tutti i livelli; le unità ricampionate sono indicate in `episodi`. Un seed fisso rende il procedimento riproducibile; numero di ricampionamenti e livello `alpha` sono in calce.
+Il test si basa su un numero limitato di episodi: la differenza osservata è una stima che può dipendere dal campione particolare di attacchi usato. Il bootstrap appaiato stima questa variabilità senza raccogliere nuovi dati. Si estraggono ripetutamente, con reimmissione, tante run quante sono quelle disponibili (servono almeno due run), includendo ogni volta tutti gli episodi della run estratta; una run può ricomparire più volte o non essere estratta. Su ciascun campione si ricalcola il `delta` con la stessa regola del criterio. L'estrazione è appaiata perché ogni episodio porta con sé l'esito di tutti i rilevatori: il confronto avviene sempre sugli stessi casi, e gli episodi della stessa run restano insieme perché condividono traffico e condizioni. Ricampionare i rilevatori in modo indipendente mescolerebbe episodi diversi e gonfierebbe la variabilità della differenza, rispondendo a una domanda diversa. `hard` ricampiona solo gli episodi difficili, `macro` tutti i livelli; la colonna `episodi` riporta quanti episodi entrano nel confronto, mentre `cluster (n)` riporta `run` e quante run vengono ricampionate. Un seed fisso rende il procedimento riproducibile; numero di ricampionamenti e livello `alpha` sono in calce.
 
 <!-- TABELLA: results/bootstrap_appaiato.md -->
 
@@ -71,7 +83,7 @@ La tabella riporta il recall per famiglia di attacco.
 
 <!-- TABELLA: results/confronto_famiglie.md -->
 
-La tabella delle challenge riporta il recall per categoria OWASP e complessivo: 02_char_distribution e 03_hybrid coprono accesso, injection e autenticazione; restano scoperte configurazioni errate e attacchi di accesso.
+La tabella delle challenge riporta il recall per categoria OWASP e complessivo: 02_char_distribution e 03_hybrid coprono controllo degli accessi, injection e autenticazione; resta scoperta la categoria configurazioni errate.
 
 <!-- TABELLA: results/confronto_challenge.md -->
 
@@ -79,23 +91,51 @@ La figura mostra recall, falsi incidenti/ora e mancati per difficoltà.
 
 <!-- TABELLA: results/confronto_figura.md -->
 
-# Spiegazione degli allarmi
+## Mancati
 
-Un generatore, senza accesso ai registri degli attacchi, produce istante, IP, richiesta o finestra, caratteristiche, valori normali, soglia e una spiegazione. 01_base illustra la lunghezza della richiesta, 02_char_distribution parametro e caratteri insoliti e 03_hybrid il segnale determinante con punteggio e soglia; gli esempi includono i tre allarmi migliori.
+<!-- SEGNAPOSTO: dopo la rigenerazione, discutere i mancati per famiglia e difficoltà, incluso scanning-rate e perché il livello facile risulta peggiore. -->
 
-<!-- TABELLA: results/allarmi_esempi.md -->
+# Baseline
+
+<!-- SEGNAPOSTO: dopo la rigenerazione, inserire tabella e discussione del riferimento 04_isolation_forest, fuori dai criteri. -->
+
+# Generalizzazione
+
+<!-- SEGNAPOSTO: dopo la rigenerazione, inserire esito e discussione della run con lo strumento open source non usato nella progettazione. -->
+
+# Elusione
+
+<!-- SEGNAPOSTO: dopo la rigenerazione, inserire risultati e discussione di rotazione IP e diluizione temporale. -->
 
 # Limiti
 
 Limiti: laboratorio unico e sintetico, copertura limitata ai log del proxy con corpo troncato e pochi strumenti, challenge solo lato server, configurazioni errate non rilevate. Il normale è generato da Locust e gli episodi da mutazioni deterministiche anziché attacchi reali; la variabilità del normale può produrre qualche falso incidente entro il budget. Non si simula un attaccante che conosca i modelli.
 
+<!-- SEGNAPOSTO: completare i limiti dopo la rigenerazione con esito di baseline, generalizzazione ed elusione. -->
+
 # Riproducibilità
 
 L'esperimento si rigenera senza rieseguire traffico e attacchi: la procedura scarica i dati della release, verifica le impronte ed esegue rilevatori, valutazione, tabelle, spiegazioni e compilazione. Seed, durate, soglie e percorsi sono in configurazione; ordinamento deterministico, seed fissi e formattazione fissa rendono confrontabili tra macchine.
 
+# Cronologia delle campagne
+
+Le campagne precedenti sono state giri pilota usati per correggere campagne, profili e metriche. Dopo il congelamento di codice, soglie e criteri è stata generata una sola volta la campagna finale, usata esclusivamente per la valutazione; le modifiche successive hanno riguardato solo presentazione e analisi, non soglie né criteri.
+
+# Appendice A
+
+Un generatore, senza accesso ai registri degli attacchi, produce istante, IP, richiesta o finestra, caratteristiche, valori normali, soglia e una spiegazione. 01_base illustra la lunghezza della richiesta, 02_char_distribution parametro e caratteri insoliti e 03_hybrid il segnale determinante con punteggio e soglia; gli esempi includono i tre allarmi migliori.
+
+<!-- TABELLA: results/allarmi_esempi.md -->
+
 # Riferimenti
 
-- Kruegel e Vigna, *Anomaly Detection of Web-based Attacks*, 2003.
-- Chio e Freeman, *Machine Learning and Security*, O'Reilly, 2018 (cap. 3) e materiale `ch03-lab`.
+## Bibliografia scientifica
+
+- Christopher Kruegel e Giovanni Vigna, *Anomaly Detection of Web-based Attacks*, in Proceedings of the 10th ACM Conference on Computer and Communications Security (CCS '03), Washington, DC, USA, 2003, pp. 251–261.
+- Clarence Chio e David Freeman, *Machine Learning and Security*, O'Reilly, 2018 (cap. 3) e materiale `ch03-lab`.
+
+## Materiali interni
+
 - Glossario dei termini tecnici e fonti: `docs/DEFINIZIONI.md`.
-- Repository del progetto: `docs/PLAN.md`, `config/config.env`, `docs/log_fasi.md`.
+- Configurazione dell'esperimento: `config/config.env`, `config/config.esperimento.env`.
+- Codice, infrastruttura e test del progetto: `README.md`, `src/`, `deploy/`, `scripts/`, `tests/`.

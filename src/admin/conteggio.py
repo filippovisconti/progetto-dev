@@ -21,7 +21,9 @@ def main() -> int:
     percorso = Path(sys.argv[1]) if len(sys.argv) > 1 else REPORT
     testo = percorso.read_text(encoding="utf-8")
     testo = re.sub(r"<!--.*?-->", " ", testo, flags=re.DOTALL)
-    testo = re.split(r"^#{1,6}\s+(?:Appendici|Riferimenti)\b", testo, maxsplit=1, flags=re.MULTILINE)[0]
+    testo = re.split(
+        r"^#{1,6}\s+(?:Appendic[ei]|Riferimenti)\b", testo, maxsplit=1, flags=re.MULTILINE
+    )[0]
     result = subprocess.run(
         ["wc", "-w"], input=testo, text=True, capture_output=True, check=True
     )
