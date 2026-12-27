@@ -38,7 +38,7 @@ bash scripts/00_prepara.sh
 ```
 
 Non accetta argomenti. Scarica le immagini pinnate, verifica la piattaforma
-`linux/amd64`, il piano B `njs`, la coerenza tra `deploy/nginx/nginx.conf` e
+`linux/amd64`, la coerenza tra `deploy/nginx/nginx.conf` e
 `config/config.env`, e costruisce le immagini di valutazione e attacker.
 È idempotente: si può rilanciare.
 

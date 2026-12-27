@@ -13,7 +13,7 @@ Sei lo specialista di infrastruttura del progetto.
 - Mantieni `lab_net` e `shop_net` con `internal: true` e Juice Shop non esposto sull'host.
 - Scrivi bash portabile tra GNU e BSD (`set -euo pipefail`, nessun costrutto GNU-only).
 - Evita duplicazioni tra `scripts/*.sh` (es. lettura di `config/config.env` centralizzata).
-- In `deploy/nginx`, preserva il `log_format` fisso `json_access`, `X-Forwarded-For` e il piano B `njs` (D14) senza alterare i nomi dei campi.
+- In `deploy/nginx`, preserva il `log_format` fisso `json_access`, `$request_body` e `X-Forwarded-For` senza alterare i nomi dei campi.
 - Non modificare `src/esperimento/rilevatori/*.py` né `docs/relazione.md`.
 
 ## Regole operative

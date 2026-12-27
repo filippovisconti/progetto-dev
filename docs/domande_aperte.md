@@ -4,7 +4,7 @@ Nessuna domanda aperta al 2026-12-27. Resta lo storico compatto delle decisioni 
 
 | # | Stato | Esito |
 |---|---|---|
-| A2 | Chiusa | T1.4 PASS: `$request_body` integro anche oltre buffer; `njs` non necessario (D14). |
+| A2 | Chiusa | T1.4 PASS: `$request_body` integro anche oltre buffer (D14). |
 | A3 | Chiusa | Tentativo D (ARIMA) escluso dal nucleo, estensione facoltativa in standby (`statsmodels` non verificato). |
 | A6 | Chiusa (2026-12-27) | `conteggio.py` in `04_rigenera.sh` avvisa se supera il limite di parole ma non blocca la rigenerazione. |
 | A12 | Chiusa (2026-12-27) | `docs/archivio/note_anomaly_detection.md` resta nel repo di sviluppo ed è escluso dalla consegna. |

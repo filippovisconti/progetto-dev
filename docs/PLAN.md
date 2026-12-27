@@ -88,7 +88,7 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D13 | ZAP fuori dal nucleo | OWASP ZAP esce dal nucleo e resta un'estensione opzionale. La sua immagine Java è pesante e, per la domanda di ricerca, `Nikto`, `ffuf`, `sqlmap` e gli script Python coprono già gli stessi tipi di attacco. |
 
-| D14 | Log del body delle POST (ex A1) | Approvato l'uso del modulo `njs` (`ngx_http_js_module.so`) nell'immagine ufficiale di Nginx (`nginx/1.27.5`), confermato presente. Il pre-test di `A2` con server echo e `proxy_pass` ha mostrato che `$request_body` risulta già popolata senza `njs`: `njs` resta quindi pronto come piano B nel caso la verifica T1.4 contro Juice Shop reale (o con payload grandi) lasci il campo vuoto. |
+| D14 | Log del body delle POST (ex A1) | Si usa `$request_body` con `client_body_buffer_size` da `config/config.env`; verificato in T1.4/A2 anche per payload oltre buffer. |
 
 | D15 | Test con attacchi simultanei | La campagna di attacco gira **solo nella run di test**, in parallelo alla run Locust di test (`locustfile.py`, `SEED_TEST`), con un ritardo iniziale dallo `start_run_utc` (`ATTACK_START_DELAY_PROD` / `ATTACK_START_DELAY_DEV`) e ripete i cicli fino a `planned_end_utc - ATTACK_END_MARGIN_PROD/DEV`. Ogni ciclo genera nuovi ID episodio e nuove varianti deterministiche (seed namespaced per ciclo); il ciclo in corso si ferma in modo pulito prima di superare la deadline. Train e validation restano solo traffico normale. |
 
@@ -174,9 +174,9 @@ Una sola build. Niente `docker buildx build --platform linux/amd64,linux/arm64`.
 
 |---|---|---|---|---|
 
-| A1 | Log del body delle richieste POST | **Chiusa → D14.** Adottata opzione (a): modulo `njs` (`ngx_http_js_module.so`) confermato presente in `nginx/1.27.5` come soluzione/piano B. | Gruppo | Chiusa |
+| A1 | Log del body delle richieste POST | **Chiusa → D14.** Adottato `$request_body` per registrare il body delle POST. | Gruppo | Chiusa |
 
-| A2 | Verifica di `$request_body` | **Chiusa → T1.4 PASS.** Contro Juice Shop reale, 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; risposta 413 dal backend ma body loggato). Non serve `njs`: `$request_body` basta. | Agente, in T1.4 | Chiusa |
+| A2 | Verifica di `$request_body` | **Chiusa → T1.4 PASS.** Contro Juice Shop reale, 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; risposta 413 dal backend ma body loggato). | Agente, in T1.4 | Chiusa |
 
 | A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con 01_base, 02_char_distribution e 03_hybrid. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quarto rilevatore da confrontare. | Gruppo | Chiusa |
 
@@ -280,7 +280,7 @@ Ogni fase ha: obiettivo, compiti, file coinvolti, controllo di uscita. Un task s
 
 - **T0.2 [Chiuso]** Verificati i wheel Python 3.13 per `linux/amd64` di tutte le librerie di `requirements.txt` (versioni esatte del freeze di `chmod84/cyberai-lab:base` più `requests`): `numpy==2.5.3`, `pandas==3.0.6`, `psutil==7.2.2`, `scipy==1.18.1`, `requests==2.34.2`. Annotato in `docs/log_fasi.md`.
 
-- **T0.3 [Chiuso]** Ricavati i digest del manifest `linux/amd64` e le versioni puntuali di: `python:3.13-slim` (`3.13.18`, `sha256:e123d49d...`), `nginx:1.27` (`1.27.5`, `sha256:fafd5f55...`, `ngx_http_js_module.so` presente), `locustio/locust:latest` (`2.48.0`, Python `3.14.10`, `sha256:9593f776...`). Registrati in `config/config.env`.
+- **T0.3 [Chiuso]** Ricavati i digest del manifest `linux/amd64` e le versioni puntuali di: `python:3.13-slim` (`3.13.18`, `sha256:e123d49d...`), `nginx:1.27` (`1.27.5`, `sha256:fafd5f55...`), `locustio/locust:latest` (`2.48.0`, Python `3.14.10`, `sha256:9593f776...`). Registrati in `config/config.env`.
 
 - **T0.4 [Chiuso]** Creato lo scheletro del repository (sezione 4) con `.gitattributes`, `.gitignore` e file vuoti o stub, inclusi `Dockerfile.attacker` e `src/esperimento/attacchi/wordlist.txt`.
 
@@ -298,9 +298,9 @@ Ogni fase ha: obiettivo, compiti, file coinvolti, controllo di uscita. Un task s
 
 - T1.2 (deploy/nginx/log_format.conf): Confermato escape=json e limite massimo del body (client_body_buffer_size da config/config.env, coerente con MAX_BODY_LOG_BYTES). Configurare in nginx.conf set_real_ip_from sulla subnet Docker interna (DOCKER_INTERNAL_SUBNET) e real_ip_header X-Forwarded-For; così che $remote_addr registri l'IP simulato di ogni utente virtuale e dell'attaccante. `deploy/nginx/nginx.conf` resta statico: `00_prepara.sh` confronta subnet, `CLIENT_BODY_BUFFER_SIZE` e `CLIENT_MAX_BODY_SIZE` con `config/config.env` e fallisce se divergono.
 
-- T1.3 Il formato include il campo per il body (decisione D14). In base al pre-test di `A2`, si parte con `$request_body` e `client_body_buffer_size` adeguato (da `config/config.env`, es. `128k`); `load_module modules/ngx_http_js_module.so;` e `deploy/nginx/body_logger.js` si attivano solo se richiesti dall'esito di T1.4.
+- T1.3 Il formato include il campo per il body (decisione D14). Si usa `$request_body` con `client_body_buffer_size` adeguato (da `config/config.env`, es. `128k`).
 
-- T1.4 [Chiuso] Verifica definitiva di A2 contro Juice Shop reale: 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; 413 dal backend ma body nel log). `njs` non necessario. Dettagli in `docs/domande_aperte.md` e `docs/log_fasi.md`.
+- T1.4 [Chiuso] Verifica definitiva di A2 contro Juice Shop reale: 10/10 richieste nel log con tutti i campi e IP `X-Forwarded-For`; `$request_body` integro su tutti i POST, incluso il payload oltre buffer (`135211` caratteri; 413 dal backend ma body nel log). Dettagli in `docs/domande_aperte.md` e `docs/log_fasi.md`.
 
 **Controllo.** Dieci richieste di prova (inclusa almeno una POST con body JSON). Ogni richiesta compare nel log con tutti i campi valorizzati. Il risultato di T1.4 è registrato.
 
@@ -620,7 +620,7 @@ Il file `deploy/Dockerfile.consegna` è l'artefatto inviato al docente via email
 
 - Il dataset è sintetico, costruito dal gruppo su un negozio di prova. I risultati valgono per questo ambiente e non per siti reali.
 
-- Il rilevatore vede solo i log di Nginx. Con D14 (`$request_body` o modulo `njs`), il body delle richieste POST può essere registrato nei limiti confermati da T1.4 (A2); eventuali troncamenti per payload grandi o limiti di buffering vanno dichiarati nella relazione.
+- Il rilevatore vede solo i log di Nginx. Con D14 (`$request_body`), il body delle richieste POST può essere registrato nei limiti confermati da T1.4 (A2); eventuali troncamenti per payload grandi o limiti di buffering vanno dichiarati nella relazione.
 
 - ZAP è escluso dal nucleo (D13); la copertura dipende dagli strumenti nel container `attacker` (`Nikto`, `ffuf`, `sqlmap`) e dagli script Python di campagna.
 

@@ -56,7 +56,7 @@ Compose va sempre lanciato con `--env-file config/config.env`.
 bash scripts/00_prepara.sh
 ```
 
-Verifica immagini `linux/amd64`, piano B `njs`, coerenza `deploy/nginx/nginx.conf` con
+Verifica immagini `linux/amd64`, coerenza `deploy/nginx/nginx.conf` con
 `config/config.env` (subnet, `listen`, `X-Forwarded-For`, buffer/body/access log) e costruisce
 `cyberai-valutazione:local` e `cyberai-attacker:local`.
 
@@ -246,8 +246,8 @@ Le tabelle generate sono in `docs/relazione.md`, con l'esito reale e gli eventua
   sulla subnet interna e `real_ip_header X-Forwarded-For`, e scrive il log JSON in
   `/var/log/nginx/access.jsonl` (`NGINX_ACCESS_LOG`).
 - `CLIENT_BODY_BUFFER_SIZE=128k` è allineato a `MAX_BODY_LOG_BYTES=131072` (verificato da
-  `00_prepara.sh`); `CLIENT_MAX_BODY_SIZE=1m` limita il body accettato. Il piano B `njs`
-  per il body logging resta disponibile in `deploy/nginx/`.
+  `00_prepara.sh`); `CLIENT_MAX_BODY_SIZE=1m` limita il body accettato. Il body delle POST
+  è registrato tramite `$request_body`.
 - Chiavi principali: `PLATFORM`, `TARGET_URL`, subnet, `IP_POOL_CIDR`,
   `NGINX_ACCESS_LOG`, `CLIENT_*`, `MAX_BODY_LOG_BYTES`, pattern, `RUNS_*`,
   `GITHUB_REPO`, `RELEASE_TAG`. Durate, seed e knob di traffico/campagna sono in

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepara l'ambiente: immagini pinnate, piano B njs, coerenza Nginx,
+# Prepara l'ambiente: immagini pinnate, coerenza Nginx,
 # build dell'immagine di valutazione. Idempotente: si può rilanciare più volte.
 set -euo pipefail
 
@@ -22,29 +22,6 @@ for key in JUICE_SHOP_IMAGE PYTHON_SLIM_IMAGE NGINX_IMAGE LOCUST_IMAGE; do
     fi
     printf '  OK   %s (%s)\n' "$key" "$actual"
 done
-
-printf '[00_prepara] Verifica modulo njs...\n'
-NGINX_IMAGE="$(read_config NGINX_IMAGE)"
-# Il marcatore distingue l'assenza reale del modulo da un errore di Docker.
-if njs_check="$(docker run --rm --platform "$PLATFORM" "$NGINX_IMAGE" \
-    sh -c 'if [ -f /usr/lib/nginx/modules/ngx_http_js_module.so ]; then echo yes; else echo no; fi')"; then
-    case "$njs_check" in
-        yes)
-            printf 'OK    ngx_http_js_module.so presente in %s\n' "$NGINX_IMAGE"
-            ;;
-        no)
-            printf 'ERRORE: modulo njs non disponibile: ngx_http_js_module.so assente in %s\n' "$NGINX_IMAGE" >&2
-            exit 1
-            ;;
-        *)
-            printf 'ERRORE: verifica njs inattesa in %s, output "%s"\n' "$NGINX_IMAGE" "$njs_check" >&2
-            exit 1
-            ;;
-    esac
-else
-    printf 'ERRORE Docker: impossibile eseguire la verifica njs con %s\n' "$NGINX_IMAGE" >&2
-    exit 1
-fi
 
 printf '[00_prepara] Confronto deploy/nginx/nginx.conf con config/config.env...\n'
 python3 -m src.admin.strumenti.confronta_nginx
