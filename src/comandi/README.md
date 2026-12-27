@@ -1,9 +1,11 @@
 # `src.comandi`
 
 Entrypoint CLI sottili del progetto. Ogni modulo delega a un'implementazione in
-`src/admin/` o `src/esperimento/valutazione/` e si lancia dalla radice del
-repository con `python3 -m`. Non accettano argomenti; parametri e percorsi
-arrivano da `config/config.env` e `config/config.esperimento.env`.
+`src/admin/` o `src/esperimento/` e si lancia dalla radice del
+repository con `python3 -m`. Di norma non accettano argomenti: fanno eccezione
+`spiega` (opzioni `--run`, `--rilevatore` e selettore dell'allarme) e `conteggio`
+(percorso opzionale come primo argomento). Parametri e percorsi arrivano da
+`config/config.env` e `config/config.esperimento.env`.
 
 ## Comandi
 
@@ -14,6 +16,9 @@ python3 -m src.comandi.scarica_dati
 # Esegue rilevatori e valutazione D28/D22, scrive tabelle, grafico ed esempi in results/
 python3 -m src.comandi.valuta
 
+# Esperimento offline di elusione (rotazione IP e diluizione temporale), scrive results/elusione.md
+python3 -m src.comandi.elusione
+
 # Sweep dei parametri e figure (richiede matplotlib)
 python3 -m src.comandi.sweep_parametri
 
@@ -22,6 +27,10 @@ python3 -m src.comandi.compila_relazione
 
 # Verifica il limite di parole della relazione compilata
 python3 -m src.comandi.conteggio
+
+# Spiega un singolo allarme di una run (non esporta frasi per tutti gli allarmi)
+python3 -m src.comandi.spiega --run test1 --rilevatore 01_base --elenco
+python3 -m src.comandi.spiega --run test1 --rilevatore 01_base --indice 2
 ```
 
 ## Ordine tipico

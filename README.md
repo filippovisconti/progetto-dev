@@ -29,7 +29,7 @@ scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 - `src/` — package Python separato per responsabilità:
   - `src/esperimento/` — dominio scientifico: `dataset.py`, `impostazioni.py`, `spiegazione.py`, `elusione.py`, `rilevatori/` (`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`), `valutazione/`, `attacchi/`, `traffico/`;
   - `src/admin/` — supporto amministrativo e report: `formattazione.py`, `scarica_dati.py`, `compila_relazione.py`, `conteggio.py`, `sweep_parametri.py`, `strumenti/`;
-  - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`.
+  - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `elusione.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`, `spiega.py`.
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `04_rigenera.sh`, `lib.sh`; `scripts/attacco/` contiene `ffuf.sh`, `nikto.sh`, `sqlmap.sh`.
 - `deploy/` — `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`.
 - `config/` — `config/config.env` (infrastruttura, percorsi, consegna) e `config/config.esperimento.env` (durate, seed, traffico e campagna).
@@ -126,7 +126,7 @@ Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
 - `results/tabella_valutazione.md` — tabella di rilevamento con le soglie adottate, falsi incidenti, budget, recall e ritardo;
 - `results/tabella_precisione.md` — tabella di precisione e falsi allarmi;
 - `results/criteri_accettazione.md` — criteri di accettazione ed esito;
-- `results/bootstrap_appaiato.md` — verifica con bootstrap appaiato sugli episodi;
+- `results/bootstrap_appaiato.md` — verifica con bootstrap appaiato a cluster per run sugli episodi;
 - `results/confronto_difficolta.md` — confronto per difficoltà, media macro e falsi allarmi/ora;
 - `results/confronto_famiglie.md` — recall per famiglia di attacco;
 - `results/confronto_challenge.md` — recall per categoria OWASP sulle challenge;
@@ -142,6 +142,38 @@ non ce ne sono); accanto al recall sono indicati i mancati rilevamenti
 (`mancati/totale` episodi senza allarmi sugli attacchi). I rilevatori in `src/` non leggono i registri d'attacco: il matching
 per episodio vive solo nella valutazione; la spiegazione degli allarmi è in
 `src/esperimento/spiegazione.py`.
+
+Per spiegare un singolo allarme senza esportare frasi per tutti (ricalcolando gli
+allarmi della run con lo stesso punto operativo della validazione, senza leggere il
+registro attacchi e senza scrivere file):
+
+```bash
+# Elenco degli allarmi di una run per un rilevatore (indice deterministico)
+python3 -m src.comandi.spiega --run test1 --rilevatore 01_base --elenco
+
+# Spiega l'allarme in posizione 3 nell'ordine dell'elenco
+python3 -m src.comandi.spiega --run test1 --rilevatore 02_char_distribution --indice 3
+
+# Oppure seleziona un allarme per request_id (solo rilevatori a richiesta)
+python3 -m src.comandi.spiega --run test1 --rilevatore 01_base --request-id <request_id>
+```
+
+Stampa timestamp UTC, IP, richiesta (o finestra per i rilevatori a finestra), segnale
+dominante, valori normali/soglia e la frase di spiegazione. Funziona anche sul
+rilevatore `03_hybrid` e su run come `challenge`.
+
+### 5b. Elusione offline
+
+```bash
+python3 -m src.comandi.elusione
+```
+
+Rigioca i log pubblicati di `test1..3` senza nuove run Docker: rotazione degli IP
+delle richieste d'attacco e diluizione temporale dei timestamp su più finestre.
+Scrive `results/elusione.md` con recall e falsi incidenti per rilevatore e per
+componente (`payload`, `rate`, `progressione`, `enumerazione`), riusando soglie e
+modelli calibrati solo su train/val. Il payload per-richiesta non è aggirato da IP
+o tempo: l'offuscamento resta un limite dichiarato nel report.
 
 ### 6. Sweep e figure opzionali
 

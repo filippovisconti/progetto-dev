@@ -49,7 +49,7 @@ Metodo che combina $m$ p-value indipendenti nella statistica $-2\sum_{i=1}^{m}\l
 Fonti: Fisher (1932), *Statistical Methods for Research Workers*, Oliver & Boyd <https://psychclassics.yorku.ca/Fisher/Methods/>; voce enciclopedica <https://en.wikipedia.org/wiki/Fisher%27s_method>.
 
 ### Bootstrap e bootstrap appaiato
-Il bootstrap stima la variabilità di una statistica ricampionando con reimmissione le unità del campione. Il bootstrap appaiato ricampiona le stesse unità per tutti i metodi messi a confronto, conservando l'appaiamento tra i loro risultati; nel progetto le unità sono gli episodi, così le differenze tra rilevatori sono valutate sugli stessi episodi.
+Il bootstrap stima la variabilità di una statistica ricampionando con reimmissione le unità del campione. Il bootstrap appaiato ricampiona le stesse unità per tutti i metodi messi a confronto, conservando l'appaiamento tra i loro risultati; nel progetto il ricampionamento è a cluster per run: le unità sono gli episodi, raggruppati per run e ricampionati insieme perché condividono traffico e condizioni, così le differenze tra rilevatori sono valutate sugli stessi episodi. Servono almeno due run per stimare l'incertezza.
 Fonti: Efron (1979), *The Annals of Statistics* 7(1), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
 
 ### Media macro (macro-average)
