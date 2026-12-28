@@ -124,6 +124,36 @@ def prepara_rilevatore(
     return None, punto
 
 
+def allarmi_per_contesti(
+    modulo: ModuleType,
+    stato: Any,
+    punto: dict[str, Any],
+    train: list[dict[str, Any]],
+    val: list[dict[str, Any]],
+    contesti: list[ContestoRun],
+    config: dict[str, str],
+) -> tuple[list[list[Allarme]], list[list[Allarme]]]:
+    """Candidati grezzi e allarmi filtrati per contesti con stato/punto congelati.
+
+    I rilevatori senza `punteggi` non hanno candidati (lista vuota) e usano `rileva`.
+    """
+    if not hasattr(modulo, "punteggi"):
+        allarmi = [
+            modulo.rileva(train, val, contesto.eventi, config)
+            for contesto in contesti
+        ]
+        return [], allarmi
+    candidati_tutti = [
+        punteggi_test(modulo, stato, train, val, contesto.eventi, config)
+        for contesto in contesti
+    ]
+    allarmi = [
+        filtra_candidati(candidati, soglie_punto(punto))
+        for candidati in candidati_tutti
+    ]
+    return candidati_tutti, allarmi
+
+
 def _voce_curva_senza_candidati(
     punto: dict[str, Any], metriche_test: dict[str, Any]
 ) -> dict[str, Any]:
@@ -172,38 +202,18 @@ def esegui_valutazione(
         stato_punteggi, punto = prepara_rilevatore(
             modulo, train_events, val_events, val_context, cfg
         )
-        if hasattr(modulo, "punteggi"):
-            candidati_test: list[list[Allarme]] = []
-            for contesto in test_contexts:
-                candidati = punteggi_test(
-                    modulo, stato_punteggi, train_events, val_events, contesto.eventi, cfg
-                )
-                candidati_test.append(candidati)
-            allarmi_test = [
-                filtra_candidati(candidati, soglie_punto(punto))
-                for candidati in candidati_test
-            ]
-            candidati_challenge: list[list[Allarme]] = []
-            for contesto in challenge_contexts:
-                candidati = punteggi_test(
-                    modulo, stato_punteggi, train_events, val_events, contesto.eventi, cfg
-                )
-                candidati_challenge.append(candidati)
-            allarmi_challenge = [
-                filtra_candidati(candidati, soglie_punto(punto))
-                for candidati in candidati_challenge
-            ]
-        else:
-            candidati_test = []
-            allarmi_test = [
-                modulo.rileva(train_events, val_events, contesto.eventi, cfg)
-                for contesto in test_contexts
-            ]
-            candidati_challenge = []
-            allarmi_challenge = [
-                modulo.rileva(train_events, val_events, contesto.eventi, cfg)
-                for contesto in challenge_contexts
-            ]
+        candidati_test, allarmi_test = allarmi_per_contesti(
+            modulo, stato_punteggi, punto, train_events, val_events, test_contexts, cfg
+        )
+        _candidati_challenge, allarmi_challenge = allarmi_per_contesti(
+            modulo,
+            stato_punteggi,
+            punto,
+            train_events,
+            val_events,
+            challenge_contexts,
+            cfg,
+        )
 
         metriche_test = aggrega_run(
             [

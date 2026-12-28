@@ -110,6 +110,17 @@ deterministico per `(timestamp_utc, request_id)` e i seed sono in configurazione
 python3 -m src.comandi.valuta
 ```
 
+Per la run di conferma (una volta completa manifest, log e registri) si valuta con gli
+stessi modelli e soglie, senza ritaramento:
+
+```bash
+python3 -m src.comandi.valuta_generalizzazione
+```
+
+Scrive `results/generalizzazione_<run>.md` (run da `RUNS_CONFERMA`, es. `lunga`) con
+esposizione, falsi incidenti, precisione, recall `gobuster` e confronto cumulativo con
+`RUNS_TEST`.
+
 Il comando richiede `matplotlib` (in `requirements.txt`). Se sull'host non è installato,
 eseguirlo nel container di valutazione:
 
