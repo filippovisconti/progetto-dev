@@ -29,7 +29,7 @@ from .compatibilita import spiegabilita
 from .dati import RILEVATORI_MATRICE, ROOT
 from .esempi import scrivi_esempi_allarmi
 from .grafici import disegna_confronto_punti_operativi
-from .metriche import aggrega_run, valuta_run
+from .metriche import aggrega_run, metriche_per_tipo, valuta_run
 from .soglie import (
     filtra_candidati,
     punto_operativo_regola_fissa,
@@ -47,29 +47,29 @@ from .tabelle import (
 def _prepara_punteggi(
     modulo: ModuleType,
     train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
+    cal: list[dict[str, Any]],
     config: dict[str, str],
 ) -> tuple[list[Allarme], Any]:
     """Addestra/calibra una sola volta per rilevatore e riusa lo stato su ogni run."""
     prepara = getattr(modulo, "prepara_punteggi", None)
     if prepara is not None:
-        return prepara(train, val, config)
-    candidati_val, _ = modulo.punteggi(train, val, [], config)
-    return candidati_val, None
+        return prepara(train, cal, config)
+    candidati_cal, _ = modulo.punteggi(train, cal, [], config)
+    return candidati_cal, None
 
 
 def punteggi_test(
     modulo: ModuleType,
     stato: Any,
     train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
+    cal: list[dict[str, Any]],
     test: list[dict[str, Any]],
     config: dict[str, str],
 ) -> list[Allarme]:
-    """Candidati grezzi di test (senza soglia), riusando lo stato calibrato su train/val."""
+    """Candidati grezzi di test (senza soglia), riusando lo stato calibrato su train/cal."""
     if stato is not None:
         return modulo.punteggi_test(stato, test, config)
-    _, candidati = modulo.punteggi(train, val, test, config)
+    _, candidati = modulo.punteggi(train, cal, test, config)
     return candidati
 
 
@@ -78,48 +78,48 @@ def soglie_punto(punto: dict[str, Any]) -> float | dict[str, float]:
     return punto["soglie"] if "soglie" in punto else punto["soglia"]
 
 
-def prepara_train_val(
+def prepara_train_cal(
     cfg: dict[str, str], base: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], ContestoRun]:
-    """Carica train/val aggregati e contesto val senza richiedere registri attacchi."""
+    """Carica train/cal aggregati e contesto cal senza richiedere registri attacchi."""
     train_events: list[dict[str, Any]] = []
     for run in lista_run(cfg, "RUNS_TRAIN"):
         train_events.extend(load_events(run, base, cfg).events)
-    val_events: list[dict[str, Any]] = []
-    val_ore = 0.0
-    val_runs = lista_run(cfg, "RUNS_VAL")
-    for run in val_runs:
-        val_events.extend(load_events(run, base, cfg).events)
-        val_ore += ore_normali(load_manifest(run, base, cfg), cfg)
-    val_context = ContestoRun(
-        run=",".join(val_runs),
-        eventi=val_events,
+    cal_events: list[dict[str, Any]] = []
+    cal_ore = 0.0
+    cal_runs = lista_run(cfg, "RUNS_CAL")
+    for run in cal_runs:
+        cal_events.extend(load_events(run, base, cfg).events)
+        cal_ore += ore_normali(load_manifest(run, base, cfg), cfg)
+    cal_context = ContestoRun(
+        run=",".join(cal_runs),
+        eventi=cal_events,
         manifest={},
-        ore=val_ore,
+        ore=cal_ore,
         episodi=[],
         richieste=[],
     )
-    return train_events, val_events, val_context
+    return train_events, cal_events, cal_context
 
 
 def prepara_rilevatore(
     modulo: ModuleType,
     train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
-    val_context: ContestoRun,
+    cal: list[dict[str, Any]],
+    cal_context: ContestoRun,
     config: dict[str, str],
 ) -> tuple[Any, dict[str, Any]]:
-    """Calibra il rilevatore su train/val e restituisce (stato punteggi, punto operativo)."""
+    """Calibra il rilevatore su train/cal e restituisce (stato punteggi, punto operativo)."""
     if hasattr(modulo, "punteggi"):
-        candidati_val, stato = _prepara_punteggi(modulo, train, val, config)
-        punto = scegli_punto_operativo(candidati_val, val_context, config)
+        candidati_cal, stato = _prepara_punteggi(modulo, train, cal, config)
+        punto = scegli_punto_operativo(candidati_cal, cal_context, config)
         return stato, punto
-    allarmi_val = modulo.rileva(train, val, val, config)
+    allarmi_cal = modulo.rileva(train, cal, cal, config)
     punto = punto_operativo_regola_fissa(
-        allarmi_val,
-        val_context,
+        allarmi_cal,
+        cal_context,
         config,
-        "regola fissa >K MAD: non regolabile su val",
+        "regola fissa >K MAD: non regolabile su cal",
     )
     return None, punto
 
@@ -129,7 +129,7 @@ def allarmi_per_contesti(
     stato: Any,
     punto: dict[str, Any],
     train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
+    cal: list[dict[str, Any]],
     contesti: list[ContestoRun],
     config: dict[str, str],
 ) -> tuple[list[list[Allarme]], list[list[Allarme]]]:
@@ -139,12 +139,12 @@ def allarmi_per_contesti(
     """
     if not hasattr(modulo, "punteggi"):
         allarmi = [
-            modulo.rileva(train, val, contesto.eventi, config)
+            modulo.rileva(train, cal, contesto.eventi, config)
             for contesto in contesti
         ]
         return [], allarmi
     candidati_tutti = [
-        punteggi_test(modulo, stato, train, val, contesto.eventi, config)
+        punteggi_test(modulo, stato, train, cal, contesto.eventi, config)
         for contesto in contesti
     ]
     allarmi = [
@@ -175,65 +175,44 @@ def _voce_curva_senza_candidati(
 def esegui_valutazione(
     config: dict[str, str] | None = None, root: Path | None = None
 ) -> dict[str, Any]:
-    """Esegue la valutazione D28 su test1..3 (polati) e challenge; genera tabelle."""
+    """Esegue la valutazione D28 sulla run di test mista e genera le tabelle."""
     base = _base(root)
     cfg = _config(config, base)
 
-    train_events, val_events, val_context = prepara_train_val(cfg, base)
+    train_events, cal_events, cal_context = prepara_train_cal(cfg, base)
     test_contexts = [
         carica_contesto(run, base, cfg) for run in lista_run(cfg, "RUNS_TEST")
-    ]
-    challenge_runs = (
-        lista_run(cfg, "RUNS_CHALLENGE") if "RUNS_CHALLENGE" in cfg else []
-    )
-    challenge_contexts = [
-        carica_contesto(run, base, cfg) for run in challenge_runs
     ]
 
     risultati: dict[str, Any] = {
         "rilevatori": {},
+        "metriche_run": {},
         "metriche_test": {},
         "metriche_challenge": {},
+        "metriche_gobuster": {},
         "bootstrap": {},
         "criteri": {},
     }
 
     for nome, nome_modulo, modulo in RILEVATORI_MATRICE:
         stato_punteggi, punto = prepara_rilevatore(
-            modulo, train_events, val_events, val_context, cfg
+            modulo, train_events, cal_events, cal_context, cfg
         )
         candidati_test, allarmi_test = allarmi_per_contesti(
-            modulo, stato_punteggi, punto, train_events, val_events, test_contexts, cfg
-        )
-        _candidati_challenge, allarmi_challenge = allarmi_per_contesti(
             modulo,
             stato_punteggi,
             punto,
             train_events,
-            val_events,
-            challenge_contexts,
+            cal_events,
+            test_contexts,
             cfg,
         )
-
-        metriche_test = aggrega_run(
+        metriche_run = aggrega_run(
             [
                 valuta_run(allarmi, contesto, cfg)
                 for allarmi, contesto in zip(allarmi_test, test_contexts)
             ],
             cfg,
-        )
-        metriche_challenge = (
-            aggrega_run(
-                [
-                    valuta_run(allarmi, contesto, cfg)
-                    for allarmi, contesto in zip(
-                        allarmi_challenge, challenge_contexts
-                    )
-                ],
-                cfg,
-            )
-            if challenge_contexts
-            else None
         )
         risultati["rilevatori"][nome] = {
             "modulo": nome_modulo,
@@ -242,20 +221,23 @@ def esegui_valutazione(
             "allarmi_test": allarmi_test,
             "candidati_test": candidati_test,
         }
-        risultati["metriche_test"][nome] = metriche_test
-        risultati["metriche_challenge"][nome] = metriche_challenge
+        risultati["metriche_run"][nome] = metriche_run
+        risultati["metriche_test"][nome] = metriche_per_tipo(
+            metriche_run, "matrice", cfg
+        )
+        risultati["metriche_challenge"][nome] = metriche_per_tipo(
+            metriche_run, "challenge", cfg
+        )
+        risultati["metriche_gobuster"][nome] = metriche_per_tipo(
+            metriche_run, "gobuster", cfg
+        )
 
-    # Import locale: baseline importa funzioni da questo modulo (evita ciclo).
-    from .baseline import esegui_valutazione_baseline
-
-    risultati["baseline"] = esegui_valutazione_baseline(cfg, base)
     episodi_appaiati = _episodi_appaiati(risultati["metriche_test"])
     risultati["episodi_appaiati"] = episodi_appaiati
     bootstrap_hard = bootstrap_appaiato(episodi_appaiati, cfg, "hard")
-    bootstrap_macro = bootstrap_appaiato(episodi_appaiati, cfg, "macro")
-    risultati["bootstrap"] = {"hard": bootstrap_hard, "macro": bootstrap_macro}
+    risultati["bootstrap"] = {"hard": bootstrap_hard}
     risultati["criteri"] = verifica_criteri(
-        risultati["metriche_test"], bootstrap_hard, bootstrap_macro, cfg
+        risultati["metriche_test"], bootstrap_hard, cfg
     )
     tabella_valutazione, tabella_precisione = scrivi_tabelle_valutazione(
         risultati, cfg, base
@@ -272,11 +254,13 @@ def esegui_valutazione(
         confronto_difficolta,
         confronto_famiglie,
         confronto_challenge,
+        confronto_gobuster,
         confronto_figura,
     ) = scrivi_tabelle_confronto(risultati, cfg, base)
     risultati["confronto_difficolta"] = str(confronto_difficolta)
     risultati["confronto_famiglie"] = str(confronto_famiglie)
     risultati["confronto_challenge"] = str(confronto_challenge)
+    risultati["confronto_gobuster"] = str(confronto_gobuster)
     risultati["confronto_figura"] = str(confronto_figura)
     risultati["allarmi_esempi"] = str(
         scrivi_esempi_allarmi(risultati, test_contexts, cfg, base)
@@ -290,12 +274,7 @@ def main() -> int:
     config = load_config(base / "config" / "config.env")
     risultati = esegui_valutazione(config, base)
     risultati["figura_confronto"] = str(
-        disegna_confronto_punti_operativi(
-            risultati,
-            config,
-            base,
-            metriche_baseline=risultati["baseline"]["metriche_test"],
-        )
+        disegna_confronto_punti_operativi(risultati, config, base)
     )
     stampa_criteri(risultati)
     print(risultati["tabella_valutazione"])
@@ -305,6 +284,7 @@ def main() -> int:
     print(risultati["confronto_difficolta"])
     print(risultati["confronto_famiglie"])
     print(risultati["confronto_challenge"])
+    print(risultati["confronto_gobuster"])
     print(risultati["confronto_figura"])
     print(risultati["figura_confronto"])
     return 0

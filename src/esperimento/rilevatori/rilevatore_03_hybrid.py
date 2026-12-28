@@ -3,7 +3,7 @@
 
 I quattro componenti vivono su scale diverse e sono dipendenti: ognuno espone
 il proprio punteggio grezzo e riceve in valutazione una soglia calibrata solo
-su validazione con una quota del budget di falsi incidenti/ora. L'allarme
+su cal con una quota del limite di falsi incidenti/ora. L'allarme
 03_hybrid è l'unione (OR) dei componenti sopra la propria soglia: payload allarma
 per richiesta; progressione, rate ed enumerazione, costanti sulla finestra,
 producono un solo allarme per (finestra, IP). Test non partecipa alla
@@ -363,7 +363,7 @@ def prepara_punteggi(
 ) -> tuple[list[Allarme], dict[str, Any]]:
     """Prepara una volta modello, riferimenti val e candidati val per i test."""
     if not val:
-        raise ValueError("03_hybrid: val vuoto, impossibile calibrare le soglie")
+        raise ValueError("03_hybrid: cal vuoto, impossibile calibrare le soglie")
     payload_val, stato_char_distribution = (
         rilevatore_02_char_distribution.prepara_punteggi(train, val, config)
     )
@@ -429,9 +429,9 @@ def rileva(
     test: list[dict[str, Any]],
     config: dict[str, str],
 ) -> list[Allarme]:
-    """Regola stand-alone: soglia percentile per componente calibrata su val.
+    """Regola stand-alone: soglia percentile per componente calibrata su cal.
 
-    La valutazione usa invece il budget di falsi incidenti/ora in `soglie.py`;
+    La valutazione usa invece il limite di falsi incidenti/ora in `soglie.py`;
     qui si mantiene un'interfaccia uniforme senza leggere il registro attacchi.
     """
     percentile = float(config["CHAR_DISTRIBUTION_VAL_PERCENTILE"])

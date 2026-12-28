@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Esperimento offline di elusione (decisione 11 e Fase 2 punto 3 di findings.md).
 
-Si rigiocano i log pubblicati delle run di test senza nuove run Docker:
+Si rigiocano i log della run di test:
 - `rotazione_ip`: ogni richiesta d'attacco riceve un IP sintetico a rotazione
   (round-robin deterministico), spezzando i raggruppamenti per IP dei
   componenti a finestra;
 - `diluizione_temporale`: per episodio i timestamp d'attacco sono stirati su
   più finestre, abbassando i conteggi per finestra.
 
-I modelli e le soglie restano quelli calibrati su train/val originali: il test
-eluso non partecipa mai alla calibrazione (niente data leakage). `ip` e
-`user_agent` restano metadati, non feature. Il componente payload è per
-richiesta e non dipende da IP o tempo: offuscamento del payload o parametri
-noti restano fuori da questo esperimento minimo.
+I modelli e le soglie restano quelli calibrati su train/cal: il test eluso non
+partecipa mai alla calibrazione (niente data leakage). `ip` e `user_agent`
+restano metadati, non feature. Il componente payload è per richiesta e non
+dipende da IP o tempo: offuscamento del payload o parametri noti restano fuori
+da questo esperimento minimo.
 """
 from __future__ import annotations
 
@@ -32,11 +32,16 @@ from src.esperimento.valutazione.dati import (
 )
 from src.esperimento.valutazione.esecuzione import (
     prepara_rilevatore,
-    prepara_train_val,
+    prepara_train_cal,
     punteggi_test,
     soglie_punto,
 )
-from src.esperimento.valutazione.metriche import aggrega_run, valuta_run
+from src.esperimento.valutazione.metriche import (
+    aggrega_run,
+    metriche_per_tipo,
+    valuta_run,
+)
+from src.esperimento.valutazione.tabelle import _tabella_latex
 
 SCENARI = ("baseline", "rotazione_ip", "diluizione_temporale")
 COMPONENTI_REPORT = ("payload", "rate", "progressione", "enumerazione")
@@ -166,7 +171,7 @@ def _valuta(
         valuta_run(allarmi, contesto, cfg)
         for allarmi, contesto in zip(allarmi_per_run, contesti)
     ]
-    return aggrega_run(risultati, cfg)
+    return metriche_per_tipo(aggrega_run(risultati, cfg), "matrice", cfg)
 
 
 def _scenari_base(
@@ -185,21 +190,19 @@ def _righe_rilevatore(
     nome: str,
     modulo: Any,
     train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
-    val_context: ContestoRun,
+    cal: list[dict[str, Any]],
+    cal_context: ContestoRun,
     scenari: dict[str, list[ContestoRun]],
     cfg: dict[str, str],
 ) -> list[dict[str, Any]]:
     righe: list[dict[str, Any]] = []
-    stato, punto = prepara_rilevatore(
-        modulo, train, val, val_context, cfg
-    )
+    stato, punto = prepara_rilevatore(modulo, train, cal, cal_context, cfg)
     if hasattr(modulo, "punteggi"):
         soglie = soglie_punto(punto)
         for scenario in SCENARI:
             contesti = scenari[scenario]
             candidati = [
-                punteggi_test(modulo, stato, train, val, contesto.eventi, cfg)
+                punteggi_test(modulo, stato, train, cal, contesto.eventi, cfg)
                 for contesto in contesti
             ]
             allarmi = [
@@ -242,7 +245,7 @@ def _righe_rilevatore(
         for scenario in SCENARI:
             contesti = scenari[scenario]
             allarmi = [
-                modulo.rileva(train, val, contesto.eventi, cfg)
+                modulo.rileva(train, cal, contesto.eventi, cfg)
                 for contesto in contesti
             ]
             righe.append(
@@ -260,57 +263,71 @@ def _formatta_report(
     righe: list[dict[str, Any]],
     test_runs: list[str],
 ) -> str:
+    run_elenco = ", ".join(test_runs)
     linee = [
-        "## Elusione offline dei rilevatori",
-        "",
-        "Esperimento offline sui log pubblicati (nessuna nuova run Docker).",
-        f"Run di test: {', '.join(test_runs)}.",
-        "",
-        "Scenari:",
-        "- `baseline`: log delle run di test senza modifiche.",
         (
-            "- `rotazione_ip`: ogni richiesta d'attacco usa un IP sintetico a "
+            "L'esperimento offline valuta la robustezza dei quattro rilevatori "
+            "rispetto a due trasformazioni deterministiche applicate ai log della "
+            f"run di test ({run_elenco}), senza ricalibrare modelli o soglie: "
+            "questi restano quelli addestrati su train e calibrati su cal."
+        ),
+        "",
+        (
+            "Lo scenario `baseline` usa i log senza modifiche. Lo scenario "
+            "`rotazione_ip` assegna a ogni richiesta d'attacco un IP sintetico a "
             f"rotazione round-robin su {ELUSIONE_IP_POOL} indirizzi "
-            f"`{ELUSIONE_IP_PREFISSO}x`."
-        ),
-        (
-            "- `diluizione_temporale`: per episodio i timestamp d'attacco sono "
-            f"stirati di un fattore {ELUSIONE_FATTORE_TEMPORALE:g} (minimo "
-            f"{ELUSIONE_FINESTRE_DILUIZIONE} finestre)."
-        ),
-        "",
-        (
-            "Soglie e modelli sono calibrati solo su train/val originali e "
-            "riusati invariati sui test elusi."
+            f"`{ELUSIONE_IP_PREFISSO}x`, spezzando i raggruppamenti per IP dei "
+            "componenti a finestra. Lo scenario `diluizione_temporale` stira i "
+            "timestamp d'attacco di ogni episodio di un fattore "
+            f"{ELUSIONE_FATTORE_TEMPORALE:g}, con un minimo di "
+            f"{ELUSIONE_FINESTRE_DILUIZIONE} finestre."
         ),
         "",
-        "| scenario | rilevatore | componente | recall | episodi | falsi incidenti/h |",
-        "| --- | --- | --- | ---: | ---: | ---: |",
     ]
-    for riga in righe:
-        m = riga["metriche"]
-        linee.append(
-            f"| {riga['scenario']} | {riga['rilevatore']} | {riga['componente']} | "
-            f"{float(m['recall_episodio']):.2f} | "
-            f"{int(m['episodi_rilevati'])}/{int(m['episodi_totali'])} | "
-            f"{float(m['falsi_incidenti_ora']):.2f} |"
+    righe_tabella = [
+        [
+            str(riga["scenario"]),
+            str(riga["rilevatore"]),
+            str(riga["componente"]),
+            f"{float(riga['metriche']['recall_episodio']):.2f}",
+            (
+                f"{int(riga['metriche']['episodi_rilevati'])}/"
+                f"{int(riga['metriche']['episodi_totali'])}"
+            ),
+            f"{float(riga['metriche']['falsi_incidenti_ora']):.2f}",
+        ]
+        for riga in righe
+    ]
+    linee.extend(
+        _tabella_latex(
+            [
+                "scenario",
+                "rilevatore",
+                "componente",
+                "recall",
+                "episodi",
+                "falsi incidenti/ora",
+            ],
+            righe_tabella,
+            (
+                "Effetto della rotazione degli IP e della diluizione temporale su "
+                "recall e falsi incidenti/ora."
+            ),
+            colonne="@{}LLLLLL@{}",
         )
+    )
     linee.extend(
         [
             "",
-            "## Sintesi per rilevatore e componente",
-            "",
             _sintesi_elusione(righe),
-            "",
-            "## Limite: payload e offuscamento",
             "",
             (
                 "Il componente `payload` (e il rilevatore "
-                "`02_char_distribution`) è per-richiesta: non dipende né "
-                "dall'IP né dal timestamp, quindi rotazione IP e diluizione "
-                "temporale non lo aggirano. L'elusione del payload richiede "
-                "offuscamento o parametri noti, fuori dallo scope di questo "
-                "esperimento minimo."
+                "`02_char_distribution`) opera per richiesta: non dipende né "
+                "dall'IP né dal timestamp, quindi rotazione degli IP e diluizione "
+                "temporale non lo aggirano. L'elusione del payload richiederebbe "
+                "offuscamento o l'uso di parametri noti, fuori dallo scope di "
+                "questo esperimento."
             ),
             "",
         ]
@@ -353,36 +370,38 @@ def _sintesi_elusione(righe: list[dict[str, Any]]) -> str:
         # Controllo esplicito: se i tre scenari coincidono si dichiara
         # l'invarianza, altrimenti il report riporta i valori reali.
         if valori[0] == valori[1] == valori[2]:
-            return f"{nome} resta {valori[0]:.2f} in tutti gli scenari"
+            return f"{nome} mantiene un recall di {valori[0]:.2f} in tutti gli scenari"
         return (
-            f"{nome} varia: {valori[0]:.2f} (baseline) → "
-            f"{valori[1]:.2f} (rotazione IP) / "
-            f"{valori[2]:.2f} (diluizione)"
+            f"{nome} passa da {valori[0]:.2f} (baseline) a "
+            f"{valori[1]:.2f} (rotazione IP) e {valori[2]:.2f} (diluizione)"
         )
 
     frase_01 = descrivi_rilevatore("01_base", "-")
     frase_02 = descrivi_rilevatore("02_char_distribution", "payload")
+    frase_04 = descrivi_rilevatore("04_isolation_forest", "-")
     parti = [
         (
-            f"03_hybrid: recall {base03:.2f} → {rot03:.2f} (rotazione IP) / "
-            f"{dil03:.2f} (diluizione); falsi incidenti/ora "
-            f"{falsi_ora('baseline', '03_hybrid'):.2f} → "
-            f"{falsi_ora('rotazione_ip', '03_hybrid'):.2f} / "
+            f"Rispetto alla condizione di baseline, il recall complessivo di "
+            f"03_hybrid passa da {base03:.2f} a {rot03:.2f} con rotazione degli IP "
+            f"e a {dil03:.2f} con diluizione temporale; i falsi incidenti/ora "
+            f"passano da {falsi_ora('baseline', '03_hybrid'):.2f} a "
+            f"{falsi_ora('rotazione_ip', '03_hybrid'):.2f} e "
             f"{falsi_ora('diluizione_temporale', '03_hybrid'):.2f}."
         ),
         (
-            "Componenti di 03_hybrid (baseline/rotazione/diluizione): "
+            "I componenti di 03_hybrid ottengono i seguenti recall (baseline, "
+            "rotazione IP, diluizione temporale): "
             + "; ".join(
-                f"{comp} {recall('baseline', '03_hybrid', comp):.2f}/"
-                f"{recall('rotazione_ip', '03_hybrid', comp):.2f}/"
+                f"{comp} {recall('baseline', '03_hybrid', comp):.2f}, "
+                f"{recall('rotazione_ip', '03_hybrid', comp):.2f}, "
                 f"{recall('diluizione_temporale', '03_hybrid', comp):.2f}"
                 for comp in componenti
             )
             + "."
         ),
         (
-            f"{frase_01}; {frase_02}: il payload per-richiesta non dipende "
-            "da IP né tempo."
+            f"{frase_01}; {frase_02}; {frase_04}. Il componente payload opera "
+            "per richiesta e non dipende da IP né da tempo."
         ),
     ]
     return "\n\n".join(parti)
@@ -394,7 +413,7 @@ def esegui_elusione(
 ) -> dict[str, Any]:
     """Esegue l'esperimento offline e scrive `results/elusione.md`."""
     cfg = config if config is not None else load_config(base / "config" / "config.env")
-    train, val, val_context = prepara_train_val(cfg, base)
+    train, cal, cal_context = prepara_train_cal(cfg, base)
     test_runs = lista_run(cfg, "RUNS_TEST")
     test_contexts = [carica_contesto(run, base, cfg) for run in test_runs]
     scenari = _scenari_base(cfg, test_contexts)
@@ -403,7 +422,7 @@ def esegui_elusione(
     for nome, _, modulo in RILEVATORI_MATRICE:
         righe.extend(
             _righe_rilevatore(
-                nome, modulo, train, val, val_context, scenari, cfg
+                nome, modulo, train, cal, cal_context, scenari, cfg
             )
         )
     report = _formatta_report(righe, test_runs)

@@ -90,12 +90,12 @@ def _eventi_test_per_run(
 def esegui_sweep(
     config: dict[str, str],
     train: list[dict[str, Any]],
-    val: list[dict[str, Any]],
+    cal: list[dict[str, Any]],
     test: list[dict[str, Any]] | dict[str, list[dict[str, Any]]],
     root: Path,
     coppie: tuple[tuple[ModuleType, str], ...] = COPPIE_SWEEP,
 ) -> None:
-    """Riusa gli stessi train/val/test per ogni valore e scrive CSV e PNG in RESULTS_DIR."""
+    """Riusa gli stessi train/cal/test per ogni valore e scrive CSV e PNG in RESULTS_DIR."""
     test_per_run = _eventi_test_per_run(test, config)
     destinazione = root / config["RESULTS_DIR"]
     destinazione.mkdir(parents=True, exist_ok=True)
@@ -111,7 +111,7 @@ def esegui_sweep(
             rilevati = 0
             episodi = 0
             for run, eventi_test in test_per_run.items():
-                allarmi = modulo.rileva(train, val, eventi_test, configurazione)
+                allarmi = modulo.rileva(train, cal, eventi_test, configurazione)
                 metriche = valuta(
                     allarmi, configurazione, root, run=run, dettagli=True
                 )
@@ -128,16 +128,16 @@ def esegui_sweep(
 
 
 def main() -> None:
-    """Carica una sola volta train/val/test ed esegue tutte le coppie di sweep."""
+    """Carica una sola volta train/cal/test ed esegue tutte le coppie di sweep."""
     base = Path(__file__).resolve().parents[2]
     config = dataset.load_config(base / "config" / "config.env")
     train = dataset.load_events("train", base).events
-    val = dataset.load_events("val", base).events
+    cal = dataset.load_events("cal", base).events
     test_per_run = {
         run: dataset.load_events(run, base).events
         for run in dataset.lista_run(config, "RUNS_TEST")
     }
-    esegui_sweep(config, train, val, test_per_run, base)
+    esegui_sweep(config, train, cal, test_per_run, base)
 
 
 if __name__ == "__main__":

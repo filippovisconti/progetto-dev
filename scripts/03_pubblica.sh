@@ -38,7 +38,7 @@ fi
 
 # Log, manifest e registri di tutte le run definite in RUNS_*.
 FILES=()
-for group in TRAIN VAL TEST CHALLENGE CONFERMA; do
+for group in TRAIN CAL TEST; do
     runs="$(read_config "RUNS_$group")"
     IFS=',' read -r -a run_list <<< "$runs"
     for run in "${run_list[@]}"; do
@@ -47,7 +47,7 @@ for group in TRAIN VAL TEST CHALLENGE CONFERMA; do
             "$RESULTS_DIR/$(expand_run_pattern "$MANIFEST_FILE_PATTERN" "$run")"
         )
         case "$group" in
-            TEST|CHALLENGE|CONFERMA)
+            TEST)
                 FILES+=(
                     "$DATA_DIR/$(expand_run_pattern "$ATTACK_LOG_PATTERN" "$run")"
                     "$DATA_DIR/$(expand_run_pattern "$REQUEST_LOG_PATTERN" "$run")"

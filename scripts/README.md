@@ -16,11 +16,8 @@ Tutti i parametri (immagini, percorsi, durate, seed, limiti) arrivano da
 ```bash
 bash scripts/00_prepara.sh
 bash scripts/01_genera_traffico.sh train
-bash scripts/01_genera_traffico.sh val
-bash scripts/01_genera_traffico.sh test1
-bash scripts/01_genera_traffico.sh test2
-bash scripts/01_genera_traffico.sh test3
-bash scripts/01_genera_traffico.sh challenge
+bash scripts/01_genera_traffico.sh cal
+bash scripts/01_genera_traffico.sh test
 bash scripts/03_pubblica.sh
 bash scripts/04_rigenera.sh
 bash scripts/04_rigenera.sh --figures
@@ -45,34 +42,37 @@ Non accetta argomenti. Scarica le immagini pinnate, verifica la piattaforma
 ### `01_genera_traffico.sh`
 
 ```bash
-bash scripts/01_genera_traffico.sh <train|val|test1|test2|test3|challenge>
+bash scripts/01_genera_traffico.sh <train|cal|test>
 ```
 
 Genera una run di traffico normale con Locust headless. Apre lo stack, tronca il
 log di Nginx, scrive il manifest in `results/` e copia il log in `data/`; un trap
-chiude lo stack anche in caso di errore. Per le run `test1..3` e `challenge`
-lancia anche `02_attacchi.sh` nella stessa esecuzione.
+chiude lo stack anche in caso di errore. `train` e `cal` contengono solo traffico
+Locust; `test` è la run finale (8h in prod) e lancia anche `02_attacchi.sh` nella
+stessa esecuzione con la campagna `completa`: matrice 4 famiglie × 3 difficoltà
+per `EPISODI_PER_CELLA` episodi, 24 challenge Juice Shop e 72 episodi gobuster
+ripartiti in `FASI_CAMPAGNA` (4) fasi consecutive.
 
 Override utili per prove brevi (altrimenti valori da `config/config.esperimento.env`):
 
 ```bash
-RUN_PROFILE=dev RUN_DURATION=1m bash scripts/01_genera_traffico.sh test1
+RUN_PROFILE=dev RUN_DURATION=1m bash scripts/01_genera_traffico.sh test
 ```
 
-Le run ammesse sono quelle elencate in `RUNS_TRAIN`, `RUNS_VAL`, `RUNS_TEST`,
-`RUNS_CHALLENGE` di `config/config.env`.
+Le run ammesse sono quelle elencate in `RUNS_TRAIN`, `RUNS_CAL`, `RUNS_TEST`
+di `config/config.env`.
 
 ### `02_attacchi.sh`
 
 ```bash
-bash scripts/02_attacchi.sh <test1|test2|test3|challenge>
+bash scripts/02_attacchi.sh <test>
 ```
 
-Lancia la campagna di attacco verso `nginx` nella rete interna e raccoglie
-`registro_attacchi_<run>.csv` e `registro_richieste_<run>.csv` in `data/`.
-Di norma parte automaticamente da `01_genera_traffico.sh`; l'avvio manuale è
-possibile solo se esiste già il manifest della run. Accetta `RUN_PROFILE` dalla
-shell, altrimenti usa `config/config.esperimento.env`.
+Lancia la campagna di attacco in modalità `completa` verso `nginx` nella rete
+interna e raccoglie `registro_attacchi_test.csv` e `registro_richieste_test.csv`
+in `data/`. Di norma parte automaticamente da `01_genera_traffico.sh`; l'avvio
+manuale è possibile solo se esiste già il manifest della run. Accetta
+`RUN_PROFILE` dalla shell, altrimenti usa `config/config.esperimento.env`.
 
 ### `03_pubblica.sh`
 
@@ -92,7 +92,8 @@ bash scripts/04_rigenera.sh [--figures]
 ```
 
 Non genera traffico. Scarica e verifica gli asset della release, esegue la
-valutazione, compila la relazione, genera il PDF e verifica il limite di parole.
+valutazione e l'esperimento offline di elusione (`results/elusione.md`),
+compila la relazione, genera il PDF e verifica il limite di parole.
 Con `--figures` esegue anche lo sweep dei parametri e genera le figure.
 
 ### `lib.sh`

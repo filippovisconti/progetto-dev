@@ -54,16 +54,12 @@ WEIGHT_NAVIGATORE = 5
 WEIGHT_ACQUIRENTE = 3
 WEIGHT_DISTRATTO = 2
 
-# RUN_NAME sceglie il seed della run (D29): seed separati per train, val, test1..3, challenge.
+# RUN_NAME sceglie il seed della run (D29): seed separati per train, cal, test.
 RUN_NAME = _env("RUN_NAME")
 _RUN_SEED_VARS = {
     "train": "SEED_TRAIN",
-    "val": "SEED_VAL",
-    "test1": "SEED_TEST1",
-    "test2": "SEED_TEST2",
-    "test3": "SEED_TEST3",
-    "challenge": "SEED_CHALLENGE",
-    "lunga": "SEED_LUNGA",
+    "cal": "SEED_CAL",
+    "test": "SEED_TEST",
 }
 if RUN_NAME not in _RUN_SEED_VARS:
     raise RuntimeError(

@@ -58,6 +58,21 @@ def _scan_paths() -> tuple[str, ...]:
     return varianti.DEFAULT_SCAN_PATHS
 
 
+def _matrice_episodi(
+    config: ConfigurazioneCampagna,
+    cycle: int = 1,
+) -> list[varianti.Episodio]:
+    """Costruisce un ciclo completo della matrice 4×3×EPISODI_PER_CELLA."""
+    return varianti.episodi_matriz(
+        config.run,
+        config.seed,
+        config.known_paths,
+        _scan_paths(),
+        episodi_per_cella=_env_int("EPISODI_PER_CELLA"),
+        cycle=cycle,
+    )
+
+
 def _build_episodes(
     config: ConfigurazioneCampagna,
     cycle: int = 1,
@@ -65,14 +80,7 @@ def _build_episodes(
     """Costruisce gli episodi matrice, challenge o generalizzazione."""
 
     if config.mode == "matrice":
-        return varianti.episodi_matriz(
-            config.run,
-            config.seed,
-            config.known_paths,
-            _scan_paths(),
-            episodi_per_cella=_env_int("EPISODI_PER_CELLA"),
-            cycle=cycle,
-        )
+        return _matrice_episodi(config, cycle)
     if config.mode == "generalizzazione":
         return varianti.episodi_generalizzazione(config.run, config.seed)
     return varianti.episodi_challenge(config.run, config.seed)
@@ -195,6 +203,159 @@ def _wait_until(
         sleep(delay)
 
 
+def _partition_episodes(
+    episodes: Sequence[varianti.Episodio],
+    parts: int,
+) -> list[list[varianti.Episodio]]:
+    """Divide gli episodi in blocchi contigui di dimensione quasi uguale."""
+    base, extra = divmod(len(episodes), parts)
+    chunks: list[list[varianti.Episodio]] = []
+    index = 0
+    for part in range(parts):
+        size = base + (1 if part < extra else 0)
+        chunks.append(list(episodes[index:index + size]))
+        index += size
+    return chunks
+
+
+def _interleave_episodes(
+    primary: Sequence[varianti.Episodio],
+    secondary: Sequence[varianti.Episodio],
+) -> list[varianti.Episodio]:
+    """Alterna due liste preservandone l'ordine per distribuire le prove."""
+    merged: list[varianti.Episodio] = []
+    pi = si = 0
+    np, ns = len(primary), len(secondary)
+    while pi < np or si < ns:
+        if si < ns and (pi == np or si * np < pi * ns):
+            merged.append(secondary[si])
+            si += 1
+        else:
+            merged.append(primary[pi])
+            pi += 1
+    return merged
+
+
+def _complete_schedule(
+    config: ConfigurazioneCampagna,
+    start: datetime,
+) -> list[list[tuple[varianti.Episodio, datetime]]]:
+    """Piano completo: fasi consecutive con gobuster, challenge e cicli matrice."""
+    fasi = config.fasi_campagna
+    gobuster = varianti.episodi_generalizzazione(config.run, config.seed)
+    challenge = varianti.episodi_challenge(config.run, config.seed)
+    gobuster_chunks = _partition_episodes(gobuster, fasi)
+    challenge_chunks = _partition_episodes(challenge, fasi)
+    # Margine deterministico per garantire l'ultimo episodio entro la deadline.
+    cycle_one = _matrice_episodi(config, 1)
+    campione = [*gobuster, *challenge, *cycle_one]
+    max_cost = max((_episode_cost(e, config) for e in campione), default=0.0)
+    span = max(0.0, (config.deadline - start).total_seconds() - max_cost)
+    phase_span = span / fasi
+    cache: dict[int, list[varianti.Episodio]] = {1: cycle_one}
+    next_cycle = 1
+    phases: list[list[tuple[varianti.Episodio, datetime]]] = []
+    for phase_index in range(fasi):
+        phase_start = start + timedelta(seconds=phase_index * phase_span)
+        fixed = _interleave_episodes(
+            gobuster_chunks[phase_index], challenge_chunks[phase_index]
+        )
+        used = sum(_episode_cost(e, config) for e in fixed)
+        matrix_eps: list[varianti.Episodio] = []
+        # Cicli matrice pieni: se il successivo non entra nella fase, resta al
+        # ciclo seguente (fase successiva) senza troncamenti parziali.
+        while True:
+            cycle_eps = cache.get(next_cycle)
+            if cycle_eps is None:
+                cycle_eps = _matrice_episodi(config, next_cycle)
+                cache[next_cycle] = cycle_eps
+            cycle_cost = sum(_episode_cost(e, config) for e in cycle_eps)
+            if used + cycle_cost > phase_span:
+                break
+            matrix_eps.extend(cycle_eps)
+            used += cycle_cost
+            next_cycle += 1
+        items = _interleave_episodes(matrix_eps, fixed)
+        slot = phase_span / len(items) if items else 0.0
+        rng = random.Random(f"{config.seed}:completa-fase:{phase_index + 1}")
+        targets = [
+            phase_start + timedelta(seconds=index * slot + rng.uniform(0.0, slot * 0.55))
+            for index in range(len(items))
+        ]
+        phases.append(list(zip(items, targets)))
+    return phases
+
+
+def _run_complete(
+    config: ConfigurazioneCampagna,
+    *,
+    utc_now: Callable[[], datetime],
+    benign_history: Callable[..., None],
+    execute: Callable[..., None],
+    sleep: Callable[[float], None],
+) -> None:
+    """Esegue il piano completo a fasi con checkpoint dei registri."""
+    phases = _complete_schedule(config, utc_now())
+    all_episodes = [episode for phase in phases for episode, _ in phase]
+    network, hosts = _ip_pool_cidr()
+    needs_locust = any(episode.shared_ip for episode in all_episodes)
+    active_locust_ips = _load_locust_ips(config.run, network) if needs_locust else []
+    assigned = _assign_ips(
+        all_episodes, config.seed, network, hosts, active_locust_ips
+    )
+    out_dir = Path(os.environ.get("ATTACK_OUT_DIR", "/work/out"))
+    attack_log, request_log = _open_logs(out_dir, config.run)
+    request_rows: list[tuple[str, str, str, str, str]] = []
+    assigned_iter = iter(assigned)
+    stopped = False
+    with _write_attack_log(attack_log) as (writer, handle):
+        for phase_index, phase in enumerate(phases, start=1):
+            for episode, target in phase:
+                _, ip = next(assigned_iter)
+                _wait_until(target, utc_now, sleep)
+                remaining = (config.deadline - utc_now()).total_seconds()
+                if not _assert_episode_fits(episode, remaining, config):
+                    stopped = True
+                    break
+                start, end, url, user_agent = _run_episode(
+                    episode,
+                    ip,
+                    config,
+                    request_rows,
+                    utc_now=utc_now,
+                    benign_history=benign_history,
+                    execute=execute,
+                )
+                writer.writerow(
+                    _attack_row(
+                        episode,
+                        ip,
+                        start,
+                        end,
+                        url,
+                        user_agent,
+                        _category_for(episode),
+                    )
+                )
+                handle.flush()
+            if stopped:
+                break
+            # Checkpoint di fase: registro richieste riscritto e attacchi flushato.
+            _write_request_log(request_log, request_rows)
+            handle.flush()
+            print(
+                f"[campagna] fase {phase_index}/{len(phases)} completata: "
+                f"{len(request_rows)} richieste, deadline {_stamp(config.deadline)}",
+                file=sys.stderr,
+            )
+    _write_request_log(request_log, request_rows)
+    print(f"[campagna] registro scritto: {attack_log}", file=sys.stderr)
+    print(
+        f"[campagna] registro richieste scritto: {request_log}",
+        file=sys.stderr,
+    )
+
+
 def main(
     *,
     utc_now: Callable[[], datetime] | None = None,
@@ -212,6 +373,15 @@ def main(
     if sleep is None:
         sleep = time.sleep
     config = carica_configurazione()
+    if config.mode == "completa":
+        _run_complete(
+            config,
+            utc_now=utc_now,
+            benign_history=benign_history,
+            execute=execute,
+            sleep=sleep,
+        )
+        return
     episodes = _build_episodes(config, 1)
     available = (config.deadline - utc_now()).total_seconds()
     planned = _plan_episodes(episodes, available, config)

@@ -15,8 +15,8 @@ DEFAULTS: dict[str, str] = {
     "CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-3",
     "CHAR_DISTRIBUTION_VAL_PERCENTILE": "99.5",
     "PROGRESSIONE_VAL_PERCENTILE": "99.5",
-    # Baseline 04_isolation_forest (fuori criteri D28): seed fisso storico del
-    # Tentativo B archiviato e soglia percentile calibrata su validazione.
+    # Quarto rilevatore della matrice 04_isolation_forest (seed fisso storico del
+    # Tentativo B archiviato e soglia percentile calibrata su cal).
     "SEED_ISOLATION_FOREST": "505",
     "ISOLATION_FOREST_VAL_PERCENTILE": "99.5",
     # Un solo path interno basta a uscire dall'ingresso: nel traffico normale
@@ -38,16 +38,14 @@ DEFAULTS: dict[str, str] = {
     # Elusione: passi di deriva e fattore di crescita.
     "ELUSIONE_DRIFT_STEPS": "10",
     "ELUSIONE_STEP_MULTIPLIER": "1.15",
-    # Valutazione e relazione: budget, bootstrap e soglie di accettazione.
+    # Valutazione e relazione: bootstrap e soglie di accettazione.
     "CURVA_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
     "MAX_REPORT_WORDS": "4000",
-    "MAX_FA_PER_HOUR": "1.0",
     "INCIDENT_GAP_SEC": "300",
     "SEED_BOOTSTRAP": "707",
     "BOOTSTRAP_RESAMPLES": "2000",
     "BOOTSTRAP_ALPHA": "0.05",
     "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0",
     "MARGINE_HARD_MIN": "0.15",
-    "MARGINE_MACRO_MIN": "0.10",
     "DEGRADO_MAX": "0.05",
 }

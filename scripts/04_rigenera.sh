@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rigenera dataset verificato, tabelle, figure opzionali e relazione dai dati pubblicati.
+# Rigenera dataset verificato, elusione, tabella, figure opzionali e relazione dai dati pubblicati.
 # Non genera traffico: nessuno stack, nessun carico e nessuno strumento di attacco.
 
 set -euo pipefail
@@ -33,6 +33,9 @@ python3 -m src.comandi.scarica_dati
 
 printf '==> Valutazione, addestramento e spiegazione degli allarmi\n'
 python3 -m src.comandi.valuta
+
+printf '==> Esperimento offline di elusione\n'
+python3 -m src.comandi.elusione
 
 if [ "$FIGURES" -eq 1 ]; then
     printf '==> Sweep dei parametri e figure\n'

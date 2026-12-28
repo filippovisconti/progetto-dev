@@ -13,6 +13,7 @@ from src.esperimento.rilevatori import (
     rilevatore_01_base,
     rilevatore_02_char_distribution,
     rilevatore_03_hybrid,
+    rilevatore_04_isolation_forest,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -43,13 +44,17 @@ _SPIEGABILITA: dict[str, tuple[bool, str]] = {
     "rilevatore_03_hybrid": (
         True,
         (
-            "soglie per componente su validazione di payload (02_char_distribution), "
+            "soglie per componente su calibrazione di payload (02_char_distribution), "
             "progressione, rate ed enumerazione"
         ),
     ),
+    "rilevatore_04_isolation_forest": (
+        False,
+        "modello Isolation Forest opaco su feature di finestra",
+    ),
 }
 
-# Ordine fisso dei tre rilevatori della matrice D25 (niente set iterati).
+# Ordine fisso dei quattro rilevatori della matrice D25 (niente set iterati).
 RILEVATORI_MATRICE: tuple[tuple[str, str, Any], ...] = (
     ("01_base", "rilevatore_01_base", rilevatore_01_base),
     (
@@ -58,7 +63,22 @@ RILEVATORI_MATRICE: tuple[tuple[str, str, Any], ...] = (
         rilevatore_02_char_distribution,
     ),
     ("03_hybrid", "rilevatore_03_hybrid", rilevatore_03_hybrid),
+    (
+        "04_isolation_forest",
+        "rilevatore_04_isolation_forest",
+        rilevatore_04_isolation_forest,
+    ),
 )
+
+
+def tipo_episodio(episodio: dict[str, str]) -> str:
+    """Classifica un episodio della run di test in challenge, gobuster o matrice."""
+    strumento = str(episodio.get("strumento", "")).strip()
+    if strumento == "challenges":
+        return "challenge"
+    if strumento == "gobuster":
+        return "gobuster"
+    return "matrice"
 
 
 @dataclass(frozen=True)

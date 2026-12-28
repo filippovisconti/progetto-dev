@@ -13,14 +13,8 @@ repository con `python3 -m`. Di norma non accettano argomenti: fanno eccezione
 # Scarica gli asset della release e verifica dati.sha256
 python3 -m src.comandi.scarica_dati
 
-# Esegue rilevatori e valutazione, scrive tabelle, grafico ed esempi in results/
+# Esegue rilevatori e valutazione sulla run di test, scrive tabelle, grafico ed esempi in results/
 python3 -m src.comandi.valuta
-
-# Valuta il baseline 04_isolation_forest come riferimento di confronto (scrive results/baseline_04.md)
-python3 -m src.comandi.valuta_baseline
-
-# Valuta la run di conferma con modelli/soglie congelati (scrive results/generalizzazione_<run>.md e la sintesi per la relazione)
-python3 -m src.comandi.valuta_generalizzazione
 
 # Esperimento offline di elusione (rotazione IP e diluizione temporale), scrive results/elusione.md
 python3 -m src.comandi.elusione
@@ -35,8 +29,8 @@ python3 -m src.comandi.compila_relazione
 python3 -m src.comandi.conteggio
 
 # Spiega un singolo allarme di una run (non esporta frasi per tutti gli allarmi)
-python3 -m src.comandi.spiega --run test1 --rilevatore 01_base --elenco
-python3 -m src.comandi.spiega --run test1 --rilevatore 01_base --indice 2
+python3 -m src.comandi.spiega --run test --rilevatore 01_base --elenco
+python3 -m src.comandi.spiega --run test --rilevatore 01_base --indice 2
 ```
 
 ## Ordine tipico

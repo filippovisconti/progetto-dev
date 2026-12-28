@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
 usage() {
-    printf 'Uso: bash scripts/02_attacchi.sh <test1|test2|test3|challenge|lunga>\n' >&2
+    printf 'Uso: bash scripts/02_attacchi.sh <test>\n' >&2
 }
 
 if [ "$#" -ne 1 ]; then

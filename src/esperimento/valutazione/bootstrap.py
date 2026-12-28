@@ -2,29 +2,32 @@
 from __future__ import annotations
 
 import random
+import re
 from typing import Any
 
 from src.esperimento.rilevatori.comuni import calibra_soglia
 
-from .dati import ORDINE_DIFFICOLTA
+_ALTRI_RILEVATORI = ("01_base", "02_char_distribution", "04_isolation_forest")
+_CICLO_RE = re.compile(r"-c(\d+)$")
 
 
-def _chiave_cluster(episodio: dict[str, Any]) -> str:
-    """La run è il cluster: le varianti al suo interno sono correlate."""
-    run = str(episodio.get("run", ""))
-    if not run:
-        raise ValueError("bootstrap_appaiato: episodio senza run")
-    return run
+def _chiave_cluster(episodio: dict[str, Any]) -> int:
+    """Il ciclo della matrice è il cluster: `-cN` nell'id per N>1, primo ciclo senza suffisso."""
+    id_episodio = str(episodio.get("id_episodio", ""))
+    if not id_episodio:
+        raise ValueError("bootstrap_appaiato: episodio senza id_episodio")
+    match = _CICLO_RE.search(id_episodio)
+    return int(match.group(1)) if match else 1
 
 
 def _raggruppa_cluster(
     episodi: list[dict[str, Any]],
 ) -> list[list[dict[str, Any]]]:
-    """Gruppi ordinati in modo deterministico, uno per run."""
-    gruppi: dict[str, list[dict[str, Any]]] = {}
+    """Gruppi ordinati in modo deterministico, uno per ciclo della matrice."""
+    gruppi: dict[int, list[dict[str, Any]]] = {}
     ordinati = sorted(
         episodi,
-        key=lambda ep: (str(ep.get("run", "")), str(ep.get("id_episodio", ""))),
+        key=lambda ep: (_chiave_cluster(ep), str(ep.get("id_episodio", ""))),
     )
     for episodio in ordinati:
         gruppi.setdefault(_chiave_cluster(episodio), []).append(episodio)
@@ -36,59 +39,33 @@ def bootstrap_appaiato(
     config: dict[str, str],
     modalita: str,
 ) -> dict[str, Any]:
-    """Bootstrap appaiato a cluster per run sugli episodi per hard o macro (seed e B da config.env).
+    """Bootstrap appaiato a cluster per ciclo della matrice sugli episodi difficili.
 
-    Dalla Fase 1 le varianti sono indipendenti tra run, quindi il cluster è la
-    run: gli episodi della stessa run condividono traffico e condizioni e vengono
-    ricampionati insieme. Con meno di due run il bootstrap non stima incertezza.
+    Gli episodi dello stesso ciclo condividono seed e condizioni della run e vengono
+    ricampionati insieme. Con meno di due cicli il bootstrap non stima incertezza.
     """
-    if modalita not in ("hard", "macro"):
+    if modalita != "hard":
         raise ValueError(f"bootstrap_appaiato: modalita non valida {modalita!r}")
     if not episodi:
         raise ValueError("bootstrap_appaiato: nessun episodio")
-    if modalita == "hard":
-        unita = [episodio for episodio in episodi if episodio["difficolta"] == "difficile"]
-    else:
-        unita = [episodio for episodio in episodi if episodio["difficolta"] in ORDINE_DIFFICOLTA]
+    unita = [episodio for episodio in episodi if episodio["difficolta"] == "difficile"]
     if not unita:
         raise ValueError(f"bootstrap_appaiato: nessun episodio per {modalita}")
     cluster = _raggruppa_cluster(unita)
     if len(cluster) < 2:
         raise ValueError(
-            "bootstrap_appaiato: servono almeno 2 run per stimare l'incertezza"
+            "bootstrap_appaiato: servono almeno 2 cicli per stimare l'incertezza"
         )
 
     def statistica(campione: list[dict[str, Any]]) -> float:
         def recall(nome: str, filtro: list[dict[str, Any]]) -> float:
             if not filtro:
                 return 0.0
-            return sum(1.0 for ep in filtro if ep[nome]) / len(filtro)
+            return sum(1.0 for ep in filtro if ep.get(nome, False)) / len(filtro)
 
-        if modalita == "hard":
-            hybrid = recall("03_hybrid", campione)
-            baseline = max(
-                recall("01_base", campione),
-                recall("02_char_distribution", campione),
-            )
-            return hybrid - baseline
-        # Macro: media delle recall per difficoltà; unica definizione usata anche
-        # nel criterio, così test e bootstrap misurano la stessa cosa.
-        tier_presenti = [
-            nome
-            for nome in ORDINE_DIFFICOLTA
-            if any(ep["difficolta"] == nome for ep in campione)
-        ]
-
-        def macro(nome: str) -> float:
-            valori = [
-                recall(nome, [ep for ep in campione if ep["difficolta"] == nome_tier])
-                for nome_tier in tier_presenti
-            ]
-            return sum(valori) / len(valori) if valori else 0.0
-
-        return macro("03_hybrid") - max(
-            macro("01_base"), macro("02_char_distribution")
-        )
+        hybrid = recall("03_hybrid", campione)
+        migliore = max(recall(nome, campione) for nome in _ALTRI_RILEVATORI)
+        return hybrid - migliore
 
     seed = int(config["SEED_BOOTSTRAP"])
     resamples = int(config["BOOTSTRAP_RESAMPLES"])
@@ -115,7 +92,7 @@ def bootstrap_appaiato(
         "ic_sup": ic_sup,
         "p_value": p_value,
         "n_episodi": len(unita),
-        "cluster": "run",
+        "cluster": "ciclo",
         "n_cluster": n_cluster,
         "resamples": resamples,
         "seed": seed,
@@ -129,32 +106,29 @@ def _recall_tier(metriche: dict[str, Any], tier: str) -> float:
 def verifica_criteri(
     metriche: dict[str, dict[str, Any]],
     bootstrap_hard: dict[str, Any],
-    bootstrap_macro: dict[str, Any],
     config: dict[str, str],
 ) -> dict[str, Any]:
-    """Verifica e restituisce i criteri D28 sui rilevatori 01_base, 02_char_distribution, 03_hybrid."""
+    """Verifica e restituisce i criteri D28 sui quattro rilevatori della matrice."""
     hybrid = metriche["03_hybrid"]
+
+    def recall_tier_altro(nome: str, tier: str) -> float:
+        return _recall_tier(metriche.get(nome, {}), tier)
+
     max_hard = max(
-        _recall_tier(metriche["01_base"], "difficile"),
-        _recall_tier(metriche["02_char_distribution"], "difficile"),
+        recall_tier_altro(nome, "difficile") for nome in _ALTRI_RILEVATORI
     )
     delta_hard = _recall_tier(hybrid, "difficile") - max_hard
     margine_hard = float(config["MARGINE_HARD_MIN"])
-
-    def macro(nome: str) -> float:
-        valori = [
-            _recall_tier(metriche[nome], tier)
-            for tier in ORDINE_DIFFICOLTA
-            if tier in metriche[nome].get("recall_tier", {})
-        ]
-        return sum(valori) / len(valori) if valori else 0.0
-
-    delta_macro = macro("03_hybrid") - max(
-        macro("01_base"), macro("02_char_distribution")
-    )
-    margine_macro = float(config["MARGINE_MACRO_MIN"])
     degrado_max = float(config["DEGRADO_MAX"])
-    budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
+
+    def confronto_livello(tier: str) -> dict[str, Any]:
+        migliore = max(recall_tier_altro(nome, tier) for nome in _ALTRI_RILEVATORI)
+        recall_hybrid = _recall_tier(hybrid, tier)
+        return {
+            "delta": recall_hybrid - migliore,
+            "soglia": -degrado_max,
+            "esito": recall_hybrid >= migliore - degrado_max,
+        }
 
     criteri: dict[str, Any] = {
         "hard": {
@@ -163,35 +137,8 @@ def verifica_criteri(
             "esito": delta_hard >= margine_hard,
             "bootstrap": bootstrap_hard,
         },
-        "macro": {
-            "delta": delta_macro,
-            "soglia": margine_macro,
-            "esito": delta_macro >= margine_macro,
-            "bootstrap": bootstrap_macro,
-        },
-        "easy": {
-            "delta": _recall_tier(hybrid, "facile")
-            - _recall_tier(metriche["02_char_distribution"], "facile"),
-            "soglia": -degrado_max,
-            "esito": _recall_tier(hybrid, "facile")
-            >= _recall_tier(metriche["02_char_distribution"], "facile") - degrado_max,
-        },
-        "medium": {
-            "delta": _recall_tier(hybrid, "media")
-            - _recall_tier(metriche["02_char_distribution"], "media"),
-            "soglia": -degrado_max,
-            "esito": _recall_tier(hybrid, "media")
-            >= _recall_tier(metriche["02_char_distribution"], "media") - degrado_max,
-        },
-        "budget": {
-            "soglia": budget,
-            "per_rilevatore": {
-                nome: float(metriche[nome]["falsi_incidenti_ora"]) <= budget
-                for nome in metriche
-            },
-            # D28: il budget vincola il rilevatore proposto 03_hybrid (01_base ha regola fissa).
-            "esito": float(hybrid["falsi_incidenti_ora"]) <= budget,
-        },
+        "easy": confronto_livello("facile"),
+        "medium": confronto_livello("media"),
     }
     return criteri
 

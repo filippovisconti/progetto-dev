@@ -1,4 +1,4 @@
-"""Metriche D28 per singola run e aggregazione polata su più run."""
+"""Metriche D28 per singola run e aggregazione su più run."""
 from __future__ import annotations
 
 from typing import Any
@@ -10,7 +10,7 @@ from .caricamento import (
     _richieste_per_episodio,
     _ua_episodio,
 )
-from .dati import ORDINE_DIFFICOLTA
+from .dati import ORDINE_DIFFICOLTA, tipo_episodio
 from .incidenti import (
     _allarme_e_attacco,
     _episodio_rilevato,
@@ -36,6 +36,7 @@ def valuta_run(
             {
                 "run": contesto.run,
                 "id_episodio": id_episodio,
+                "tipo": tipo_episodio(episodio),
                 "difficolta": str(episodio.get("difficolta", "")),
                 "famiglia": str(episodio.get("famiglia", "")),
                 "categoria_owasp": str(episodio.get("categoria_owasp", "")),
@@ -172,8 +173,29 @@ def _riepilogo_episodi(
     }
 
 
+def metriche_per_tipo(
+    metriche: dict[str, Any], tipo: str, config: dict[str, str]
+) -> dict[str, Any]:
+    """Ricalcola solo il riepilogo episodi sul tipo dato, tenendo gli eventi sull'intera run.
+
+    Incidenti, falsi incidenti e allarmi restano quelli dell'intera run di test, così
+    nessuna richiesta d'attacco esce dal conteggio dei falsi.
+    """
+    episodi = [
+        episodio
+        for episodio in metriche.get("episodi_valutati", [])
+        if episodio.get("tipo") == tipo
+    ]
+    alpha = float(config["BOOTSTRAP_ALPHA"])
+    return {
+        **metriche,
+        **_riepilogo_episodi(episodi, alpha),
+        "episodi_valutati": episodi,
+    }
+
+
 def aggrega_run(risultati_run: list[dict[str, Any]], config: dict[str, str]) -> dict[str, Any]:
-    """Metriche polate su più run (es. test1..3): ore e incidenti si sommano."""
+    """Metriche aggregate su una o più run: ore e incidenti si sommano."""
     if not risultati_run:
         raise ValueError("aggrega_run: nessuna run da aggregare")
     ore = sum(float(riga["ore"]) for riga in risultati_run)

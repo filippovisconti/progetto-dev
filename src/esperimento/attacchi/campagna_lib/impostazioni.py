@@ -66,6 +66,17 @@ def _env_int(name: str) -> int:
         raise RuntimeError(f"{name} non è un intero: {exc}") from exc
 
 
+def _env_int_default(name: str, default: int) -> int:
+    """Legge un intero configurabile, con default quando la variabile è assente."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} non è un intero: {exc}") from exc
+
+
 def _env_float(name: str) -> float:
     """Legge un numero decimale, segnalando il valore non valido."""
     try:
@@ -125,16 +136,17 @@ class ConfigurazioneCampagna:
     challenge_timeout: float
     locust_wait_max: float
     known_paths: tuple[str, ...]
+    fasi_campagna: int
 
 
 def carica_configurazione() -> ConfigurazioneCampagna:
     """Legge e valida i parametri della campagna nell'ordine storico di config.env."""
     run = _env("RUN_NAME")
     mode = _env("ATTACK_MODE")
-    if mode not in ("matrice", "challenge", "generalizzazione"):
+    if mode not in ("matrice", "challenge", "generalizzazione", "completa"):
         raise RuntimeError(
             f"ATTACK_MODE non valido {mode!r} "
-            "(ammessi: matrice, challenge, generalizzazione)"
+            "(ammessi: matrice, challenge, generalizzazione, completa)"
         )
     profile = _env("RUN_PROFILE")
     if profile not in ("prod", "dev"):
@@ -159,6 +171,10 @@ def carica_configurazione() -> ConfigurazioneCampagna:
         _read_list(os.environ.get("ATTACK_REALISTIC_PATHS", ""))
         or varianti.DEFAULT_KNOWN_PATHS
     )
+    # La run finale completa divide la finestra in fasi consecutive (default 4).
+    fasi_campagna = _env_int_default("FASI_CAMPAGNA", 4)
+    if fasi_campagna < 1:
+        raise RuntimeError(f"FASI_CAMPAGNA deve essere >= 1: {fasi_campagna}")
     return ConfigurazioneCampagna(
         run=run,
         mode=mode,
@@ -174,4 +190,5 @@ def carica_configurazione() -> ConfigurazioneCampagna:
         challenge_timeout=challenge_timeout,
         locust_wait_max=locust_wait_max,
         known_paths=known_paths,
+        fasi_campagna=fasi_campagna,
     )

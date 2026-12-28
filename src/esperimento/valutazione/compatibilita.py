@@ -4,6 +4,7 @@ Il contratto D28 resta nelle altre funzioni del package."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from src.esperimento.dataset import lista_run, load_manifest, ore_normali
 from src.esperimento.rilevatori.comuni import Allarme
@@ -15,7 +16,7 @@ from .caricamento import (
     _richieste_per_episodio,
     carica_registro_attacchi,
 )
-from .dati import _SPIEGABILITA
+from .dati import _SPIEGABILITA, tipo_episodio
 from .incidenti import (
     _allarme_copre_episodio,
     _episodio_rilevato,
@@ -62,18 +63,26 @@ def falsi_allarmi_per_ora(
     return falsi / ore
 
 
+def _episodi_matrice(episodi: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Solo gli episodi della matrice: challenge e gobuster restano fuori dal recall."""
+    return [e for e in episodi if tipo_episodio(e) == "matrice"]
+
+
 def recall_per_episodio(
     allarmi: list[Allarme],
     episodi: list[dict[str, str]],
     config: dict[str, str],
     richieste: list[RichiestaAttacco] | None = None,
 ) -> float:
-    """Quota di episodi coperti da almeno un allarme (matching per singolo episodio)."""
+    """Quota di episodi matrice coperti da almeno un allarme."""
     if not episodi:
         raise ValueError("recall_per_episodio: registro attacchi vuoto")
+    matrice = _episodi_matrice(episodi)
+    if not matrice:
+        raise ValueError("recall_per_episodio: nessun episodio matrice")
     richieste_per_ep = _richieste_per_episodio(richieste or [])
     rilevati = 0
-    for episodio in episodi:
+    for episodio in matrice:
         id_episodio = str(episodio.get("id_episodio", ""))
         if any(
             _allarme_copre_episodio(
@@ -82,7 +91,7 @@ def recall_per_episodio(
             for allarme in allarmi
         ):
             rilevati += 1
-    return rilevati / len(episodi)
+    return rilevati / len(matrice)
 
 
 def ritardo_medio(
@@ -135,12 +144,15 @@ def _conteggi_valuta(
     )
     if not episodi:
         raise ValueError("recall_per_episodio: registro attacchi vuoto")
+    matrice = _episodi_matrice(episodi)
+    if not matrice:
+        raise ValueError("recall_per_episodio: nessun episodio matrice")
     rilevati = sum(
         1
-        for episodio in episodi
+        for episodio in matrice
         if any(_allarme_copre_episodio(allarme, episodio) for allarme in allarmi)
     )
-    return episodi, falsi, ore, rilevati
+    return matrice, falsi, ore, rilevati
 
 
 def valuta(
@@ -162,7 +174,6 @@ def valuta(
     risultato: dict[str, float | bool | int] = {
         "falsi_allarmi_ora": falsi,
         "recall_episodio": episodi_rilevati / len(episodi),
-        "entro_budget": falsi <= float(config["MAX_FA_PER_HOUR"]),
     }
     if dettagli:
         risultato.update(
@@ -184,26 +195,16 @@ def valuta(
 
 
 def scegli_vincitore(
-    risultati: dict[str, dict[str, float]], config: dict[str, str]
+    risultati: dict[str, dict[str, Any]], config: dict[str, str]
 ) -> str | None:
-    """D22: recall massimo tra chi è entro budget, altrimenti FA/ora minimo."""
+    """D22: recall per episodio massimo; spareggio su ritardo minore, poi spiegabilità."""
+    del config  # nessun parametro di configurazione entra nella scelta
     if not risultati:
         return None
     chiavi = sorted(risultati)
-    budget = float(config["MAX_FA_PER_HOUR"])
-
-    def entro(chiave: str) -> bool:
-        riga = risultati[chiave]
-        if "entro_budget" in riga:
-            return bool(riga["entro_budget"])
-        return riga["falsi_allarmi_ora"] <= budget
-
-    idonei = [chiave for chiave in chiavi if entro(chiave)]
-    if not idonei:
-        return min(chiavi, key=lambda chiave: risultati[chiave]["falsi_allarmi_ora"])
     completo = all(
         "ritardo" in risultati[chiave] and "spiegabilita" in risultati[chiave]
-        for chiave in idonei
+        for chiave in chiavi
     )
 
     def priorita(chiave: str) -> tuple[float, float, float]:
@@ -214,4 +215,4 @@ def scegli_vincitore(
         spiegabile = 0.0 if riga["spiegabilita"] else 1.0
         return (recall, float(riga["ritardo"]), spiegabile)
 
-    return min(idonei, key=priorita)
+    return min(chiavi, key=priorita)

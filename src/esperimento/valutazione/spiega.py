@@ -14,7 +14,7 @@ from .caricamento import _base, _config, carica_contesto
 from .dati import RILEVATORI_MATRICE
 from .esecuzione import (
     prepara_rilevatore,
-    prepara_train_val,
+    prepara_train_cal,
     punteggi_test,
     soglie_punto,
 )
@@ -42,16 +42,16 @@ def carica_allarmi(
     base = _base(root)
     cfg = _config(config, base)
     modulo = _modulo_rilevatore(rilevatore)
-    train, val, contesto_val = prepara_train_val(cfg, base)
+    train, cal, contesto_cal = prepara_train_cal(cfg, base)
     contesto = carica_contesto(run, base, cfg, con_attacchi=False)
-    stato, punto = prepara_rilevatore(modulo, train, val, contesto_val, cfg)
+    stato, punto = prepara_rilevatore(modulo, train, cal, contesto_cal, cfg)
     if hasattr(modulo, "punteggi"):
         candidati = punteggi_test(
-            modulo, stato, train, val, contesto.eventi, cfg
+            modulo, stato, train, cal, contesto.eventi, cfg
         )
         allarmi = filtra_candidati(candidati, soglie_punto(punto))
     else:
-        allarmi = modulo.rileva(train, val, contesto.eventi, cfg)
+        allarmi = modulo.rileva(train, cal, contesto.eventi, cfg)
     return spiegazione.ordina_allarmi(allarmi), contesto.eventi
 
 
@@ -158,7 +158,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="python3 -m src.comandi.spiega",
         description="Spiega un singolo allarme di una run (senza esportare tutti gli allarmi).",
     )
-    parser.add_argument("--run", required=True, help="run caricata (es. test1, challenge)")
+    parser.add_argument(
+        "--run", required=True, help="run caricata (train, cal o test)"
+    )
     parser.add_argument(
         "--rilevatore",
         required=True,

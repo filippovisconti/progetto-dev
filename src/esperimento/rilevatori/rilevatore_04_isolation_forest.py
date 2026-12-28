@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""04_isolation_forest: baseline fuori dai criteri D28 (Isolation Forest).
+"""04_isolation_forest: quarto rilevatore della matrice (Isolation Forest).
 
-Riferimento opaco addestrato SOLO sul traffico normale di train, senza usare
-ip/user_agent come feature. Non entra in RILEVATORI_MATRICE e non partecipa
-alla tabella D28: serve come controprova indipendente dai criteri fissati.
-La soglia si calibra sullo stesso percentile di validazione degli altri
+Modello opaco addestrato SOLO sul traffico normale di train, senza usare
+ip/user_agent come feature. Entra in RILEVATORI_MATRICE e partecipa alle
+tabelle, ai criteri e al bootstrap; la spiegazione non è trasparente.
+La soglia si calibra sullo stesso percentile di cal degli altri
 rilevatori, mai su test; il seed è una costante del modulo per il determinismo
 tra PC diversi (stesso valore storico del Tentativo B).
 """
@@ -38,7 +38,7 @@ FEATURE_ISOLATION: tuple[str, ...] = (
     "n_path_distinti",
 )
 
-# Costanti del modulo (niente config dedicata per questa baseline):
+# Costanti del modulo (niente config dedicata per questo rilevatore):
 # il seed arriva da `SEED_ISOLATION_FOREST` (default 505, valore storico del
 # Tentativo B archiviato); n_jobs=1 perché il parallelismo dipenderebbe dal
 # numero di core dell'host e romperebbe il determinismo.
@@ -120,7 +120,7 @@ def _percentile(config: dict[str, str]) -> float:
 def addestra(train: list[dict[str, Any]], config: dict[str, str]) -> dict[str, Any]:
     """Addestra Isolation Forest SOLO sulle finestre normali di train."""
     # Import lazy: sklearn non è richiesto per importare il modulo né per i
-    # test mirati sugli helper; il modello serve solo a chi esegue il baseline.
+    # test mirati sugli helper; il modello serve all'orchestrazione della valutazione.
     from sklearn.ensemble import IsolationForest
 
     seed = _seed(config)
@@ -189,16 +189,16 @@ def prepara_punteggi(
     val: list[dict[str, Any]],
     config: dict[str, str],
 ) -> tuple[list[Allarme], dict[str, Any]]:
-    """Addestra su train e genera i candidati di val per calibrare la soglia."""
+    """Addestra su train e genera i candidati di cal per calibrare la soglia."""
     if not val:
         raise ValueError(
-            "04_isolation_forest: val vuoto, impossibile calibrare la soglia"
+            "04_isolation_forest: cal vuoto, impossibile calibrare la soglia"
         )
     stato = addestra(train, config)
     candidati_val = _candidati(stato, val, config)
     if not candidati_val:
         raise ValueError(
-            "04_isolation_forest: val senza finestre, impossibile calibrare la soglia"
+            "04_isolation_forest: cal senza finestre, impossibile calibrare la soglia"
         )
     return candidati_val, stato
 
@@ -216,7 +216,7 @@ def punteggi(
     test: list[dict[str, Any]],
     config: dict[str, str],
 ) -> tuple[list[Allarme], list[Allarme]]:
-    """Candidati grezzi (non filtrati) di val e test; base per soglie e curva."""
+    """Candidati grezzi (non filtrati) di cal e test; base per soglie e curva."""
     allarmi_val, stato = prepara_punteggi(train, val, config)
     return allarmi_val, punteggi_test(stato, test, config)
 
@@ -227,7 +227,7 @@ def rileva(
     test: list[dict[str, Any]],
     config: dict[str, str],
 ) -> list[Allarme]:
-    """Baseline standalone: soglia percentile calibrata solo su val."""
+    """Rilevatore standalone: soglia percentile calibrata solo su cal."""
     percentile = _percentile(config)
     candidati_val, stato = prepara_punteggi(train, val, config)
     soglia = arrotonda_score(

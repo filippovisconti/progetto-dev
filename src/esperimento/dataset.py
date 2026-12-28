@@ -307,7 +307,7 @@ def load_events(
     root: Path | None = None,
     config: dict[str, str] | None = None,
 ) -> DatasetResult:
-    """Carica una run (train/val normali, test/challenge con attacchi già nel log).
+    """Carica una run (train/cal normali, test mista con attacchi già nel log).
 
     Il warmup dipende dal profilo nel manifest (`WARMUP_DURATION_<PROFILO>`).
     """

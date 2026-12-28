@@ -14,16 +14,19 @@ dalla radice del repository). Parametri e seed arrivano da
 `-f /mnt/locust/locustfile.py`. Si esegue tramite:
 
 ```bash
-bash scripts/01_genera_traffico.sh <run>
+bash scripts/01_genera_traffico.sh <train|cal|test>
 ```
 
-Gli utenti sono in `traffico/traffico_normale/`; seed, durata e numero di utenti
-sono gestiti dallo script.
+`train` e `cal` eseguono solo Locust; `test` avvia anche la campagna di attacco
+in modalità `completa` (D24). Gli utenti sono in `traffico/traffico_normale/`;
+seed, durata e numero di utenti sono gestiti dallo script.
 
 ### `attacchi/`
 
 Gira nel container `attacker` durante `bash scripts/02_attacchi.sh <run>`.
-`campagna.py` esegue la matrice `test1..3` o le `challenge`; `varianti.py` e i
+Nella run finale `test` `campagna.py` esegue la modalità `completa` (4 fasi con
+matrice, 24 challenge e 72 gobuster); le modalità `matrice`, `challenge` e
+`generalizzazione` restano disponibili via `ATTACK_MODE`. `varianti.py` e i
 wrapper `scripts/attacco/*.sh` sono usati dalla campagna.
 
 ```bash
@@ -38,7 +41,7 @@ python /opt/campagna/challenges.py <url> <ip> <gruppo> [challenge]
 
 Implementa i rilevatori `01_base`, `02_char_distribution` e `03_hybrid`. È una libreria senza CLI: si
 esegue indirettamente con la valutazione. Sezione di lettura consigliata:
-`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`, `rilevatore_04_isolation_forest.py` (riferimento di confronto).
+`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`, `rilevatore_04_isolation_forest.py` (quarto rilevatore della matrice, opaco).
 
 ### `valutazione/`
 
