@@ -97,13 +97,13 @@ I mancati di 03_hybrid sono concentrati in scanning-rate al livello facile; medi
 
 # Baseline
 
-Il riferimento è addestrato solo sul normale, senza registro attacchi né `ip` o `user_agent` come feature, e resta fuori dai criteri D28 e dalle tabelle principali; il report dedicato raccoglie le stesse metriche, dalla calibrazione alle challenge.
+Il riferimento è addestrato solo sul normale, senza registro attacchi né `ip` o `user_agent` come feature, è un riferimento di confronto e resta fuori dalle tabelle principali; il report raccoglie le stesse metriche, dalla calibrazione alle challenge.
 
 <!-- TABELLA: results/baseline_04.md -->
 
 # Generalizzazione
 
-La run di conferma `lunga` (18 episodi `gobuster`, famiglia fuori dalla matrice) usa gli stessi modelli e soglie del D28: addestramento solo sul normale di `train`, calibrazione su `val`, nessun ritaramento o tuning, `ip` e `user_agent` solo metadati. `03_hybrid` rileva i `gobuster` come `01_base`, mentre `02_char_distribution` non ne rileva alcuno; `03_hybrid` però supera il budget di falsi incidenti/ora, e anche nel cumulativo con `test1`–`test3` il valore resta sopra il budget, con IC sotto. Il richiamo su uno strumento nuovo è confermato, ma non la compatibilità con il budget di falsi incidenti/ora.
+La run di conferma `lunga` (18 episodi `gobuster`, famiglia fuori dalla matrice) usa gli stessi modelli e soglie: addestramento solo sul normale di `train`, calibrazione su `val`, nessun ritaramento o tuning, `ip` e `user_agent` solo metadati. `03_hybrid` rileva i `gobuster` come `01_base`, mentre `02_char_distribution` non ne rileva alcuno; `03_hybrid` però supera il budget di falsi incidenti/ora, e anche nel cumulativo con `test1`–`test3` il valore resta sopra il budget, con IC sotto. Il richiamo su uno strumento nuovo è confermato, ma non la compatibilità con il budget di falsi incidenti/ora.
 
 <!-- TABELLA: results/generalizzazione_lunga_sintesi.md -->
 
@@ -115,7 +115,7 @@ L'esperimento offline riapplica i modelli calibrati su train/val ai log di test 
 
 # Limiti
 
-Limiti: laboratorio unico e sintetico, copertura limitata ai log del proxy con corpo troncato e pochi strumenti, challenge solo lato server, configurazioni errate non rilevate. Il normale è generato da Locust e gli episodi da mutazioni deterministiche anziché attacchi reali; la variabilità del normale può produrre qualche falso incidente entro il budget. Non si simula un attaccante che conosca i modelli. 04_isolation_forest resta un confronto opaco fuori dai criteri. L'elusione offline copre solo rotazione IP e diluizione temporale, senza offuscare il payload. La generalizzazione copre una sola run con `gobuster`, non altri dizionari né attaccanti adattivi.
+Limiti: laboratorio unico e sintetico, copertura limitata ai log del proxy con corpo troncato e pochi strumenti, challenge solo lato server, configurazioni errate non rilevate. Il normale è generato da Locust e gli episodi da mutazioni deterministiche anziché attacchi reali; la variabilità del normale può produrre qualche falso incidente entro il budget. Non si simula un attaccante che conosca i modelli. 04_isolation_forest è un riferimento di confronto, non un modello trasparente né un criterio di accettazione. L'elusione offline copre solo rotazione IP e diluizione temporale, senza offuscare il payload. La generalizzazione copre una sola run con `gobuster`, non altri dizionari né attaccanti adattivi.
 
 # Riproducibilità
 

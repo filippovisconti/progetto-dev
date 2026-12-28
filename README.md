@@ -2,8 +2,7 @@
 
 Laboratorio didattico isolato con OWASP Juice Shop dietro Nginx, traffico Locust e una
 campagna di attacco dal container `attacker`. Il dataset deterministico alimenta i
-rilevatori `01_base`, `02_char_distribution` e `03_hybrid` valutati con la metrica a incidenti
-D28 e D22 come secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
+rilevatori `01_base`, `02_char_distribution` e `03_hybrid` valutati con la metrica primaria a incidenti e una secondaria. Dataset, tabelle e relazione sono rigenerabili. Risultati e
 scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 [`docs/domande_aperte.md`](docs/domande_aperte.md). Stato attuale (2026-12-25): run ufficiali v5 concluse su `train`, `val`, `test1..3` e `challenge`; tabelle, impronte, esempi, relazione compilata e PDF rigenerati dai dati v5.
 
@@ -133,7 +132,7 @@ docker run --rm --network none --platform linux/amd64 \
   python3 -m src.comandi.valuta
 ```
 
-Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
+Esegue rilevatori e valutazione sui dati in `data/`/`results/` e genera:
 
 - `results/tabella_valutazione.md` — tabella di rilevamento con le soglie adottate, falsi incidenti, budget, recall e ritardo;
 - `results/tabella_precisione.md` — tabella di precisione e falsi allarmi;
@@ -146,7 +145,7 @@ Esegue rilevatori e valutazione D28/D22 sui dati in `data/`/`results/` e genera:
 - `results/confronto_punti_operativi.pdf` — grafico vettoriale;
 - `results/allarmi_esempi.md` — esempi spiegati degli allarmi.
 
-Le metriche primarie sono a incidenti (D28); D22 è secondaria. Nella tabella,
+La metrica primaria è a incidenti; quella secondaria è di supporto. Nella tabella,
 `falsi allarmi/1000 richieste normali` conta solo gli allarmi su richieste normali,
 `precision allarmi` è il rapporto tra allarmi non falsi e allarmi totali, e l'intervallo
 tra falsi incidenti è espresso come «un falso incidente ogni N minuti» (`nessuno` se
@@ -187,7 +186,7 @@ componente (`payload`, `rate`, `progressione`, `enumerazione`), riusando soglie 
 modelli calibrati solo su train/val. Il payload per-richiesta non è aggirato da IP
 o tempo: l'offuscamento resta un limite dichiarato nel report.
 
-### 5c. Baseline 04 (fuori criteri D28)
+### 5c. Baseline 04 (riferimento di confronto)
 
 ```bash
 python3 -m src.comandi.valuta_baseline
