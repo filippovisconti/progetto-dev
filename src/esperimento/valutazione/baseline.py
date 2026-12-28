@@ -1,8 +1,9 @@
-"""Valutazione separata del riferimento `04_isolation_forest` (fuori criteri D28).
+"""Valutazione separata del riferimento `04_isolation_forest`.
 
-Non entra in `RILEVATORI_MATRICE`, nei criteri né nelle tabelle principali: usa
-gli stessi train/val, la stessa calibrazione su validazione e le stesse metriche
-D28, scrivendo un report dedicato `results/baseline_04.md`.
+È un riferimento di confronto: non entra in `RILEVATORI_MATRICE`, nei criteri né
+nelle tabelle principali. Usa gli stessi train/val, la stessa calibrazione su
+validazione e le stesse metriche, scrivendo un report dedicato
+`results/baseline_04.md`.
 """
 from __future__ import annotations
 
@@ -41,15 +42,18 @@ NOME_RILEVATORE = modulo.NOME_RILEVATORE
 
 
 def valuta_baseline(cfg: dict[str, str], base: Path) -> dict[str, Any]:
-    """Addestra/calibra 04 su train/val e valuta test e challenge con metrica D28."""
+    """Addestra/calibra 04 su train/val e valuta test e challenge come riferimento."""
     train_events, val_events, val_context = prepara_train_val(cfg, base)
     stato, punto = prepara_rilevatore(
         modulo, train_events, val_events, val_context, cfg
     )
+    challenge_runs = (
+        lista_run(cfg, "RUNS_CHALLENGE") if "RUNS_CHALLENGE" in cfg else []
+    )
     metriche: dict[str, list[dict[str, Any]]] = {}
     for chiave, runs in (
         ("test", lista_run(cfg, "RUNS_TEST")),
-        ("challenge", lista_run(cfg, "RUNS_CHALLENGE")),
+        ("challenge", challenge_runs),
     ):
         righe = []
         for run in runs:
@@ -60,10 +64,13 @@ def valuta_baseline(cfg: dict[str, str], base: Path) -> dict[str, Any]:
             allarmi = filtra_candidati(candidati, soglie_punto(punto))
             righe.append(valuta_run(allarmi, contesto, cfg))
         metriche[chiave] = righe
+    metriche_challenge = (
+        aggrega_run(metriche["challenge"], cfg) if metriche["challenge"] else None
+    )
     return {
         "punto": punto,
         "metriche_test": aggrega_run(metriche["test"], cfg),
-        "metriche_challenge": aggrega_run(metriche["challenge"], cfg),
+        "metriche_challenge": metriche_challenge,
     }
 
 
@@ -118,7 +125,7 @@ def scrivi_report_baseline(
             _cella_recall(test),
             _cella_ritardi(test),
         ]],
-        "Riferimento 04_isolation_forest fuori criteri D28 sul test.",
+        "Riferimento 04_isolation_forest sul test.",
     )
 
     allarmi = int(test["allarmi"])
@@ -157,21 +164,38 @@ def scrivi_report_baseline(
         "Precisione e falsi allarmi del riferimento 04_isolation_forest sul test.",
     )
 
-    categorie = sorted(challenge["recall_categoria"])
-    righe_challenge = [
-        f"| categoria OWASP | {NOME_RILEVATORE} |",
-        "| --- | --- |",
-    ]
-    for categoria in categorie:
+    sezione_challenge: list[str] = []
+    testo_challenge = ""
+    if challenge is not None:
+        categorie = sorted(challenge["recall_categoria"])
+        righe_challenge = [
+            f"| categoria OWASP | {NOME_RILEVATORE} |",
+            "| --- | --- |",
+        ]
+        for categoria in categorie:
+            righe_challenge.append(
+                f"| {categoria} | {_cella_challenge_categoria(challenge, categoria)} |"
+            )
         righe_challenge.append(
-            f"| {categoria} | {_cella_challenge_categoria(challenge, categoria)} |"
+            f"| *tutti* | {_cella_challenge_totale(challenge)} |"
         )
-    righe_challenge.append(
-        f"| *tutti* | {_cella_challenge_totale(challenge)} |"
-    )
+        coperte = [
+            c for c in categorie if challenge["recall_categoria"].get(c, 0.0) > 0.0
+        ]
+        testo_challenge = (
+            f"Sulle challenge recall "
+            f"{formatta_metrica(float(challenge['recall_episodio']))} "
+            f"({challenge['episodi_non_rilevati']}/{challenge['episodi_totali']} "
+            f"mancati), categorie coperte: {', '.join(coperte) or 'nessuna'}. "
+        )
+        sezione_challenge = [
+            "\n".join(righe_challenge),
+            "",
+            "Table: Recall del riferimento 04_isolation_forest per categoria OWASP.",
+            "",
+        ]
 
     esito_budget = "rispetta" if compatibile else "supera"
-    coperte = [c for c in categorie if challenge["recall_categoria"].get(c, 0.0) > 0.0]
     testo = (
         f"Addestrato solo sul normale di train e calibrato su validazione come il "
         f"nucleo, {NOME_RILEVATORE} {esito_budget} il budget di falsi incidenti/ora "
@@ -179,19 +203,17 @@ def scrivi_report_baseline(
         f"recall {formatta_metrica(float(test['recall_episodio']))} "
         f"({test['episodi_non_rilevati']}/{test['episodi_totali']} mancati), "
         f"ritardo medio {formatta_metrica(float(test['ritardo_medio']))} s. "
-        f"Sulle challenge recall {formatta_metrica(float(challenge['recall_episodio']))} "
-        f"({challenge['episodi_non_rilevati']}/{challenge['episodi_totali']} mancati), "
-        f"categorie coperte: {', '.join(coperte) or 'nessuna'}. Resta fuori dai "
-        f"criteri D28 e dalle tabelle principali come paragone opaco."
+        f"{testo_challenge}Resta fuori dalle tabelle principali come riferimento "
+        f"di confronto."
     )
 
     contenuto = "\n".join(
         [
-            "## Riferimento 04_isolation_forest (fuori criteri D28)",
+            "## Riferimento 04_isolation_forest",
             "",
             (
                 "Addestramento solo sul normale di `train`, senza registro attacchi e "
-                "senza `ip`/`user_agent` come feature; calibrazione e metriche D28 identiche."
+                "senza `ip`/`user_agent` come feature; stesse metriche di confronto."
             ),
             "",
             "\n".join(tabella_rilevamento),
@@ -202,10 +224,7 @@ def scrivi_report_baseline(
             "",
             "Table: Recall del riferimento 04_isolation_forest per difficoltà sui test.",
             "",
-            "\n".join(righe_challenge),
-            "",
-            "Table: Recall del riferimento 04_isolation_forest per categoria OWASP.",
-            "",
+            *sezione_challenge,
             testo,
             "",
         ]

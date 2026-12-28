@@ -10,7 +10,7 @@ from src.admin.formattazione import formatta_metrica, formatta_probabilita
 from .caricamento import _base
 from .compatibilita import scegli_vincitore
 from .dati import ORDINE_DIFFICOLTA, RILEVATORI_MATRICE
-from .grafici import NOME_FILE_CONFRONTO
+from .grafici import NOME_FILE_CONFRONTO, _serie_metriche
 
 
 def _formatta_soglie(punto: dict[str, Any]) -> str:
@@ -519,6 +519,21 @@ def scrivi_bootstrap_appaiato(
     return percorso
 
 
+def _didascalia_figura(risultati: dict[str, Any]) -> str:
+    """Alt-text della figura coerente con i rilevatori effettivamente disegnati."""
+    metriche_baseline = (risultati.get("baseline") or {}).get("metriche_test")
+    _, nomi = _serie_metriche(risultati, metriche_baseline)
+    elenco = (
+        f"{', '.join(nomi[:-1])} e {nomi[-1]}" if len(nomi) > 1 else nomi[0]
+    )
+    return (
+        "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
+        f"rilevatori {elenco}; in basso i falsi incidenti/ora (totali) con la "
+        "linea verticale del budget e i mancati rilevamenti per difficoltà]"
+        f"(results/{NOME_FILE_CONFRONTO}){{width=100%}}"
+    )
+
+
 def scrivi_tabelle_confronto(
     risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
 ) -> tuple[Path, Path, Path, Path]:
@@ -692,12 +707,7 @@ def scrivi_tabelle_confronto(
             r"\smallskip",
             "```",
             "",
-            (
-                "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
-                "tre rilevatori; in basso i falsi incidenti/ora (totali) con la linea verticale "
-                "del budget e i mancati rilevamenti per difficoltà]"
-                f"(results/{NOME_FILE_CONFRONTO}){{width=100%}}"
-            ),
+            _didascalia_figura(risultati),
             "",
             "```{=latex}",
             r"\smallskip",

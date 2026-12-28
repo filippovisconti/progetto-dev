@@ -245,6 +245,10 @@ def esegui_valutazione(
         risultati["metriche_test"][nome] = metriche_test
         risultati["metriche_challenge"][nome] = metriche_challenge
 
+    # Import locale: baseline importa funzioni da questo modulo (evita ciclo).
+    from .baseline import esegui_valutazione_baseline
+
+    risultati["baseline"] = esegui_valutazione_baseline(cfg, base)
     episodi_appaiati = _episodi_appaiati(risultati["metriche_test"])
     risultati["episodi_appaiati"] = episodi_appaiati
     bootstrap_hard = bootstrap_appaiato(episodi_appaiati, cfg, "hard")
@@ -286,7 +290,12 @@ def main() -> int:
     config = load_config(base / "config" / "config.env")
     risultati = esegui_valutazione(config, base)
     risultati["figura_confronto"] = str(
-        disegna_confronto_punti_operativi(risultati, config, base)
+        disegna_confronto_punti_operativi(
+            risultati,
+            config,
+            base,
+            metriche_baseline=risultati["baseline"]["metriche_test"],
+        )
     )
     stampa_criteri(risultati)
     print(risultati["tabella_valutazione"])

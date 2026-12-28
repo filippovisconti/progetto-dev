@@ -1614,8 +1614,9 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("Table: Confronto", testo_figura)
         self.assertIn(
             "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
-            "tre rilevatori; in basso i falsi incidenti/ora (totali) con la linea verticale "
-            "del budget e i mancati rilevamenti per difficoltà]"
+            "rilevatori 01_base, 02_char_distribution, 03_hybrid e "
+            "04_isolation_forest; in basso i falsi incidenti/ora (totali) con la "
+            "linea verticale del budget e i mancati rilevamenti per difficoltà]"
             "(results/confronto_punti_operativi.pdf){width=100%}",
             testo_figura,
         )

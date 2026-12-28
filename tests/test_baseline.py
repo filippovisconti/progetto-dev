@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Controlli sul report separato del baseline 04_isolation_forest (fuori D28)."""
+"""Controlli sul report separato del riferimento 04_isolation_forest."""
 from __future__ import annotations
 
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from src.esperimento.valutazione import baseline
 from src.esperimento.valutazione.dati import RILEVATORI_MATRICE
@@ -97,6 +98,48 @@ class BaselineReportTest(unittest.TestCase):
         self.assertIn("A05:2025 Injection", testo)
         self.assertIn(r"IC 95\%", testo)
         self.assertIn("Recall del riferimento 04_isolation_forest per difficoltà", testo)
+        self.assertNotIn("D28", testo)
+        self.assertNotIn("opaco", testo)
+
+    def test_report_senza_challenge_omette_sezione(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            percorso = baseline.scrivi_report_baseline(
+                {
+                    "punto": self.punto,
+                    "metriche_test": _metriche_test(0.27),
+                    "metriche_challenge": None,
+                },
+                self.config,
+                Path(tmp),
+            )
+            testo = percorso.read_text(encoding="utf-8")
+        self.assertIn(r"Riferimento 04\_isolation\_forest sul test.", testo)
+        self.assertNotIn("categoria OWASP", testo)
+        self.assertNotIn("Sulle challenge", testo)
+
+    def test_valuta_baseline_senza_challenge(self) -> None:
+        metriche_test = _metriche_test(0.27)
+        cfg = {"RESULTS_DIR": "results"}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(baseline, "prepara_train_val", return_value=([], [], None)),
+            mock.patch.object(
+                baseline, "prepara_rilevatore", return_value=(None, self.punto)
+            ),
+            mock.patch.object(baseline, "lista_run", return_value=["test1"]) as lista,
+            mock.patch.object(baseline, "carica_contesto", return_value=mock.Mock()),
+            mock.patch.object(baseline, "punteggi_test", return_value=[]),
+            mock.patch.object(baseline, "filtra_candidati", return_value=[]),
+            mock.patch.object(baseline, "valuta_run", return_value={"run": "test1"}),
+            mock.patch.object(
+                baseline, "aggrega_run", return_value=metriche_test
+            ) as aggrega,
+        ):
+            risultati = baseline.valuta_baseline(cfg, Path(tmp))
+        self.assertEqual(risultati["metriche_test"], metriche_test)
+        self.assertIsNone(risultati["metriche_challenge"])
+        lista.assert_called_once_with(cfg, "RUNS_TEST")
+        aggrega.assert_called_once()
 
     def test_report_supera_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

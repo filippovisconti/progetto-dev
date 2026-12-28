@@ -9,11 +9,26 @@ from .caricamento import _base
 from .dati import ORDINE_DIFFICOLTA, RILEVATORI_MATRICE
 
 NOME_FILE_CONFRONTO = "confronto_punti_operativi.pdf"
+NOME_BASELINE = "04_isolation_forest"
+TRATTEGGIO_BASELINE = "///"
 COLORI = {
     "01_base": "#8C8C8C",
     "02_char_distribution": "#2F6F9F",
     "03_hybrid": "#E07A3F",
+    NOME_BASELINE: "#7E57C2",
 }
+
+
+def _serie_metriche(
+    risultati: dict[str, Any], metriche_baseline: dict[str, Any] | None
+) -> tuple[dict[str, Any], list[str]]:
+    """Unisce le metriche dei rilevatori attivi al baseline opzionale."""
+    metriche = dict(risultati["metriche_test"])
+    nomi = [nome for nome, _modulo, _ in RILEVATORI_MATRICE]
+    if metriche_baseline is not None:
+        metriche[NOME_BASELINE] = metriche_baseline
+        nomi.append(NOME_BASELINE)
+    return metriche, nomi
 
 
 def _percentuale(valore: float) -> str:
@@ -25,9 +40,16 @@ def _tasso(valore: float) -> str:
 
 
 def disegna_confronto_punti_operativi(
-    risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
+    risultati: dict[str, Any],
+    config: dict[str, str],
+    root: Path | None = None,
+    metriche_baseline: dict[str, Any] | None = None,
 ) -> Path:
-    """Disegna recall, falsi incidenti/ora e mancati rilevamenti al punto operativo."""
+    """Disegna recall, falsi incidenti/ora e mancati rilevamenti al punto operativo.
+
+    Se `metriche_baseline` è fornito aggiunge `04_isolation_forest` come quarto
+    rilevatore nel confronto; i chiamanti senza baseline restano invariati.
+    """
     import matplotlib
 
     matplotlib.use("Agg")
@@ -40,10 +62,10 @@ def disegna_confronto_punti_operativi(
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
     percorso = cartella / NOME_FILE_CONFRONTO
-    metriche = risultati["metriche_test"]
+    metriche, nomi = _serie_metriche(risultati, metriche_baseline)
+    con_baseline = NOME_BASELINE in nomi
     budget = float(config["MAX_FALSE_INCIDENTS_PER_HOUR"])
     etichetta_budget = f"{budget:g}".replace(".", ",")
-    nomi = [nome for nome, _modulo, _ in RILEVATORI_MATRICE]
 
     with plt.rc_context(
         {
@@ -69,7 +91,7 @@ def disegna_confronto_punti_operativi(
             "ps.fonttype": 42,
         }
     ):
-        figura = plt.figure(figsize=(7.2, 7.8))
+        figura = plt.figure(figsize=(7.2, 7.9 if con_baseline else 7.8))
         griglia = GridSpec(
             2,
             2,
@@ -96,10 +118,12 @@ def disegna_confronto_punti_operativi(
                 color="#6B7280",
             )
 
-        larghezza = 0.24
+        altezza_baseline = 0.78 if con_baseline else 0.72
+        larghezza = altezza_baseline / len(nomi)
+        centro = (len(nomi) - 1) / 2
         for indice, nome in enumerate(nomi):
             ascisse = [
-                posizione + (indice - 1) * larghezza
+                posizione + (indice - centro) * larghezza
                 for posizione in range(len(ORDINE_DIFFICOLTA))
             ]
             valori = [
@@ -113,6 +137,7 @@ def disegna_confronto_punti_operativi(
                 color=COLORI[nome],
                 edgecolor="white",
                 linewidth=1.2,
+                hatch=TRATTEGGIO_BASELINE if nome == NOME_BASELINE else None,
                 zorder=3,
             )
             for x, valore in zip(ascisse, valori):
@@ -169,19 +194,21 @@ def disegna_confronto_punti_operativi(
                 zip(nomi, valori, etichette)
             ):
                 colore = COLORI[nome]
+                baseline = nome == NOME_BASELINE
                 asse.hlines(
                     posizione,
                     0.0,
                     valore,
                     color=colore,
                     linewidth=2.6,
+                    linestyles="dashed" if baseline else "solid",
                     zorder=2,
                 )
                 asse.plot(
                     valore,
                     posizione,
-                    marker="o",
-                    markersize=8.0,
+                    marker="D" if baseline else "o",
+                    markersize=7.2 if baseline else 8.0,
                     markerfacecolor=colore,
                     markeredgecolor="white",
                     markeredgewidth=1.4,
@@ -267,7 +294,7 @@ def disegna_confronto_punti_operativi(
         )
         for indice, nome in enumerate(nomi):
             ascisse = [
-                posizione + (indice - 1) * larghezza
+                posizione + (indice - centro) * larghezza
                 for posizione in range(len(ORDINE_DIFFICOLTA))
             ]
             valori_mancati = [
@@ -281,6 +308,7 @@ def disegna_confronto_punti_operativi(
                 color=COLORI[nome],
                 edgecolor="white",
                 linewidth=1.2,
+                hatch=TRATTEGGIO_BASELINE if nome == NOME_BASELINE else None,
                 zorder=3,
             )
             for x, valore in zip(ascisse, valori_mancati):
@@ -325,6 +353,7 @@ def disegna_confronto_punti_operativi(
             Patch(
                 facecolor=COLORI[nome],
                 edgecolor="white",
+                hatch=TRATTEGGIO_BASELINE if nome == NOME_BASELINE else None,
                 label=nome,
             )
             for nome in nomi
@@ -332,7 +361,7 @@ def disegna_confronto_punti_operativi(
         figura.legend(
             handles=maniglie,
             loc="upper center",
-            ncol=3,
+            ncol=2 if con_baseline else 3,
             bbox_to_anchor=(0.5, 1.0),
             frameon=True,
             fancybox=True,
@@ -349,7 +378,7 @@ def disegna_confronto_punti_operativi(
             left=0.12,
             right=0.99,
             bottom=0.18,
-            top=0.89,
+            top=0.87 if con_baseline else 0.89,
             hspace=0.58,
             wspace=0.26,
         )
