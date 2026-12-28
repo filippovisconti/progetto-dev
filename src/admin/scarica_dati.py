@@ -33,13 +33,13 @@ def distribuzione_attesa(config: dict[str, str]) -> tuple[set[str], set[str]]:
     """Nomi di file attesi in DATA_DIR e RESULTS_DIR secondo i pattern di config/config.env."""
     data_names: set[str] = set()
     results_names: set[str] = set()
-    for group in ("TRAIN", "VAL", "TEST", "CHALLENGE"):
-        runs = [r.strip() for r in config[f"RUNS_{group}"].split(",") if r.strip()]
+    for group in ("TRAIN", "VAL", "TEST", "CHALLENGE", "CONFERMA"):
+        runs = [r.strip() for r in config.get(f"RUNS_{group}", "").split(",") if r.strip()]
         for run in runs:
             data_names.add(config["LOG_FILE_PATTERN"].replace("<run>", run))
             results_names.add(config["MANIFEST_FILE_PATTERN"].replace("<run>", run))
             # Log di attacco e registro richieste esistono solo nelle run attaccate.
-            if group in ("TEST", "CHALLENGE"):
+            if group in ("TEST", "CHALLENGE", "CONFERMA"):
                 data_names.add(config["ATTACK_LOG_PATTERN"].replace("<run>", run))
                 data_names.add(config["REQUEST_LOG_PATTERN"].replace("<run>", run))
     return data_names, results_names

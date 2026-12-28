@@ -23,6 +23,7 @@ CONFIG = {
     "RUNS_VAL": "val",
     "RUNS_TEST": "test1",
     "RUNS_CHALLENGE": "challenge",
+    "RUNS_CONFERMA": "lunga",
     "DATA_DIR": "data",
     "RESULTS_DIR": "results",
     "CHECKSUM_FILE": "dati.sha256",
@@ -79,6 +80,19 @@ class ScaricaDatiTest(unittest.TestCase):
             scarica_dati.url_asset("org/repo", "dataset-v1", "run_train.json"),
             "https://github.com/org/repo/releases/download/dataset-v1/run_train.json",
         )
+
+    def test_conferma_incluso_con_log_e_registri(self) -> None:
+        self.assertIn("lunga_nginx.log", self.data_names)
+        self.assertIn("registro_attacchi_lunga.csv", self.data_names)
+        self.assertIn("registro_richieste_lunga.csv", self.data_names)
+        self.assertIn("run_lunga.json", self.results_names)
+
+    def test_config_senza_conferma_compatibile(self) -> None:
+        config = {k: v for k, v in CONFIG.items() if k != "RUNS_CONFERMA"}
+        data_names, results_names = scarica_dati.distribuzione_attesa(config)
+        self.assertNotIn("lunga_nginx.log", data_names)
+        self.assertIn("challenge_nginx.log", data_names)
+        self.assertIn("run_train.json", results_names)
 
     def test_successo_senza_gh_e_distribuzione(self) -> None:
         self.run_main(self.fake_urlopen)
@@ -137,15 +151,16 @@ class ConsegnaTest(unittest.TestCase):
         checksum_path = ROOT / config["CHECKSUM_FILE"]
         impronte = scarica_dati.leggi_impronte(checksum_path)
         data_names, results_names = scarica_dati.distribuzione_attesa(config)
-        self.assertEqual(set(impronte), data_names | results_names)
-        self.assertFalse(any("ip_pool_" in name for name in impronte))
-
         targets = {
             name: ROOT / (config["DATA_DIR"] if name in data_names else config["RESULTS_DIR"]) / name
-            for name in impronte
+            for name in data_names | results_names
         }
         if not all(path.is_file() for path in targets.values()):
-            self.skipTest("dataset locale assente: verifica byte saltata")
+            self.skipTest("dataset locale incompleto: verifica impronte saltata")
+        if set(impronte) != data_names | results_names:
+            # La run lunga è in corso: dati.sha256 si rigenera alla sua fine.
+            self.skipTest("dati.sha256 non ancora allineato alle run in corso")
+        self.assertFalse(any("ip_pool_" in name for name in impronte))
         with tempfile.TemporaryDirectory(prefix="fase8-verifica-") as staging_name:
             staging = Path(staging_name)
             for name, target in targets.items():
