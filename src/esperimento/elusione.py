@@ -261,7 +261,7 @@ def _formatta_report(
     test_runs: list[str],
 ) -> str:
     linee = [
-        "# Elusione offline dei rilevatori",
+        "## Elusione offline dei rilevatori",
         "",
         "Esperimento offline sui log pubblicati (nessuna nuova run Docker).",
         f"Run di test: {', '.join(test_runs)}.",
@@ -298,6 +298,10 @@ def _formatta_report(
     linee.extend(
         [
             "",
+            "## Sintesi per rilevatore e componente",
+            "",
+            _sintesi_elusione(righe),
+            "",
             "## Limite: payload e offuscamento",
             "",
             (
@@ -312,6 +316,76 @@ def _formatta_report(
         ]
     )
     return "\n".join(linee)
+
+
+def _sintesi_elusione(righe: list[dict[str, Any]]) -> str:
+    """Riassume dai numeri delle righe l'effetto di rotazione e diluizione."""
+    def recall(scenario: str, rilevatore: str, componente: str) -> float:
+        for riga in righe:
+            if (
+                riga["scenario"] == scenario
+                and riga["rilevatore"] == rilevatore
+                and riga["componente"] == componente
+            ):
+                return float(riga["metriche"]["recall_episodio"])
+        raise ValueError(f"elusione: riga mancante {scenario}/{rilevatore}/{componente}")
+
+    def falsi_ora(scenario: str, rilevatore: str) -> float:
+        for riga in righe:
+            if (
+                riga["scenario"] == scenario
+                and riga["rilevatore"] == rilevatore
+                and riga["componente"] in ("-", "payload")
+            ):
+                return float(riga["metriche"]["falsi_incidenti_ora"])
+        raise ValueError(f"elusione: riga complessiva mancante {scenario}/{rilevatore}")
+
+    componenti = ("payload", "rate", "progressione", "enumerazione")
+    base03 = recall("baseline", "03_hybrid", "-")
+    rot03 = recall("rotazione_ip", "03_hybrid", "-")
+    dil03 = recall("diluizione_temporale", "03_hybrid", "-")
+
+    def descrivi_rilevatore(nome: str, componente: str) -> str:
+        valori = [
+            recall(scenario, nome, componente)
+            for scenario in ("baseline", "rotazione_ip", "diluizione_temporale")
+        ]
+        # Controllo esplicito: se i tre scenari coincidono si dichiara
+        # l'invarianza, altrimenti il report riporta i valori reali.
+        if valori[0] == valori[1] == valori[2]:
+            return f"{nome} resta {valori[0]:.2f} in tutti gli scenari"
+        return (
+            f"{nome} varia: {valori[0]:.2f} (baseline) → "
+            f"{valori[1]:.2f} (rotazione IP) / "
+            f"{valori[2]:.2f} (diluizione)"
+        )
+
+    frase_01 = descrivi_rilevatore("01_base", "-")
+    frase_02 = descrivi_rilevatore("02_char_distribution", "payload")
+    parti = [
+        (
+            f"03_hybrid: recall {base03:.2f} → {rot03:.2f} (rotazione IP) / "
+            f"{dil03:.2f} (diluizione); falsi incidenti/ora "
+            f"{falsi_ora('baseline', '03_hybrid'):.2f} → "
+            f"{falsi_ora('rotazione_ip', '03_hybrid'):.2f} / "
+            f"{falsi_ora('diluizione_temporale', '03_hybrid'):.2f}."
+        ),
+        (
+            "Componenti di 03_hybrid (baseline/rotazione/diluizione): "
+            + "; ".join(
+                f"{comp} {recall('baseline', '03_hybrid', comp):.2f}/"
+                f"{recall('rotazione_ip', '03_hybrid', comp):.2f}/"
+                f"{recall('diluizione_temporale', '03_hybrid', comp):.2f}"
+                for comp in componenti
+            )
+            + "."
+        ),
+        (
+            f"{frase_01}; {frase_02}: il payload per-richiesta non dipende "
+            "da IP né tempo."
+        ),
+    ]
+    return "\n\n".join(parti)
 
 
 def esegui_elusione(

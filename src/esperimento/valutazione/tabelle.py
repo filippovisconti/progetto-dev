@@ -263,13 +263,32 @@ def _righe_bootstrap(bootstrap: dict[str, Any]) -> list[str]:
     return righe
 
 
+def _escape_latex(testo: str) -> str:
+    """Esegue i caratteri speciali LaTeX in celle e didascalie testuali."""
+    sostituzioni = {
+        "\\": r"\textbackslash{}",
+        "&": r"\&",
+        "%": r"\%",
+        "$": r"\$",
+        "#": r"\#",
+        "_": r"\_",
+        "{": r"\{",
+        "}": r"\}",
+        "~": r"\textasciitilde{}",
+        "^": r"\textasciicircum{}",
+    }
+    return "".join(sostituzioni.get(carattere, carattere) for carattere in testo)
+
+
 def _cella_latex(testo: str) -> str:
-    """Converte gli apici inversi Markdown in monospace LaTeX."""
+    """Converte gli apici inversi Markdown in monospace LaTeX e protegge i simboli."""
     parti = testo.split("`")
     if len(parti) % 2 == 0:
-        return testo
+        return _escape_latex(testo)
     return "".join(
-        rf"\texttt{{{parte}}}" if indice % 2 else parte
+        rf"\texttt{{{_escape_latex(parte)}}}"
+        if indice % 2
+        else _escape_latex(parte)
         for indice, parte in enumerate(parti)
     )
 
@@ -287,7 +306,7 @@ def _tabella_latex(
         "```{=latex}",
         r"\par\smallskip",
         r"\noindent",
-        rf"\captionof{{table}}{{{didascalia}}}",
+        rf"\captionof{{table}}{{{_cella_latex(didascalia)}}}",
         r"\par\smallskip",
         rf"\begin{{tabulary}}{{\linewidth}}{{{colonne}}}",
         r"\toprule",
