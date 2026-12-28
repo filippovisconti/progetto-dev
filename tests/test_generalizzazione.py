@@ -329,6 +329,15 @@ class TestValutaGeneralizzazione(unittest.TestCase):
         self.assertIn(r"IC 95\%", testo)
         self.assertIn("(1/2)", testo)
         self.assertIn("ore esposte (manifest)", testo)
+        sintesi = (
+            Path(risultati["report"])
+            .with_name("generalizzazione_lunga_sintesi.md")
+            .read_text(encoding="utf-8")
+        )
+        self.assertIn("esposizione aggiuntiva 2.00 ore", sintesi)
+        self.assertIn("(1/2)", sintesi)
+        self.assertIn(r"IC 95\%", sintesi)
+        self.assertNotIn("soglie adottate", sintesi)
         for metadato in ("10.55.2.10", "10.55.1.1", "cyberai-attack"):
             self.assertNotIn(metadato, testo)
 
@@ -340,9 +349,20 @@ class TestValutaGeneralizzazione(unittest.TestCase):
             self.addCleanup(p.stop)
         primo = gen.esegui_valutazione_generalizzazione(self.config, self.root)
         testo_primo = Path(primo["report"]).read_text(encoding="utf-8")
+        sintesi_primo = (
+            Path(primo["report"])
+            .with_name("generalizzazione_lunga_sintesi.md")
+            .read_text(encoding="utf-8")
+        )
         secondo = gen.esegui_valutazione_generalizzazione(self.config, self.root)
         testo_secondo = Path(secondo["report"]).read_text(encoding="utf-8")
+        sintesi_secondo = (
+            Path(secondo["report"])
+            .with_name("generalizzazione_lunga_sintesi.md")
+            .read_text(encoding="utf-8")
+        )
         self.assertEqual(testo_primo, testo_secondo)
+        self.assertEqual(sintesi_primo, sintesi_secondo)
         self.assertEqual(primo["rilevatori"], secondo["rilevatori"])
 
 

@@ -119,7 +119,8 @@ python3 -m src.comandi.valuta_generalizzazione
 
 Scrive `results/generalizzazione_<run>.md` (run da `RUNS_CONFERMA`, es. `lunga`) con
 esposizione, falsi incidenti, precisione, recall `gobuster` e confronto cumulativo con
-`RUNS_TEST`.
+`RUNS_TEST`; `results/generalizzazione_<run>_sintesi.md` ne estrae le colonne usate
+dalla relazione.
 
 Il comando richiede `matplotlib` (in `requirements.txt`). Se sull'host non è installato,
 eseguirlo nel container di valutazione:

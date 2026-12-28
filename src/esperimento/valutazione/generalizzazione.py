@@ -306,6 +306,43 @@ def scrivi_report_generalizzazione(
     ])
     percorso = cartella / f"generalizzazione_{run}.md"
     percorso.write_text(contenuto, encoding="utf-8")
+    # Sintesi per la relazione: solo le colonne richieste, per restare nel limite di parole.
+    ore_cumulative = formatta_metrica(
+        float(next(iter(risultati["rilevatori"].values()))["metriche_cumulative"]["ore"])
+    )
+    tabella_sintesi_lunga = _tabella_latex(
+        [
+            "rilevatore",
+            f"falsi incidenti/ora [IC {livello}]",
+            f"recall gobuster (rilevati/totale) [IC {livello}]",
+            "rispetta budget",
+        ],
+        [[riga[0], riga[3], riga[4], riga[6]] for riga in righe_rilevamento],
+        (
+            f"Run di conferma `{run}` (modelli e soglie congelati; "
+            f"esposizione aggiuntiva {formatta_metrica(float(risultati['esposizione_ore']))} ore)."
+        ),
+    )
+    tabella_sintesi_cumulativa = _tabella_latex(
+        [
+            "rilevatore",
+            f"falsi incidenti/ora [IC {livello}]",
+            f"recall episodi (mancati/totale) [IC {livello}]",
+        ],
+        [[riga[0], riga[2], riga[4]] for riga in righe_cumulative],
+        (
+            f"Cumulativo {run_test} + `{run}` ({ore_cumulative} ore esposte; "
+            "stesse soglie, IC aggiornati)."
+        ),
+    )
+    contenuto_sintesi = "\n".join([
+        "\n".join(tabella_sintesi_lunga),
+        "",
+        "\n".join(tabella_sintesi_cumulativa),
+        "",
+    ])
+    percorso_sintesi = cartella / f"generalizzazione_{run}_sintesi.md"
+    percorso_sintesi.write_text(contenuto_sintesi, encoding="utf-8")
     return percorso
 
 
