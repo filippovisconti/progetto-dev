@@ -43,7 +43,7 @@ L'addestramento caratterizza il normale, la validazione fissa le soglie e il tes
 - **tasso**: confronto tra richieste di un IP in un minuto e il suo valore abituale, persistente in due finestre su tre;
 - **enumerazione**: percorsi con numero finale sotto lo stesso schema (ad esempio `/rest/basket/{n}`), con identificativi distinti e schemi mai visti, per IDOR e scansione.
 
-Ogni segnale ha una soglia calibrata sulla validazione e il budget di falsi incidenti è diviso equamente. Un allarme scatta oltre soglia: il payload segnala richieste singole, gli altri finestre per IP.
+Ogni segnale ha una soglia calibrata sulla validazione e il budget di falsi incidenti è diviso equamente. Un allarme scatta oltre soglia: il payload segnala richieste singole, gli altri finestre per IP. Quando la soglia calibrata è pari a zero, come può accadere per la progressione, l'allarme scatta al primo valore strettamente positivo.
 
 # Valutazione
 
@@ -51,7 +51,7 @@ Ogni segnale ha una soglia calibrata sulla validazione e il budget di falsi inci
 
 La valutazione misura il riconoscimento degli attacchi con rumore gestibile e il vantaggio di 03_hybrid sui casi difficili senza peggiorare i facili. Richiesta, finestra di un minuto per IP, allarme e incidente di allarmi ravvicinati secondo `INCIDENT_GAP_SEC` sono i concetti di base. Un allarme o incidente è vero se intercetta una richiesta d'attacco; un episodio è rilevato se un allarme ne copre una; i falsi allarmi si contano solo su richieste normali.
 
-La misura principale è il `recall per episodio`, quota di episodi rilevati a budget concordato di falsi incidenti/ora normali; il budget principale di un falso incidente per ora e quello secondario di un falso allarme per ora sono scelte arbitrarie stabilite all'inizio del progetto, non ottimizzate sui dati. Le secondarie sono falsi incidenti/ora con intervallo medio tra incidenti, falsi allarmi per mille richieste normali, precisioni (quota di non falsi su incidenti o allarmi) e falsi allarmi/ora. Il ritardo medio misura sui rilevati i secondi tra inizio e primo allarme (fine finestra per i modelli a finestra).
+La misura principale è il `recall per episodio`, quota di episodi rilevati a budget concordato di falsi incidenti/ora normali; il budget principale di un falso incidente per ora e quello secondario di un falso allarme per ora sono scelte arbitrarie stabilite all'inizio del progetto, non ottimizzate sui dati. Le secondarie sono falsi incidenti/ora con intervallo medio tra incidenti, falsi allarmi per mille richieste normali, precisioni (quota di non falsi su incidenti o allarmi) e falsi allarmi/ora. Il ritardo medio misura sui rilevati i secondi tra inizio e primo allarme (fine finestra per i modelli a finestra). Il recall complessivo è una micro-media sugli episodi (rilevati diviso totale, senza pesare di più run o categorie); la media macro tratta i tre livelli di difficoltà allo stesso modo. I componenti a finestra emettono un allarme per finestra e IP e coprono un episodio se la finestra contiene una sua richiesta; il payload opera per richiesta con matching sul `request_id`.
 
 Nella prima tabella i modelli sono 1, 2, 3: riporta le soglie adottate (valore calibrato su validazione, quattro soglie per 03_hybrid, regola fissa per 01_base), ore esposte, falsi incidenti/ora sul test con IC, lettura `1 ogni N min` e conteggio assoluto, valore di validazione e compatibilità con il budget, recall con IC e mancati/totale, e ritardo in secondi come media, mediana e p95. Recall alti, falsi incidenti e ritardo bassi sono migliori.
 
@@ -61,7 +61,7 @@ La seconda tabella riporta, per gli stessi modelli, precisioni, falsi allarmi/10
 
 <!-- TABELLA: results/tabella_precisione.md -->
 
-01_base supera il budget e manca molti episodi; 02_char_distribution e 03_hybrid lo rispettano. Il primo copre injection e autenticazione ma non accesso/IDOR né scanning; il secondo recupera accesso/IDOR, scanning e abuso di tasso, mantiene injection e autenticazione e soddisfa i criteri.
+01_base supera il budget e manca molti episodi; 02_char_distribution e 03_hybrid lo rispettano. 01_base riconosce una parte di injection e scanning ma non accesso/IDOR né autenticazione; 02_char_distribution copre injection e autenticazione ma non accesso/IDOR né scanning; 03_hybrid copre tutte e quattro le famiglie, mantenendo injection e autenticazione, e soddisfa i criteri.
 
 I criteri di accettazione sono fissati prima di osservare il test e hanno funzione di promozione o bocciatura: senza regole dichiarate in anticipo, confrontare tre rilevatori su più metriche permetterebbe di scegliere a posteriori quella più favorevole a 03_hybrid. L'obiettivo non è premiare numeri alti in assoluto, ma verificare che 03_hybrid migliori i rilevatori più semplici soprattutto sui casi difficili, senza perdere terreno su quelli facili e restando dentro il budget di falsi incidenti/ora. Le righe della tabella sono condizioni tutte necessarie: in ciascuna `valore` è la differenza di recall rispetto al termine di confronto (positiva se 03_hybrid riconosce più episodi), `soglia` la differenza minima richiesta ed `esito` l'esito del confronto.
 
@@ -75,7 +75,7 @@ Il test si basa su un numero limitato di episodi: la differenza osservata è una
 
 Nella tabella `delta` è il vantaggio osservato, `IC inf` e `IC sup` delimitano l'intervallo di confidenza al livello `1 − alpha` in calce, cioè la finestra che contiene la quota centrale dei vantaggi ottenuti nei ricampionamenti; un intervallo interamente sopra zero indica un vantaggio positivo non attribuibile al caso. Il `p-value` è la quota di ricampionamenti con vantaggio non positivo (minore o uguale a zero): più è piccolo, meno il risultato è compatibile con l'assenza di vantaggio, e `<0.0001` indica che nessun ricampionamento ha prodotto un vantaggio nullo o negativo entro la precisione di visualizzazione. Nella tabella l'intervallo è tutto sopra zero e il suo estremo inferiore supera anche la soglia di accettazione, quindi il vantaggio supera il margine richiesto. Il bootstrap non sostituisce i criteri: quantifica l'incertezza attorno al risultato osservato, mentre i criteri decidono se il risultato è sufficiente. Il p-value bootstrap non è la probabilità che 03_hybrid sia il migliore: misura solo quanto spesso il ricampionamento produrrebbe un non-vantaggio.
 
-La tabella per difficoltà riporta recall sui tre livelli, media macro e falsi allarmi/ora: 03_hybrid resta elevato ovunque entro il budget, 01_base lo supera largamente, 02_char_distribution è più contenuto sui difficili.
+La tabella per difficoltà riporta recall sui tre livelli, media macro e falsi allarmi/ora: 03_hybrid resta elevato ovunque entro il budget, 01_base lo supera largamente e cala con la difficoltà, 02_char_distribution resta su valori simili nei tre livelli.
 
 <!-- TABELLA: results/confronto_difficolta.md -->
 
@@ -83,7 +83,7 @@ La tabella riporta il recall per famiglia di attacco.
 
 <!-- TABELLA: results/confronto_famiglie.md -->
 
-La tabella delle challenge riporta il recall per categoria OWASP e complessivo: 02_char_distribution e 03_hybrid coprono controllo degli accessi, injection e autenticazione; resta scoperta la categoria configurazioni errate.
+La tabella delle challenge riporta il recall per categoria OWASP e complessivo: 02_char_distribution e 03_hybrid coprono controllo degli accessi, injection e autenticazione con lo stesso richiamo complessivo, mentre 01_base resta più indietro; resta scoperta la categoria configurazioni errate.
 
 <!-- TABELLA: results/confronto_challenge.md -->
 
@@ -93,25 +93,27 @@ La figura mostra recall, falsi incidenti/ora e mancati per difficoltà.
 
 ## Mancati
 
-<!-- SEGNAPOSTO: dopo la rigenerazione, discutere i mancati per famiglia e difficoltà, incluso scanning-rate e perché il livello facile risulta peggiore. -->
+I mancati di 03_hybrid sono concentrati nella famiglia scanning-rate e cadono nel livello facile; medio e difficile non hanno mancati. La difficoltà facile usa `ffuf` sull'endpoint di ricerca già noto con parole comuni, quindi assomiglia alla navigazione normale e nessun componente supera la soglia; medio e difficile espongono percorsi e template sconosciuti o raffiche più marcate, intercettati da enumerazione e tasso. Il livello facile è il più debole perché è il più mimetico per i segnali statistici, non perché sia poco visibile a un analista.
 
 # Baseline
 
-<!-- SEGNAPOSTO: dopo la rigenerazione, inserire tabella e discussione del riferimento 04_isolation_forest, fuori dai criteri. -->
+Il riferimento è addestrato solo sul normale, senza registro attacchi e senza `ip` o `user_agent` come feature, e resta fuori dai criteri D28 e dalle tabelle principali; il report dedicato raccoglie le stesse metriche del nucleo, dalla calibrazione su validazione alle challenge.
+
+<!-- TABELLA: results/baseline_04.md -->
 
 # Generalizzazione
 
-<!-- SEGNAPOSTO: dopo la rigenerazione, inserire esito e discussione della run con lo strumento open source non usato nella progettazione. -->
+Sezione da completare dopo la conclusione della run di conferma `lunga` con `gobuster`: la campagna è in corso e i dati generalizzati non sono ancora valutati. Fino ad allora nessun risultato di generalizzazione viene riportato o stimato.
 
 # Elusione
 
-<!-- SEGNAPOSTO: dopo la rigenerazione, inserire risultati e discussione di rotazione IP e diluizione temporale. -->
+L'esperimento offline riapplica i modelli calibrati su train/val originali ai log di test modificati, senza nuove run Docker; il report seguente riporta per rilevatore e componente gli effetti di rotazione IP e diluizione temporale e il limite del payload.
+
+<!-- TABELLA: results/elusione.md -->
 
 # Limiti
 
-Limiti: laboratorio unico e sintetico, copertura limitata ai log del proxy con corpo troncato e pochi strumenti, challenge solo lato server, configurazioni errate non rilevate. Il normale è generato da Locust e gli episodi da mutazioni deterministiche anziché attacchi reali; la variabilità del normale può produrre qualche falso incidente entro il budget. Non si simula un attaccante che conosca i modelli.
-
-<!-- SEGNAPOSTO: completare i limiti dopo la rigenerazione con esito di baseline, generalizzazione ed elusione. -->
+Limiti: laboratorio unico e sintetico, copertura limitata ai log del proxy con corpo troncato e pochi strumenti, challenge solo lato server, configurazioni errate non rilevate. Il normale è generato da Locust e gli episodi da mutazioni deterministiche anziché attacchi reali; la variabilità del normale può produrre qualche falso incidente entro il budget. Non si simula un attaccante che conosca i modelli. 04_isolation_forest resta un confronto opaco fuori dai criteri. L'elusione offline copre solo rotazione IP e diluizione temporale, senza offuscare il payload né simulare un attaccante adattivo. La generalizzazione a un dizionario diverso è riportata solo dopo la run dedicata.
 
 # Riproducibilità
 

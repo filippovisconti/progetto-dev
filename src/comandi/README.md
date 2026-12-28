@@ -16,6 +16,9 @@ python3 -m src.comandi.scarica_dati
 # Esegue rilevatori e valutazione D28/D22, scrive tabelle, grafico ed esempi in results/
 python3 -m src.comandi.valuta
 
+# Valuta il baseline 04_isolation_forest fuori criteri D28 (scrive results/baseline_04.md)
+python3 -m src.comandi.valuta_baseline
+
 # Esperimento offline di elusione (rotazione IP e diluizione temporale), scrive results/elusione.md
 python3 -m src.comandi.elusione
 

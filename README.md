@@ -29,11 +29,11 @@ scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 - `src/` — package Python separato per responsabilità:
   - `src/esperimento/` — dominio scientifico: `dataset.py`, `impostazioni.py`, `spiegazione.py`, `elusione.py`, `rilevatori/` (`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`), `valutazione/`, `attacchi/`, `traffico/`;
   - `src/admin/` — supporto amministrativo e report: `formattazione.py`, `scarica_dati.py`, `compila_relazione.py`, `conteggio.py`, `sweep_parametri.py`, `strumenti/`;
-  - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `elusione.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`, `spiega.py`.
+  - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `valuta_baseline.py`, `elusione.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`, `spiega.py`.
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `04_rigenera.sh`, `lib.sh`; `scripts/attacco/` contiene `ffuf.sh`, `nikto.sh`, `sqlmap.sh`.
 - `deploy/` — `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`.
 - `config/` — `config/config.env` (infrastruttura, percorsi, consegna) e `config/config.esperimento.env` (durate, seed, traffico e campagna).
-- `tests/` — suite `unittest` (177 test definiti, skip condizionali se mancano `matplotlib` o il dataset locale).
+- `tests/` — suite `unittest` (223 test definiti, skip condizionali se mancano `matplotlib` o il dataset locale).
 - `src/esperimento/impostazioni.py` — default Python dei moduli (rilevatori, sweep, elusione, valutazione/bootstrap), sovrascrivibili da configurazione se serve.
 - Altri file di radice: `requirements.txt`, `dati.sha256`.
 
@@ -175,6 +175,16 @@ componente (`payload`, `rate`, `progressione`, `enumerazione`), riusando soglie 
 modelli calibrati solo su train/val. Il payload per-richiesta non è aggirato da IP
 o tempo: l'offuscamento resta un limite dichiarato nel report.
 
+### 5c. Baseline 04 (fuori criteri D28)
+
+```bash
+python3 -m src.comandi.valuta_baseline
+```
+
+Addestra l'Isolation Forest solo sulle finestre normali di train, lo calibra su
+validazione e lo valuta su test e challenge con le stesse metriche, scrivendo
+`results/baseline_04.md` separato da `RILEVATORI_MATRICE`, criteri e tabelle principali.
+
 ### 6. Sweep e figure opzionali
 
 Lo sweep richiede `matplotlib` (incluso in `requirements.txt`, quindi presente in
@@ -207,7 +217,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ruff check .
 ```
 
-Sono definiti 177 test; gli skip condizionali coprono librerie locali assenti o dataset
+Sono definiti 223 test; gli skip condizionali coprono librerie locali assenti o dataset
 per la verifica di integrità. `ruff` non è una dipendenza runtime.
 
 ### 8. Relazione e PDF
