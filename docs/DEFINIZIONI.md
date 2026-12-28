@@ -52,20 +52,16 @@ Fonti: Fisher (1932), *Statistical Methods for Research Workers*, Oliver & Boyd 
 Il bootstrap stima la variabilità di una statistica ricampionando con reimmissione le unità del campione. Il bootstrap appaiato ricampiona le stesse unità per tutti i metodi messi a confronto, conservando l'appaiamento tra i loro risultati; nel progetto il ricampionamento è a cluster per run: le unità sono gli episodi, raggruppati per run e ricampionati insieme perché condividono traffico e condizioni, così le differenze tra rilevatori sono valutate sugli stessi episodi. Servono almeno due run per stimare l'incertezza.
 Fonti: Efron (1979), *The Annals of Statistics* 7(1), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
 
-### Media macro (macro-average)
-Media semplice dei valori calcolati su ciascun livello di difficoltà, che dà lo stesso peso a facile, media e difficile; si contrappone alla media pesata per il numero di episodi. Nella relazione i margini su «difficile e macro» sono criteri di comportamento sui casi difficili e sulla media dei livelli.
-Fonti: Sokolova e Lapalme (2009), DOI <https://doi.org/10.1016/j.ipm.2009.03.002>; scikit-learn, metriche e parametro `average` <https://scikit-learn.org/stable/modules/model_evaluation.html>.
-
 ### Tier (livello di difficoltà)
 Ciascuno dei livelli facile, media e difficile in cui sono organizzati gli episodi e lungo cui si leggono recall, falsi incidenti e curva operativa.
 Fonti: `docs/PLAN.md` (D25); OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
 ### Criteri globali
-Insieme di condizioni di accettazione del progetto che combinano il rispetto del budget di falsi incidenti per ora con il comportamento del rilevatore sui livelli difficile e macro. Nel progetto il fallimento del budget implica il fallimento dei criteri globali anche se il recall è alto.
+Insieme di condizioni di accettazione del progetto sul comportamento del rilevatore nei livelli di difficoltà `hard`, `easy` e `medium`.
 Fonti: `docs/PLAN.md` (D28); `src/esperimento/valutazione/bootstrap.py`.
 
 ### Intervallo di confidenza bootstrap
-Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori e non sostituisce i criteri di budget.
+Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori e non sostituisce i criteri di accettazione.
 Fonti: Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
 
 ## Rilevamento e modello

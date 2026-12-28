@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620"
+  font-family="DejaVu Sans, Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+      orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569" />
+    </marker>
+  </defs>
+
+  <rect width="1100" height="620" fill="#FFFFFF" />
+
+  <!-- Reti Docker interne -->
+  <rect x="35" y="35" width="610" height="330" rx="16" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6"
+    stroke-dasharray="8 6" />
+  <text x="55" y="62" font-size="14" font-weight="700" fill="#334155">lab_net — rete Docker interna</text>
+
+  <rect x="690" y="35" width="375" height="330" rx="16" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6"
+    stroke-dasharray="8 6" />
+  <text x="710" y="62" font-size="14" font-weight="700" fill="#334155">shop_net — rete Docker interna</text>
+
+  <!-- Locust -->
+  <rect x="65" y="95" width="200" height="95" rx="10" fill="#E8F0F7" stroke="#2F6F9F" stroke-width="1.8" />
+  <text x="165" y="128" text-anchor="middle" font-size="16" font-weight="700" fill="#1E293B">Locust</text>
+  <text x="165" y="150" text-anchor="middle" font-size="12.5" fill="#334155">traffico normale</text>
+  <text x="165" y="170" text-anchor="middle" font-size="11.5" fill="#475569">30 utenti virtuali</text>
+
+  <!-- Attacker -->
+  <rect x="65" y="235" width="200" height="100" rx="10" fill="#FDF1E8" stroke="#C05621" stroke-width="1.8" />
+  <text x="165" y="266" text-anchor="middle" font-size="16" font-weight="700" fill="#1E293B">Attacker</text>
+  <text x="165" y="288" text-anchor="middle" font-size="11.5" fill="#334155">ffuf · Nikto · sqlmap</text>
+  <text x="165" y="307" text-anchor="middle" font-size="11.5" fill="#334155">gobuster · script Python</text>
+
+  <!-- Nginx -->
+  <rect x="335" y="145" width="210" height="150" rx="10" fill="#EEF2F6" stroke="#475569" stroke-width="1.8" />
+  <text x="440" y="176" text-anchor="middle" font-size="16" font-weight="700" fill="#1E293B">Nginx</text>
+  <text x="440" y="198" text-anchor="middle" font-size="12.5" fill="#334155">proxy inverso :8080</text>
+  <text x="440" y="221" text-anchor="middle" font-size="11.5" fill="#475569">log JSON su file</text>
+  <text x="440" y="239" text-anchor="middle" font-size="11.5" fill="#475569">corpo troncato</text>
+
+  <!-- Juice Shop -->
+  <rect x="735" y="145" width="285" height="150" rx="10" fill="#E8F0F7" stroke="#2F6F9F" stroke-width="1.8" />
+  <text x="877" y="176" text-anchor="middle" font-size="16" font-weight="700" fill="#1E293B">OWASP Juice Shop</text>
+  <text x="877" y="199" text-anchor="middle" font-size="12.5" fill="#334155">:3000 — applicazione bersaglio</text>
+  <text x="877" y="222" text-anchor="middle" font-size="11.5" fill="#475569">raggiungibile solo da Nginx</text>
+
+  <!-- Frecce rete -->
+  <path d="M 265 150 C 300 150 300 185 335 185" fill="none" stroke="#475569" stroke-width="1.6"
+    marker-end="url(#arrow)" />
+  <text x="299" y="142" text-anchor="middle" font-size="10" fill="#475569">HTTP :8080</text>
+
+  <path d="M 265 285 C 300 285 300 250 335 250" fill="none" stroke="#475569" stroke-width="1.6"
+    marker-end="url(#arrow)" />
+  <text x="299" y="302" text-anchor="middle" font-size="10" fill="#475569">HTTP :8080</text>
+
+  <path d="M 545 205 L 735 205" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)" />
+  <text x="600" y="196" text-anchor="middle" font-size="10.5" fill="#475569">proxy :3000</text>
+
+  <!-- Raccolta dati -->
+  <path d="M 440 295 C 420 375 310 395 255 455" fill="none" stroke="#475569" stroke-width="1.6"
+    marker-end="url(#arrow)" />
+  <text x="312" y="378" text-anchor="middle" font-size="10.5" fill="#475569">access.jsonl</text>
+
+  <path d="M 165 335 C 165 380 155 420 150 455" fill="none" stroke="#475569" stroke-width="1.6"
+    marker-end="url(#arrow)" />
+  <text x="194" y="397" text-anchor="middle" font-size="10.5" fill="#475569">registri</text>
+
+  <!-- Dati della run -->
+  <rect x="65" y="455" width="300" height="120" rx="10" fill="#F8FAFC" stroke="#475569" stroke-width="1.6" />
+  <text x="215" y="482" text-anchor="middle" font-size="14.5" font-weight="700" fill="#1E293B">Dati della run</text>
+  <text x="82" y="506" font-size="10.5" font-family="DejaVu Sans Mono, Menlo, monospace"
+    fill="#334155">data/&lt;run&gt;_nginx.log</text>
+  <text x="82" y="524" font-size="10.5" font-family="DejaVu Sans Mono, Menlo, monospace"
+    fill="#334155">data/registro_attacchi_&lt;run&gt;.csv</text>
+  <text x="82" y="542" font-size="10.5" font-family="DejaVu Sans Mono, Menlo, monospace"
+    fill="#334155">data/registro_richieste_&lt;run&gt;.csv</text>
+  <text x="82" y="560" font-size="10.5" font-family="DejaVu Sans Mono, Menlo, monospace"
+    fill="#334155">results/run_&lt;run&gt;.json</text>
+
+  <!-- Valutazione offline -->
+  <rect x="435" y="455" width="340" height="120" rx="10" fill="#E8F0F7" stroke="#2F6F9F" stroke-width="1.6" />
+  <text x="605" y="482" text-anchor="middle" font-size="14.5" font-weight="700" fill="#1E293B">Valutazione
+    offline</text>
+  <text x="452" y="506" font-size="11" fill="#334155">train: addestramento modelli</text>
+  <text x="452" y="524" font-size="11" fill="#334155">cal: calibrazione soglie</text>
+  <text x="452" y="542" font-size="11" fill="#334155">test: valutazione (rilevatori 01–04)</text>
+  <text x="452" y="560" font-size="11" fill="#475569">tabelle · figura · esempi</text>
+
+  <!-- Deliverable -->
+  <rect x="845" y="455" width="200" height="120" rx="10" fill="#EAF5EE" stroke="#2F855A" stroke-width="1.6" />
+  <text x="945" y="482" text-anchor="middle" font-size="14.5" font-weight="700" fill="#1E293B">Deliverable</text>
+  <text x="945" y="512" text-anchor="middle" font-size="11.5" font-family="DejaVu Sans Mono, Menlo, monospace"
+    fill="#334155">results/</text>
+  <text x="945" y="532" text-anchor="middle" font-size="11.5" font-family="DejaVu Sans Mono, Menlo, monospace"
+    fill="#334155">relazione.pdf</text>
+
+  <path d="M 365 515 L 435 515" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)" />
+  <path d="M 775 515 L 845 515" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)" />
+
+</svg>

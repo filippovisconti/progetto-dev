@@ -72,7 +72,7 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D4 | Dataset | Pubblicato come GitHub release. `dati.sha256` nel repository. `scarica_dati.py` verifica le impronte e si ferma se non corrispondono. |
 
-| D5 | Durata run | Split definitivo in D29: `train` 90m, `val` 180m, `test` 75m × 3, `challenge` 15m; run `dev` ≤10m. Deve restare facilmente sovrascrivibile da `config/config.esperimento.env` / shell. |
+| D5 | Durata run | Split definitivo: `train` 4h (solo normale), `cal` 3h (solo normale, calibrazione soglie), `test` 8h (run finale unica con normale e attacchi in 4 fasi); run `dev` ≤10m. Deve restare facilmente sovrascrivibile da `config/config.esperimento.env` / shell. |
 
 | D6 | Configurazione | Due file: `config/config.env` per infrastruttura, immagini, digest, percorsi, release e consegna; `config/config.esperimento.env` per durate, warmup, seed, traffico Locust e campagna. I default interni dei moduli Python stanno in `src/esperimento/impostazioni.py`. |
 
@@ -110,7 +110,7 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D24 | Orchestrazione della run di test | `01_genera_traffico.sh test` possiede la finestra: avvia Locust, lancia `02_attacchi.sh` dopo `ATTACK_START_DELAY_*` misurato da `start_run_utc` e ferma tutto alla fine. |
 
-| D25 | Esperimento finale 3×3 | Tre rilevatori nella matrice principale: 01_base (scarso), 02_char_distribution (medio), 03_hybrid (ottimo). Quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà (facile/media/difficile), 2–3 episodi per cella per run. Le 24 challenge Juice Shop sono un'appendice hard, fuori dalla matrice. |
+| D25 | Esperimento finale 3×3 | Quattro rilevatori nella matrice principale: 01_base (scarso), 02_char_distribution (medio), 03_hybrid (ottimo) e 04_isolation_forest (quarto rilevatore). Quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) × tre difficoltà (facile/media/difficile), 3 episodi per cella per ciclo. La run finale `test` include anche le 24 challenge Juice Shop e 72 episodi `gobuster`. |
 
 | D26 | Pool IP unico e realismo | Un solo pool `IP_POOL_CIDR=10.55.0.0/16` (circa 65k indirizzi); normali e attaccanti scelgono dallo stesso pool. Niente `ATTACKER_IP_PREFIX` nella valutazione. Gli IP d'attacco hanno storia benigna: facili/medi con una sequenza normale generata dalla campagna, difficili su un IP Locust con traffico normale in parallelo. La storia benigna usa gli stessi endpoint del traffico Locust; la run `dev` verifica che non produca allarmi. L'IP resta solo chiave di raggruppamento: nessuna feature è l'IP, il pool o la sua novità. `VERIFY_IP` è fuori dal pool (`192.0.2.10`, TEST-NET-1). |
 
@@ -118,9 +118,9 @@ Il nucleo è obbligatorio. Le estensioni (esperimento di elusione, Tentativo D A
 
 | D28 | Metrica a incidenti | Un incidente è un gruppo massimale di allarmi sullo stesso IP con distanza ≤ `INCIDENT_GAP_SEC` (default 300s in `src/esperimento/impostazioni.py`). Incidente vero se contiene almeno una richiesta d'attacco; altrimenti falso. Il recall conta un attacco come rilevato appena un allarme lo copre (richiesta puntuale o sovrapposizione di finestra); gli incidenti servono solo a contare i falsi allarmi. Metrica primaria: recall per episodio a un budget comune di falsi incidenti/ora, più curva recall–falsi incidenti/ora per tier. Secondarie: falsi incidenti/ora (con intervallo medio tra falsi incidenti, «un falso incidente ogni N minuti»), precision a livello di incidente, falsi allarmi per 1000 richieste normali, precision a livello di allarme, ritardo; accanto al recall degli episodi sono riportati i mancati rilevamenti (episodi non rilevati / totale). FA/ora resta come colonna di continuità con D22 ma non decide il vincitore. I componenti a finestra (progressione, rate ed enumerazione) emettono un solo allarme per finestra/IP; il payload resta per richiesta. CI bootstrap appaiati sugli episodi, seed e resample di default in `src/esperimento/impostazioni.py`. |
 
-| D29 | Run plan e congelamento dati | `train` 90m (seed 101), `val` 180m (seed 202), `test` 75m × 3 (seed 303/304/305), `challenge` 15m (seed 306), 30 utenti Locust, run `dev` ≤10m. Dataset congelato entro il 2026-12-22 alle 18:00; dopo si lavorano solo rilevatori, soglie e metriche. Il valutatore non rigenera il traffico: scarica il dataset e lancia `scripts/04_rigenera.sh`. |
+| D29 | Run plan e congelamento dati | `train` 4h (seed 101), `cal` 3h (seed 202), `test` 8h run finale unica (normale e attacchi, seed 707; campagna in 4 fasi con matrice, 24 challenge e 72 `gobuster`), 30 utenti Locust, run `dev` ≤10m. Dopo il congelamento di modelli e soglie si valuta solo su `test`. Il valutatore non rigenera il traffico: scarica il dataset e lancia `scripts/04_rigenera.sh`. |
 
-| D30 | Riproducibilità del valutatore | La release contiene i log di train/val/test×3/challenge, i manifest `run_<run>.json`, `registro_attacchi_<run>.csv`, `registro_richieste_<run>.csv` e `dati.sha256`. `scarica_dati.py` usa URL HTTPS diretti degli asset (non richiede `gh` né autenticazione) e verifica le impronte. `scripts/04_rigenera.sh` esegue solo rilevatori, valutazione, tabelle, figure e relazione: niente Docker Compose, Locust o attacker. `deploy/Dockerfile.consegna` resta l'unico artefatto di consegna. |
+| D30 | Riproducibilità del valutatore | La release contiene i log di `train`, `cal`, `test`, i manifest `run_<run>.json`, `registro_attacchi_<run>.csv`, `registro_richieste_<run>.csv` e `dati.sha256`. `scarica_dati.py` usa URL HTTPS diretti degli asset (non richiede `gh` né autenticazione) e verifica le impronte. `scripts/04_rigenera.sh` esegue solo rilevatori, valutazione, elusione, tabelle, figure e relazione: niente Docker Compose, Locust o attacker. `deploy/Dockerfile.consegna` resta l'unico artefatto di consegna. |
 
 ---
 
@@ -180,7 +180,7 @@ Una sola build. Niente `docker buildx build --platform linux/amd64,linux/arm64`.
 
 | A3 | Tentativi di rilevamento | **Chiusa → escluso dal nucleo.** Il nucleo resta con 01_base, 02_char_distribution e 03_hybrid. Tentativo D (ARIMA su conteggi al minuto) resta un'estensione facoltativa in standby: richiederebbe `statsmodels` (wheel non verificate in T0.2) e un quarto rilevatore da confrontare. | Gruppo | Chiusa |
 
-| A4 | Durata run di addestramento e test | **Chiusa → D5/D29.** `train` 90m, `val` 180m, `test` 75m × 3, `challenge` 15m; `dev` ≤10m. | Gruppo | Chiusa |
+| A4 | Durata run di addestramento e test | **Chiusa → D5/D29.** `train` 4h, `cal` 3h, `test` 8h run finale unica (4 fasi); `dev` ≤10m. | Gruppo | Chiusa |
 
 | A5 | Metrica di valutazione | **Chiusa → D28.** Incidenti, non allarmi; FA/ora resta secondaria. | Gruppo | Chiusa |
 
@@ -319,9 +319,9 @@ Ogni fase ha: obiettivo, compiti, file coinvolti, controllo di uscita. Un task s
   - Utente distratto: errori 404, ricerche vuote, navigazione avanti e indietro.
   - Ogni utente virtuale riceve un IP fisso per la sessione pescato con seed dal pool unico `IP_POOL_CIDR` (D26) e inviato via X-Forwarded-For. Gli account su Juice Shop vengono registrati dinamicamente durante un warmup iniziale di durata WARMUP_DURATION (letto da `config/config.esperimento.env`, es. 60s per prod, 10s per dev), scartato poi in dataset.py.
 
-- T2.2 `random.seed` fissato da `config/config.esperimento.env`. Seed separati per `train`, `val`, `test1`, `test2`, `test3`, `challenge` (D29). Gli utenti scelgono gli IP dal pool unico `IP_POOL_CIDR` (D26) e Locust scrive `results/ip_pool_<run>.json` per condividere gli IP attivi con la campagna.
+- T2.2 `random.seed` fissato da `config/config.esperimento.env`. Seed separati per `train`, `cal`, `test` (D29). Gli utenti scelgono gli IP dal pool unico `IP_POOL_CIDR` (D26) e Locust scrive `results/ip_pool_<run>.json` per condividere gli IP attivi con la campagna.
 
-- T2.3 `scripts/01_genera_traffico.sh <run>` accetta `train|val|test1|test2|test3|challenge` (D25–D30): avvia lo stack, tronca `access.jsonl`, lancia Locust headless con utenti/durata/seed della run da `config/config.esperimento.env` (override `RUN_PROFILE=dev` ≤10m e `RUN_DURATION` per prove brevi) e `--csv`, ferma lo stack. Per `test1|test2|test3` orchestra la campagna completa (matrice 4 famiglie × 3 difficoltà), per `challenge` la campagna delle 24 challenge Juice Shop (D24/D25/D27). Gli argomenti `--users`, `--spawn-rate` e `--run-time` sono passati dallo script e non dal `command` di `deploy/docker-compose.yml` (D20). All'avvio scrive `results/run_<run>.json` con `start_run_utc`, `planned_end_utc`, profilo, seed e utenti; a fine corsa aggiunge `end_run_utc` e copia `access.jsonl` in `data/<run>_nginx.log` (D16). Verifica `start_delay + margin < durata` e si ferma con messaggio esplicito se il profilo non lascia finestra alla campagna.
+- T2.3 `scripts/01_genera_traffico.sh <run>` accetta `train|cal|test`: avvia lo stack, tronca `access.jsonl`, lancia Locust headless con utenti/durata/seed della run da `config/config.esperimento.env` (override `RUN_PROFILE=dev` ≤10m e `RUN_DURATION` per prove brevi) e `--csv`, ferma lo stack. `train` e `cal` eseguono solo traffico normale; per `test` orchestra la campagna completa in 4 fasi (matrice, 24 challenge, 72 `gobuster`). Gli argomenti `--users`, `--spawn-rate` e `--run-time` sono passati dallo script e non dal `command` di `deploy/docker-compose.yml` (D20). All'avvio scrive `results/run_<run>.json` con `start_run_utc`, `planned_end_utc`, profilo, seed e utenti; a fine corsa aggiunge `end_run_utc` e copia `access.jsonl` in `data/<run>_nginx.log` (D16). Verifica `start_delay + margin < durata` e si ferma con messaggio esplicito se il profilo non lascia finestra alla campagna.
 
 **Controllo.** Le tre run producono log con la distribuzione di metodi e status attesa dai profili. Il controllo è scritto come test in `tests/`.
 
@@ -385,7 +385,7 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
   `id_episodio, inizio_utc, fine_utc, ip_attaccante, strumento, tipo_attacco, categoria_owasp, bersaglio, famiglia, difficolta, user_agent`
 
-  e `data/registro_richieste_<run>.csv` con colonne `timestamp_utc, ip, metodo, path, user_agent` (solo richieste degli episodi d'attacco, non la storia benigna). Lo script è invocato da `01_genera_traffico.sh` per `test1|test2|test3` (matrice completa, D25) e per `challenge` (24 challenge Juice Shop, appendice D25), mentre Locust gira (D24).
+  e `data/registro_richieste_<run>.csv` con colonne `timestamp_utc, ip, metodo, path, user_agent` (solo richieste degli episodi d'attacco, non la storia benigna). Lo script è invocato da `01_genera_traffico.sh` per `test` (modalità `completa`: matrice, 24 challenge e 72 `gobuster` in 4 fasi), mentre Locust gira (D24).
 
 - T3.4 Associare a ogni attacco la categoria dalla OWASP Top 10:2025. Esempi di riferimento: `sqlmap` → A05 Injection; manipolazione di ID (IDOR) → A01 Broken Access Control; `ffuf` su percorsi nascosti → A02 Security Misconfiguration. Le restanti categorie (es. XSS riflesso e path traversal) vanno verificate rispetto alla OWASP Top 10:2025 al momento della compilazione del registro.
 
@@ -468,7 +468,7 @@ CMD ["python", "/opt/campagna/campagna.py"]
 | Ritmo | burst | moderato | low-and-slow |
 | IP | pool, storia benigna | pool, storia benigna | IP Locust, normale in parallelo |
 
-Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella valutazione, storia benigna per tutti, attribuzione per-richiesta via UA/registro (D27). Le run definitive sono D29: `train` 90m, `val` 180m, `test` 75m × 3, `challenge` 15m, 30 utenti. La metrica primaria è a incidenti (D28), non allarmi/ora. Il dataset viene congelato entro il 2026-12-22 alle 18:00; dopo si lavorano solo rilevatori, soglie e metriche.
+Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella valutazione, storia benigna per tutti, attribuzione per-richiesta via UA/registro (D27). Le run definitive sono `train` 4h (solo normale), `cal` 3h (solo normale) e `test` 8h (run finale unica con normale e attacchi), 30 utenti. La metrica primaria è a incidenti (D28), non allarmi/ora.
 
 ### Fase 6: valutazione
 
@@ -549,7 +549,7 @@ Questa fase è un'estensione facoltativa: resta in standby finché il nucleo non
 - T8.5 `scripts/04_rigenera.sh` **Nota rete (Opzione B):** il container di valutazione richiede accesso in uscita verso GitHub al momento di `docker run` affinché `scarica_dati.py` possa scaricare i dataset dalla release e verificarne `dati.sha256`. Il download usa URL HTTPS diretti degli asset: il valutatore non deve installare `gh` né autenticarsi. Va documentato esplicitamente nel `README.md` e nella sezione 7 (Limiti noti).
 - T8.6 **Verifica del determinismo:** eseguire `scripts/04_rigenera.sh` due volte (preferibilmente su due macchine diverse o due container puliti) sullo stesso dataset verificato da `dati.sha256`. Confrontare gli output in `results/`: tutte le metriche di rilevamento, ritardi e falsi incidenti devono coincidere esattamente (entro la tolleranza di arrotondamento dichiarata), **escludendo** i tempi di calcolo in secondi. Annotare l'esito in `docs/log_fasi.md`.
 
-- T8.7 **Percorso del valutatore (D30):** la release contiene i log di `train`, `val`, `test` ×3 e `challenge`, i manifest `run_<run>.json`, `registro_attacchi_<run>.csv`, `registro_richieste_<run>.csv` e `dati.sha256`. `scarica_dati.py` scarica gli asset con URL HTTPS diretti (niente `gh`, niente autenticazione), verifica le impronte e li distribuisce in `data/` e `results/`. La release va provata su un clone pulito senza dati locali.
+- T8.7 **Percorso del valutatore (D30):** la release contiene i log di `train`, `cal` e `test`, i manifest `run_<run>.json`, `registro_attacchi_<run>.csv`, `registro_richieste_<run>.csv` e `dati.sha256`. `scarica_dati.py` scarica gli asset con URL HTTPS diretti (niente `gh`, niente autenticazione), verifica le impronte e li distribuisce in `data/` e `results/`. La release va provata su un clone pulito senza dati locali.
 
 Dockerfile di riferimento (`deploy/Dockerfile.consegna`, D19):
 

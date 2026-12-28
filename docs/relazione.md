@@ -3,131 +3,111 @@ title: "Attacco e difesa di un'applicazione web"
 author: "Filippo Visconti"
 ---
 
-# Domanda di fondo
+# Introduzione
 
-La relazione esamina se un rilevatore di anomalie, addestrato solo sul normale, riconosca attacchi web anche mimetici: facile per attività anomale, difficile per attacchi vicini al legittimo. Un laboratorio con negozio vulnerabile dietro reverse proxy, generatore di utenti virtuali, campagna di attacchi e più rilevatori misura l'efficacia sugli attacchi difficili entro un livello controllato di falsi allarmi, come la combinazione di segnali di Kruegel e Vigna (2003).
+L'esperimento verifica se modelli addestrati soltanto sul traffico normale riconoscano attacchi web, anche vicini al comportamento legittimo per parametri, percorsi e ritmo, mantenendo contenuto il numero di falsi allarmi e valutando la spiegabilità degli allarmi.
 
-# Ambiente
+L'esperimento confronta quattro rilevatori: due basati su singole richieste (`01_base`, `02_char_distribution`), un rilevatore ibrido che integra segnali su finestre di un minuto (`03_hybrid`) e un rilevatore Isolation Forest su finestre (`04_isolation_forest`). `03_hybrid` combina più segnali perché nessun singolo indicatore separa in modo affidabile attacchi e normale (Kruegel e Vigna, 2003). L'esperimento misura se `03_hybrid` riconosca più attacchi difficili dei rilevatori più semplici senza peggiorare sui casi facili. Non si addestra un classificatore sugli attacchi: i rilevatori apprendono solo il comportamento normale, vengono congelati e poi valutati sul traffico misto (traffico normale e di attacco).
 
-Glossario: `docs/DEFINIZIONI.md`.
+# Svolgimento
 
-L'ambiente isolato comprende OWASP Juice Shop, un proxy inverso Nginx che registra richieste e corpo troncato, Locust per gli utenti virtuali e un container di attacco, tutto su due reti Docker interne; una normalizzazione deduplica, ordina e segnala righe malformate.
+## Ambiente
 
-| Voce | Valori |
-| --- | --- |
-| Immagini | Juice Shop `v20.5.0`, Nginx `1.27`, Python `3.13-slim`, Locust `latest` con digest fisso; immagini locali `cyberai-valutazione:local` e `cyberai-attacker:local`; piattaforma unica `linux/amd64` |
-| Reti isolate | `lab_net` (`172.28.0.0/16`) per client, Nginx e attacker; `shop_net` (`172.29.0.0/16`) solo per Nginx e Juice Shop |
-| Volumi Docker | `nginx_logs`, `locust_results`, `attacker_out` |
-| Profili Locust | tre profili pesati: navigatore, acquirente e distratto; 30 utenti virtuali nella configurazione di produzione |
-| Run, durate e seed | `train` 90 minuti (seed 101); `val` 180 minuti (seed 202); `test1`, `test2`, `test3` 75 minuti ciascuna (seed 303, 304, 305); `challenge` 15 minuti (seed 306); warmup 60 secondi scartato |
-| Campagna matrice | quattro famiglie (injection, accesso/IDOR, autenticazione, scanning/rate) per tre difficoltà (facile, media, difficile), con 3 episodi per cella: 36 episodi per ciclo ripetuti nella finestra utile dei test |
-| Campagna challenge | 24 challenge Juice Shop in quattro gruppi, ciascuna ripetuta 5 volte |
-| Strumenti | `ffuf` 2.3.0, Nikto 2.6.1, sqlmap 1.10.12 e script Python; seed di campagna 411, 412, 413 per `test1`–`test3` e 414 per `challenge` |
-| Log e body | access log JSON di Nginx; corpo registrato fino a 131072 byte; manifest e registri per run |
+L'esperimento gira in un laboratorio isolato su reti Docker interne, senza accesso a Internet. OWASP Juice Shop è il bersaglio. Nginx si trova davanti a esso come reverse proxy e tiene traccia delle richieste. Locust genera utenti virtuali che navigano, cercano, aprono schede, usano il carrello e accedono con pause e ritmi variabili. Un container dedicato esegue la campagna di attacco verso il bersaglio. Il log del proxy è l'unica sorgente di osservazione, di addestramento e di analisi.
 
-# Traffico e attacchi
+![Architettura del laboratorio: Locust e Attacker raggiungono Nginx su lab_net, Nginx inoltra a Juice Shop su shop_net; log e registri alimentano la valutazione offline](docs/architettura.pdf){width=98%}
 
-Il normale nasce da utenti virtuali che navigano ricerche, schede prodotto, carrello e login con ritmi variabili, pause ed errori. Utenti e attaccanti condividono lo stesso pool di IP, con storia benigna degli IP d'attacco: l'IP non è una caratteristica. Gli attacchi coprono tre difficoltà e quattro famiglie (injection; accesso e insecure direct object reference, IDOR; autenticazione; scanning e rate abuse) con `ffuf`, Nikto, sqlmap e script; la campagna ripete cicli di trentasei episodi con varianti da seed.
+## Scelte
 
-# Rilevatori
+### Traffico normale e attacchi
 
-L'addestramento caratterizza il normale, la validazione fissa le soglie e il test misura la prestazione; i rilevatori apprendono tutto solo dall'addestramento, senza IP né user-agent.
+Gli utenti virtuali di Locust navigano il negozio con pause ed errori. Utenti e attaccanti condividono lo stesso pool di IP e ogni IP d'attacco ha una storia benigna precedente: `ip` e `user_agent`, dunque, non bastano ad identificare l'attaccante e sono esclusi dalle feature.
 
-01_base confronta la lunghezza dell'URI con mediana e MAD, con soglia fissa robusta alla coda lunga.
+Gli attacchi appartengono a quattro famiglie (injection; accesso e insecure direct object reference, IDOR; autenticazione; scanning e rate abuse) e a tre livelli di difficoltà, che formano la matrice di attacco. Gli episodi sono generati in modo deterministico con `ffuf`, Nikto, sqlmap e script Python. La difficoltà crescente cerca di avvicinare gli attacchi al traffico normale per struttura, contenuto e ritmo. Sono presenti inoltre 24 challenge, cioè attacchi sulle vulnerabilità note dello Shop tratte dalla documentazione di OWASP Juice Shop, e 72 episodi `gobuster`.
 
-02_char_distribution apprende i caratteri abituali di parametri, query e corpo e segnala caratteri insoliti e nomi mai visti; è efficace su injection e autenticazione, non su percorso e identificativi.
+La generazione del traffico è fatta a monte della consegna e consiste in tre run distinte:
 
-03_hybrid affianca al payload di 02_char_distribution tre segnali su finestre di un minuto:
+- `train`, durata 4 ore: contiene solo traffico normale e serve ad addestrare i quattro rilevatori, fornendo le stime di mediana e dispersione, le distribuzioni dei caratteri, i modelli di progressione e tasso e le caratteristiche delle finestre.
+- `cal`, durata 3 ore: contiene solo traffico normale; riceve i modelli addestrati e serve a determinare le soglie dei rilevatori, senza partecipare all'addestramento.
+- `test`, durata 8 ore: è la run finale unica e contiene traffico normale insieme agli attacchi (matrice completa, 24 challenge OWASP e 72 episodi `gobuster`) distribuiti in quattro fasi consecutive da 2 ore. Modelli e soglie sono già congelati e questa run serve esclusivamente a misurarne le prestazioni.
 
-- **progressione**: quanto una sessione resta sulle pagine d'ingresso senza raggiungere quelle interne, con reset dopo cinque minuti;
-- **tasso**: confronto tra richieste di un IP in un minuto e il suo valore abituale, persistente in due finestre su tre;
-- **enumerazione**: percorsi con numero finale sotto lo stesso schema (ad esempio `/rest/basket/{n}`), con identificativi distinti e schemi mai visti, per IDOR e scansione.
+Le tre run sono disgiunte: il registro degli attacchi non esiste in `train` e `cal` ed è letto solo durante la valutazione di `test`, così nessuna informazione sugli attacchi entra nell'addestramento o nella calibrazione.
 
-Ogni segnale ha una soglia calibrata su validazione e il budget di falsi incidenti è diviso equamente; il payload segnala richieste singole, gli altri finestre per IP. Se la soglia calibrata è zero, come per la progressione, l'allarme scatta al primo valore strettamente positivo.
+### Rilevatori
 
-# Valutazione
+I rilevatori sono addestrati soltanto sulle richieste normali di `train`, non leggono il registro degli attacchi e non usano `ip` né `user_agent` come caratteristiche. Ogni rilevatore assegna a una richiesta o a una finestra un punteggio di anomalia e genera un allarme quando il punteggio supera una soglia. `01_base` usa una regola fissa pari a 5 unità di MAD; `02_char_distribution` e `04_isolation_forest` usano una sola soglia, mentre `03_hybrid` ne usa una per ciascuno dei quattro componenti. Le soglie di `02_char_distribution`, `03_hybrid` e `04_isolation_forest` vengono determinate su `cal` e restano poi congelate su `test`.
 
-## Unità di conteggio e metriche
+`01_base` confronta la lunghezza dell'URI con mediana e MAD del normale. Mediana e MAD sostituiscono media e deviazione standard perché sono meno influenzate dalle code lunghe. La soglia resta fissa in unità di MAD e opera sulla singola richiesta.
 
-La valutazione misura il riconoscimento degli attacchi con rumore gestibile e il vantaggio di 03_hybrid sui casi difficili senza peggiorare i facili. Richiesta, finestra di un minuto per IP, allarme e incidente di allarmi ravvicinati secondo `INCIDENT_GAP_SEC` sono i concetti di base. Un allarme o incidente è vero se intercetta una richiesta d'attacco; un episodio è rilevato se un allarme ne copre una; i falsi allarmi si contano solo su richieste normali.
+`02_char_distribution` deriva dal paper di Kruegel e Vigna la distribuzione dei caratteri nei parametri: da `train` stima per nome e globalmente le frequenze e i nomi ammessi. Una richiesta riceve la verosimiglianza negativa dei caratteri più un costo per ogni nome nuovo, con smoothing per evitare probabilità nulle. Il rilevatore coglie injection e autenticazione, ma è debole su percorsi e identificativi con caratteri legittimi. Il suo punteggio sul contenuto della richiesta è chiamato componente `payload`.
 
-La misura principale è il `recall per episodio`, quota di episodi rilevati a budget concordato di falsi incidenti/ora normali; i budget di un falso incidente e di un falso allarme per ora sono scelte arbitrarie fissate all'inizio, non ottimizzate sui dati. Le secondarie sono falsi incidenti/ora con intervallo medio, falsi allarmi per mille richieste normali, precisioni (quota di non falsi) e falsi allarmi/ora. Il ritardo misura sui rilevati i secondi tra inizio e primo allarme (fine finestra per i modelli a finestra). Il recall complessivo è una micro-media sugli episodi, senza pesare run o categorie; la media macro tratta i tre livelli allo stesso modo. I componenti a finestra emettono un allarme per finestra e IP e coprono un episodio se la finestra contiene una sua richiesta; il payload opera per richiesta con matching sul `request_id`.
+`03_hybrid` affianca al componente `payload`, cioè al punteggio di `02_char_distribution` sul contenuto della richiesta, tre segnali su finestre di un minuto per IP. La progressione misura quanto una sessione resta sulle pagine d'ingresso senza raggiungere quelle interne. Il tasso confronta le richieste di un IP in un minuto con la sua storia e richiede persistenza su più finestre. L'enumerazione cerca percorsi con lo stesso schema e identificativi variabili, come in scansione e IDOR. Ogni componente ha una propria soglia calibrata su `cal` e l'allarme risultante è l'unione delle componenti sopra soglia: il componente `payload` valuta la singola richiesta, mentre gli altri tre operano su finestre di un minuto per IP.
 
-Nella prima tabella i modelli sono 1, 2, 3: riporta soglie adottate (calibrate su validazione, quattro per 03_hybrid; regola fissa per 01_base), ore esposte, falsi incidenti/ora sul test con IC, lettura `1 ogni N min` e conteggio assoluto, valore di validazione e compatibilità con il budget, recall con IC e mancati/totale, ritardo in secondi come media, mediana e p95. Recall alti, falsi incidenti e ritardo bassi sono migliori.
+`04_isolation_forest` opera su finestre di un minuto. Per ciascuna finestra calcola le seguenti caratteristiche: numero di richieste, quota di risposte 4xx e 5xx, lunghezza media dei parametri, quota di caratteri non alfanumerici, entropia di Shannon dei percorsi e numero di percorsi distinti. Un Isolation Forest addestrato sulle sole finestre normali di `train` assegna un punteggio di anomalia, che viene confrontato con una soglia determinata su `cal` e produce un allarme per finestra e IP. Il limite principale di questo rilevatore è che i suoi allarmi non sono spiegabili: il punteggio nasce dalla combinazione di più caratteristiche della finestra e non indica quale abbia determinato il superamento della soglia. Per questo è valutato con le stesse metriche e tabelle degli altri rilevatori, ma non offre la spiegazione dell'allarme fornita da `01_base`, `02_char_distribution` e `03_hybrid`.
+
+### Metriche e criteri
+
+Un evento è una richiesta normalizzata del log di Nginx, una finestra è l'intervallo di un minuto di richieste attribuite a uno stesso IP e un incidente è un gruppo di allarmi vicini secondo la distanza configurata. Un allarme o un incidente è considerato vero quando intercetta almeno una richiesta di attacco, e un episodio è rilevato quando almeno un allarme copre una sua richiesta. L'associazione tra allarmi ed episodi utilizza il `request_id` per i rilevatori che lavorano sulla singola richiesta (`01_base`, `02_char_distribution` e il componente payload di `03_hybrid`), mentre per i componenti a finestra si basa sulla sovrapposizione temporale della finestra.
+
+La misura principale è il recall per episodio, cioè la quota di episodi d'attacco in cui almeno un allarme intercetta una richiesta dell'episodio. Le altre metriche sono i falsi incidenti per ora con il relativo intervallo di confidenza, i falsi allarmi per mille richieste normali, la precisione intesa come quota di allarmi non falsi, i falsi allarmi per ora e il ritardo tra l'inizio dell'episodio e il primo allarme (per i modelli a finestra il ritardo si misura alla fine della finestra). Il recall complessivo è una micro-media: somma tutti gli episodi rilevati e divide per il numero totale di episodi, quindi è una media pesata sul numero di episodi e non una media di medie.
+
+Per `02_char_distribution` e `04_isolation_forest` esiste una sola soglia, mentre `03_hybrid` ne ha quattro, una per ciascun componente (`payload`, progressione, tasso, enumerazione). La calibrazione avviene su `cal`. Si considerano i punteggi degli allarmi prodotti su `cal`, ordinati dal più alto al più basso, come candidate soglie: abbassando la soglia si attivano più allarmi e aumentano i falsi incidenti. Fra tutti i valori osservati si sceglie la soglia più bassa per cui sul normale di `cal` restano al massimo 1 falso incidente all'ora. Per `03_hybrid` il limite di 1 falso incidente all'ora è ripartito in parti uguali tra i quattro componenti; se l'unione degli allarmi dei componenti supera comunque il limite complessivo, le soglie vengono alzate di un passo alla volta finché il limite rientra. Le soglie così ottenute vengono congelate e applicate a `test`; `01_base` non effettua calibrazione e usa la regola fissa a 5 unità di MAD. Il valore di 1 falso incidente all'ora è una scelta arbitraria usata solo per fissare le soglie e non un criterio di valutazione.
+
+I criteri di accettazione sono definiti prima di eseguire la valutazione su `test`, per evitare che vengano scelti in base ai risultati osservati. `hard` confronta `03_hybrid` con il migliore tra `01_base`, `02_char_distribution` e `04_isolation_forest` sugli episodi difficili. `easy` e `medium` verificano che `03_hybrid` non peggiori, oltre un margine, rispetto a `02_char_distribution` nei rispettivi livelli. Tutte le condizioni sono necessarie e l'esito è binario.
+
+L'incertezza del confronto si stima con un bootstrap appaiato sui cicli della matrice. Si estraggono con reimmissione i cicli completi di 36 episodi, mantenendo insieme gli episodi dello stesso ciclo e ricalcolando la differenza tra `03_hybrid` e il concorrente. Il campionamento è appaiato perché ogni episodio è valutato da tutti i rilevatori sugli stessi casi. Campionare i rilevatori separatamente mescolerebbe episodi diversi e sovrastimerebbe la variabilità. Il p-value è la frazione di ricampionamenti in cui il vantaggio non è positivo.
+
+### Elusione offline
+
+Per verificare la robustezza dei rilevatori si riapplicano i modelli e le soglie congelati agli episodi della matrice di `test`, cambiando soltanto IP e tempi. Le varianti sono tre: si confrontano gli episodi originali, la rotazione degli IP tra le richieste dello stesso episodio e la diluizione temporale che allunga la sequenza. Non si genera nuovo traffico e non si modificano i payload.
+
+L'attacco non cerca di rendere il payload simile al normale: cerca di mostrare la fragilità dei rilevatori che aggregano richieste per IP o nel tempo. La rotazione degli IP spezza la storia dell'indirizzo e limita l'efficacia dei rilevatori che sfruttano progressione, tasso, enumerazione e Isolation Forest. La diluizione allunga l'intervallo e abbassa la densità degli allarmi a finestra. I componenti che valutano la singola richiesta non vengono aggirati, perché il contenuto resta lo stesso: il componente payload di `03_hybrid`, il punteggio di `02_char_distribution` e la lunghezza di `01_base` restano invariati.
+
+## Realizzazione
+
+La run `test` si genera eseguendo in parallelo Locust e la campagna di attacco: il traffico normale resta attivo per tutte le otto ore, mentre matrice, challenge e `gobuster` seguono il piano a quattro fasi. La pipeline di valutazione carica `train` e `cal` per addestrare e calibrare, applica i modelli congelati a `test`, costruisce allarmi e incidenti, li confronta con le etichette degli episodi tramite `request_id` e calcola metriche, bootstrap e tabelle.
+
+### Riproducibilità
+
+Tutto l'esperimento è rigenerabile dai dati pubblicati: la pipeline esegue il download, la verifica delle impronte crittografiche, l'addestramento, la calibrazione, la valutazione, le tabelle e la relazione senza generare nuovo traffico. Seed, durate, profili e parametri sono nei file di configurazione. L'ordinamento deterministico, l'arrotondamento uniforme e le immagini fissate per digest e piattaforma rendono i risultati riproducibili su macchine diverse.
+
+# Conclusione
 
 <!-- TABELLA: results/tabella_valutazione.md -->
 
-La seconda tabella riporta, per gli stessi modelli, precisioni, falsi allarmi/1000 richieste normali e falsi allarmi/ora; precisioni alte e falsi allarmi bassi sono migliori.
-
 <!-- TABELLA: results/tabella_precisione.md -->
 
-01_base supera il budget e manca molti episodi; 02_char_distribution e 03_hybrid lo rispettano. 01_base riconosce una parte di injection e scanning ma non accesso/IDOR né autenticazione; 02_char_distribution copre injection e autenticazione ma non accesso/IDOR né scanning; 03_hybrid copre tutte e quattro le famiglie, mantenendo injection e autenticazione, e soddisfa i criteri.
-
-I criteri di accettazione sono fissati prima di osservare il test e hanno funzione di promozione o bocciatura: senza regole dichiarate in anticipo, confrontare tre rilevatori su più metriche permetterebbe di scegliere a posteriori quella più favorevole a 03_hybrid. L'obiettivo non è premiare numeri alti in assoluto, ma verificare che 03_hybrid migliori i rilevatori più semplici soprattutto sui casi difficili, senza perdere terreno su quelli facili e restando dentro il budget di falsi incidenti/ora. Le righe della tabella sono condizioni tutte necessarie: in ciascuna `valore` è la differenza di recall rispetto al termine di confronto (positiva se 03_hybrid riconosce più episodi), `soglia` la differenza minima richiesta ed `esito` l'esito del confronto.
+In ogni riga dei criteri, `valore` è la differenza di recall di `03_hybrid` rispetto al concorrente, `soglia` è il margine richiesto ed `esito` indica se la condizione è soddisfatta.
 
 <!-- TABELLA: results/criteri_accettazione.md -->
 
-Il criterio `hard` confronta 03_hybrid con il migliore tra 01_base e 02_char_distribution sugli episodi difficili: termine di confronto è il massimo dei due recall e la differenza deve raggiungere il margine in `soglia`. `macro` ripete il confronto sulla media aritmetica dei tre livelli, che pesano ugualmente a prescindere dal numero di episodi, per verificare che il vantaggio non dipenda da un solo livello. `easy` e `medium` confrontano 03_hybrid con 02_char_distribution ai rispettivi livelli, con soglia negativa pari al calo massimo tollerato: l'obiettivo è non peggiorare rispetto al concorrente più forte, non vincere. Il riferimento è 02_char_distribution perché 01_base, con regola fissa e fuori budget, è un paragone debole nei livelli facili e medi. L'ultima riga verifica il budget di falsi incidenti/ora: `valore` riporta l'esito dei tre rilevatori, `esito` riguarda il solo 03_hybrid, perché il vincolo decisivo è che il rilevatore proposto rispetti il budget.
-
-Il test si basa su un numero limitato di episodi: la differenza osservata è una stima che può dipendere dal campione. Il bootstrap appaiato ne stima la variabilità senza nuovi dati: si estraggono con reimmissione tante run quante quelle disponibili (almeno due), includendo ogni volta tutti gli episodi della run estratta; una run può ripetersi o mancare. Su ciascun campione si ricalcola il `delta` con la stessa regola del criterio. L'estrazione è appaiata perché ogni episodio porta l'esito di tutti i rilevatori: il confronto avviene sugli stessi casi e gli episodi della stessa run restano insieme perché condividono traffico e condizioni; ricampionare i rilevatori in modo indipendente mescolerebbe episodi diversi e gonfierebbe la variabilità, rispondendo a una domanda diversa. `hard` ricampiona solo gli episodi difficili, `macro` tutti i livelli; `episodi` riporta quanti entrano nel confronto, `cluster (n)` la run e quante run vengono ricampionate. Un seed fisso rende il procedimento riproducibile; numero di ricampionamenti e livello `alpha` sono in calce.
+Il bootstrap appaiato per ciclo quantifica l'incertezza del vantaggio; un intervallo tutto sopra zero indica un vantaggio non attribuibile al caso.
 
 <!-- TABELLA: results/bootstrap_appaiato.md -->
 
-Nella tabella `delta` è il vantaggio osservato, `IC inf` e `IC sup` delimitano l'intervallo di confidenza al livello `1 − alpha` in calce, cioè la finestra che contiene la quota centrale dei vantaggi ricampionati; un intervallo tutto sopra zero indica un vantaggio positivo non attribuibile al caso. Il `p-value` è la quota di ricampionamenti con vantaggio non positivo: più è piccolo, meno il risultato è compatibile con l'assenza di vantaggio, e `<0.0001` indica che nessun ricampionamento ha prodotto un vantaggio nullo o negativo entro la precisione di visualizzazione. L'intervallo è tutto sopra zero e l'estremo inferiore supera anche la soglia di accettazione, quindi il vantaggio supera il margine richiesto. Il bootstrap non sostituisce i criteri: quantifica l'incertezza attorno al risultato, mentre i criteri decidono se è sufficiente; il p-value non è la probabilità che 03_hybrid sia il migliore, ma quanto spesso il ricampionamento produrrebbe un non-vantaggio.
-
-La tabella per difficoltà riporta recall, media macro e falsi allarmi/ora: 03_hybrid resta elevato ovunque entro il budget, 01_base lo supera e cala con la difficoltà, 02_char_distribution resta simile nei tre livelli.
-
 <!-- TABELLA: results/confronto_difficolta.md -->
-
-La tabella riporta il recall per famiglia di attacco.
 
 <!-- TABELLA: results/confronto_famiglie.md -->
 
-La tabella delle challenge riporta il recall per categoria OWASP e complessivo: 02_char_distribution e 03_hybrid coprono accesso, injection e autenticazione con lo stesso richiamo, 01_base resta indietro; resta scoperta configurazioni errate.
-
 <!-- TABELLA: results/confronto_challenge.md -->
 
-La figura mostra recall, falsi incidenti/ora e mancati per difficoltà.
+<!-- TABELLA: results/confronto_gobuster.md -->
 
 <!-- TABELLA: results/confronto_figura.md -->
 
-## Mancati
-
-I mancati di 03_hybrid sono concentrati in scanning-rate al livello facile; medio e difficile non ne hanno. Il livello facile usa `ffuf` sull'endpoint di ricerca con parole comuni, simile alla navigazione normale, e nessun componente supera la soglia; medio e difficile espongono percorsi e template sconosciuti o raffiche marcate, intercettati da enumerazione e tasso. Il facile è il più debole perché il più mimetico per i segnali statistici, non perché sia poco visibile a un analista.
-
-# Baseline
-
-Il riferimento è addestrato solo sul normale, senza registro attacchi né `ip` o `user_agent` come feature, è un riferimento di confronto e resta fuori dalle tabelle principali; il report raccoglie le stesse metriche, dalla calibrazione alle challenge.
-
-<!-- TABELLA: results/baseline_04.md -->
-
-# Generalizzazione
-
-La run di conferma `lunga` (18 episodi `gobuster`, famiglia fuori dalla matrice) usa gli stessi modelli e soglie: addestramento solo sul normale di `train`, calibrazione su `val`, nessun ritaramento o tuning, `ip` e `user_agent` solo metadati. `03_hybrid` rileva i `gobuster` come `01_base`, mentre `02_char_distribution` non ne rileva alcuno; `03_hybrid` però supera il budget di falsi incidenti/ora, e anche nel cumulativo con `test1`–`test3` il valore resta sopra il budget, con IC sotto. Il richiamo su uno strumento nuovo è confermato, ma non la compatibilità con il budget di falsi incidenti/ora.
-
-<!-- TABELLA: results/generalizzazione_lunga_sintesi.md -->
-
-# Elusione
-
-L'esperimento offline riapplica i modelli calibrati su train/val ai log di test modificati, senza nuove run Docker; il report seguente riporta per rilevatore e componente gli effetti di rotazione IP e diluizione temporale e il limite del payload.
-
 <!-- TABELLA: results/elusione.md -->
 
-# Limiti
+!! MANCA UNA INTERPRETAZIONE DEI RISULTATI !!
 
-Limiti: laboratorio unico e sintetico, copertura limitata ai log del proxy con corpo troncato e pochi strumenti, challenge solo lato server, configurazioni errate non rilevate. Il normale è generato da Locust e gli episodi da mutazioni deterministiche anziché attacchi reali; la variabilità del normale può produrre qualche falso incidente entro il budget. Non si simula un attaccante che conosca i modelli. 04_isolation_forest è un riferimento di confronto, non un modello trasparente né un criterio di accettazione. L'elusione offline copre solo rotazione IP e diluizione temporale, senza offuscare il payload. La generalizzazione copre una sola run con `gobuster`, non altri dizionari né attaccanti adattivi.
+## Limiti
 
-# Riproducibilità
+L'esperimento ha luogo in un laboratorio unico e sintetico, con un solo bersaglio e una rete ridotta. I rilevatori vedono soltanto il log del proxy, senza log applicativi. Gli strumenti sono pochi e noti, la matrice è deterministica anziché prodotta da un attaccante reale che reagisce alle difese.
 
-L'esperimento si rigenera senza nuovo traffico né attacchi: la procedura scarica i dati della release, verifica le impronte ed esegue rilevatori, valutazione, tabelle, spiegazioni e compilazione. Seed, durate, soglie e percorsi sono in configurazione; ordinamento deterministico e formattazione fissa rendono confrontabili tra macchine.
-
-# Cronologia delle campagne
-
-Le campagne precedenti sono giri pilota per correggere campagne, profili e metriche. Dopo il congelamento di codice, soglie e criteri è stata generata una sola volta la campagna finale, usata esclusivamente per la valutazione; le modifiche successive hanno riguardato solo presentazione e analisi, non soglie né criteri.
+Il traffico normale è generato da Locust ed è più regolare di quello reale. Non si simula un attaccante che conosca modelli e soglie; l'elusione si limita a rotazione degli IP e diluizione temporale, senza offuscamento dei payload. `04_isolation_forest` non è trasparente.
 
 # Appendice A
 
-Un generatore, senza accesso ai registri degli attacchi, produce istante, IP, richiesta o finestra, caratteristiche, valori normali, soglia e una spiegazione. 01_base illustra la lunghezza della richiesta, 02_char_distribution parametro e caratteri insoliti e 03_hybrid il segnale determinante con punteggio e soglia; gli esempi includono i tre allarmi migliori.
+Gli esempi seguenti sono prodotti dalla pipeline senza accesso ai registri degli attacchi e mostrano, per ciascun rilevatore, un allarme con istante, IP, richiesta o finestra, caratteristiche, valori normali, soglia e spiegazione sintetica.
 
 <!-- TABELLA: results/allarmi_esempi.md -->
 
@@ -137,6 +117,9 @@ Un generatore, senza accesso ai registri degli attacchi, produce istante, IP, ri
 
 - Christopher Kruegel e Giovanni Vigna, *Anomaly Detection of Web-based Attacks*, in Proceedings of the 10th ACM Conference on Computer and Communications Security (CCS '03), Washington, DC, USA, 2003, pp. 251–261.
 - Clarence Chio e David Freeman, *Machine Learning and Security*, O'Reilly, 2018 (cap. 3) e materiale `ch03-lab`.
+- Fei Tony Liu, Kai Ming Ting e Zhi-Hua Zhou, *Isolation Forest*, in Proceedings of the 8th IEEE International Conference on Data Mining (ICDM 2008), 2008, pp. 413–422.
+- Bradley Efron e Robert J. Tibshirani, *An Introduction to the Bootstrap*, Chapman & Hall, 1993.
+- OWASP Foundation, *OWASP Juice Shop* e *OWASP Top 10*.
 
 ## Materiali interni
 
