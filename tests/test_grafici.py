@@ -35,55 +35,45 @@ def _metriche_finite() -> dict[str, dict[str, object]]:
             "episodi_mancati_tier": {"facile": 16, "media": 0, "difficile": 0},
             "episodi_totali_tier": {"facile": 72, "media": 63, "difficile": 63},
         },
-    }
-
-
-def _metriche_baseline() -> dict[str, object]:
-    return {
-        "recall_tier": {"facile": 0.2, "media": 0.33, "difficile": 0.5},
-        "falsi_incidenti_ora": 2.5,
-        "episodi_non_rilevati": 100,
-        "episodi_totali": 198,
-        "episodi_mancati_tier": {"facile": 58, "media": 42, "difficile": 32},
-        "episodi_totali_tier": {"facile": 72, "media": 63, "difficile": 63},
+        "04_isolation_forest": {
+            "recall_tier": {"facile": 0.2, "media": 0.33, "difficile": 0.5},
+            "falsi_incidenti_ora": 2.5,
+            "episodi_non_rilevati": 100,
+            "episodi_totali": 198,
+            "episodi_mancati_tier": {"facile": 58, "media": 42, "difficile": 32},
+            "episodi_totali_tier": {"facile": 72, "media": 63, "difficile": 63},
+        },
     }
 
 
 class GraficiTest(unittest.TestCase):
-    def test_serie_senza_baseline_resta_compatibile(self) -> None:
-        metriche, nomi = grafici._serie_metriche(
-            {"metriche_test": _metriche_finite()}, None
-        )
+    def test_serie_quattro_rilevatori_in_ordine(self) -> None:
+        metriche, nomi = grafici._serie_metriche({"metriche_test": _metriche_finite()})
         self.assertEqual(
-            nomi, ["01_base", "02_char_distribution", "03_hybrid"]
+            nomi,
+            [
+                "01_base",
+                "02_char_distribution",
+                "03_hybrid",
+                "04_isolation_forest",
+            ],
         )
-        self.assertNotIn(grafici.NOME_BASELINE, metriche)
+        self.assertIn(grafici.NOME_OPACO, metriche)
 
-    def test_serie_con_baseline_aggiunge_quarto_rilevatore(self) -> None:
-        metriche, nomi = grafici._serie_metriche(
-            {"metriche_test": _metriche_finite()}, _metriche_baseline()
-        )
-        self.assertEqual(nomi[-1], grafici.NOME_BASELINE)
-        self.assertIn(grafici.NOME_BASELINE, metriche)
-        self.assertEqual(len(nomi), 4)
+    def test_serie_richiede_tutti_i_rilevatori(self) -> None:
+        metriche = _metriche_finite()
+        del metriche["04_isolation_forest"]
+        with self.assertRaises(KeyError):
+            grafici._serie_metriche({"metriche_test": metriche})
 
     def test_didascalia_segue_i_rilevatori_disegnati(self) -> None:
-        senza = tabelle._didascalia_figura({"metriche_test": _metriche_finite()})
-        self.assertIn(
-            "rilevatori 01_base, 02_char_distribution e 03_hybrid;", senza
-        )
-        self.assertNotIn("04_isolation_forest", senza)
-        con = tabelle._didascalia_figura(
-            {
-                "metriche_test": _metriche_finite(),
-                "baseline": {"metriche_test": _metriche_baseline()},
-            }
-        )
+        testo = tabelle._didascalia_figura({"metriche_test": _metriche_finite()})
         self.assertIn(
             "rilevatori 01_base, 02_char_distribution, 03_hybrid e "
             "04_isolation_forest;",
-            con,
+            testo,
         )
+        self.assertNotIn("budget", testo.lower())
 
     @unittest.skipUnless(
         importlib.util.find_spec("matplotlib") is not None,
@@ -97,23 +87,6 @@ class GraficiTest(unittest.TestCase):
             )
             self.assertEqual(
                 percorso, Path(tmp) / "results" / grafici.NOME_FILE_CONFRONTO
-            )
-            self.assertTrue(percorso.is_file())
-            self.assertTrue(percorso.read_bytes().startswith(b"%PDF-"))
-            self.assertGreater(percorso.stat().st_size, 1000)
-
-    @unittest.skipUnless(
-        importlib.util.find_spec("matplotlib") is not None,
-        "matplotlib non installato in locale",
-    )
-    def test_disegna_confronto_con_baseline(self) -> None:
-        config = {"RESULTS_DIR": "results", "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0"}
-        with tempfile.TemporaryDirectory() as tmp:
-            percorso = grafici.disegna_confronto_punti_operativi(
-                {"metriche_test": _metriche_finite()},
-                config,
-                Path(tmp),
-                metriche_baseline=_metriche_baseline(),
             )
             self.assertTrue(percorso.is_file())
             self.assertTrue(percorso.read_bytes().startswith(b"%PDF-"))

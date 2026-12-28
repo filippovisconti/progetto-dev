@@ -37,7 +37,7 @@ CONFIG.update(
     }
 )
 IP_ATTACCO = "10.55.2.10"
-UA_ATTACCO = "cyberai-attack/test1/ep1"
+UA_ATTACCO = "cyberai-attack/test/ep1"
 
 
 def _evento(
@@ -70,7 +70,7 @@ def _contesto(
     eventi: list[dict[str, Any]],
     richieste: list[RichiestaAttacco],
     episodi: list[dict[str, str]],
-    run: str = "test1",
+    run: str = "test",
 ) -> ContestoRun:
     return ContestoRun(
         run=run,
@@ -270,10 +270,10 @@ class TrasformazioniTest(unittest.TestCase):
             }
         ]
         contesto = _contesto([attacco], [richiesta], episodi)
-        allarmi_val, stato = char_distribution.prepara_punteggi(
+        allarmi_cal, stato = char_distribution.prepara_punteggi(
             train, val, CONFIG
         )
-        soglia = calibra_soglia([a.score for a in allarmi_val], 99.5)
+        soglia = calibra_soglia([a.score for a in allarmi_cal], 99.5)
         atteso: float | None = None
         for nome, eluso in (
             ("baseline", contesto),
@@ -306,9 +306,8 @@ class ReportTest(unittest.TestCase):
         self.cfg.update(
             {
                 "RUNS_TRAIN": "train",
-                "RUNS_VAL": "val1,val2",
-                "RUNS_TEST": "test1",
-                "RUNS_CHALLENGE": "challenge",
+                "RUNS_CAL": "cal1,cal2",
+                "RUNS_TEST": "test",
                 "DATA_DIR": "data",
                 "RESULTS_DIR": "results",
                 "LOG_FILE_PATTERN": "<run>_nginx.log",
@@ -387,17 +386,17 @@ class ReportTest(unittest.TestCase):
         return righe
 
     def _scrivi_fixture(self) -> None:
-        # train/val non hanno registro attacchi: la pipeline di elusione legge solo i log.
-        for run in ("train", "val1", "val2"):
+        # train/cal non hanno registro attacchi: la pipeline di elusione legge solo i log.
+        for run in ("train", "cal1", "cal2"):
             self._scrivi_run(run, self._normali(run), timedelta(hours=1))
 
-        righe = self._normali("test1")
+        righe = self._normali("test")
         episodi: list[dict[str, str]] = []
         richieste: list[dict[str, str]] = []
         for ep_i in range(2):
             inizio = 1200 + ep_i * 300
             id_ep = f"ep{ep_i + 1}"
-            ua = f"cyberai-attack/test1/{id_ep}"
+            ua = f"cyberai-attack/test/{id_ep}"
             episodi.append(
                 {
                     "id_episodio": id_ep,
@@ -418,7 +417,7 @@ class ReportTest(unittest.TestCase):
             for j in range(6):
                 ts = BASE + timedelta(seconds=inizio + j)
                 uri = "/search?q=%27" if j % 2 == 0 else f"/api/Products/{j + 10}"
-                rid = f"test1-{id_ep}-{j}"
+                rid = f"test-{id_ep}-{j}"
                 righe.append(self._linea(ts, rid, IP_ATTACCO, ua, uri))
                 richieste.append(
                     {
@@ -429,23 +428,58 @@ class ReportTest(unittest.TestCase):
                         "user_agent": ua,
                     }
                 )
-        self._scrivi_run("test1", righe, timedelta(hours=1))
-        self._scrivi_registri("test1", episodi, richieste)
+        self._scrivi_run("test", righe, timedelta(hours=1))
+        self._scrivi_registri("test", episodi, richieste)
 
-    def test_train_val_senza_registro_attacchi_e_val_multiple(self) -> None:
+        # Episodio challenge nella stessa run: entra nel matching dei falsi ma
+        # non nel recall dell'elusione, che misura la matrice.
+        id_ch = "challenge-injection-1"
+        ua_ch = f"cyberai-attack/test/{id_ch}"
+        ts_ch = BASE + timedelta(seconds=1806)
+        episodi.append(
+            {
+                "id_episodio": id_ch,
+                "inizio_utc": self._stamp(BASE + timedelta(seconds=1800)),
+                "fine_utc": self._stamp(BASE + timedelta(seconds=1806)),
+                "ip_attaccante": IP_ATTACCO,
+                "strumento": "challenges",
+                "tipo_attacco": "test",
+                "categoria_owasp": "A03",
+                "bersaglio": "/search",
+                "famiglia": "injection",
+                "difficolta": "challenge",
+                "user_agent": ua_ch,
+            }
+        )
+        righe.append(
+            self._linea(ts_ch, "test-challenge-1", IP_ATTACCO, ua_ch, "/search?q=%27")
+        )
+        richieste.append(
+            {
+                "timestamp_utc": self._stamp(ts_ch),
+                "ip": IP_ATTACCO,
+                "metodo": "GET",
+                "path": "/search?q=%27",
+                "user_agent": ua_ch,
+            }
+        )
+        self._scrivi_run("test", righe, timedelta(hours=1))
+        self._scrivi_registri("test", episodi, richieste)
+
+    def test_train_cal_senza_registro_attacchi_e_cal_multiple(self) -> None:
         self.assertFalse(
             (self.root / "data" / "registro_attacchi_train.csv").exists()
         )
         self.assertFalse(
-            (self.root / "data" / "registro_attacchi_val1.csv").exists()
+            (self.root / "data" / "registro_attacchi_cal1.csv").exists()
         )
         self.assertFalse(
-            (self.root / "data" / "registro_attacchi_val2.csv").exists()
+            (self.root / "data" / "registro_attacchi_cal2.csv").exists()
         )
-        train, val, contesto = elusione.prepara_train_val(self.cfg, self.root)
+        train, cal, contesto = elusione.prepara_train_cal(self.cfg, self.root)
         self.assertEqual(len(train), 60)
-        self.assertEqual(len(val), 120)
-        self.assertEqual(contesto.run, "val1,val2")
+        self.assertEqual(len(cal), 120)
+        self.assertEqual(contesto.run, "cal1,cal2")
         ore_attese = (
             2.0
             * (timedelta(hours=1) - timedelta(seconds=10)).total_seconds()
@@ -456,9 +490,9 @@ class ReportTest(unittest.TestCase):
     def test_helper_condiviso_con_valutazione(self) -> None:
         from src.esperimento.valutazione import esecuzione, spiega
 
-        self.assertIs(elusione.prepara_train_val, esecuzione.prepara_train_val)
+        self.assertIs(elusione.prepara_train_cal, esecuzione.prepara_train_cal)
         self.assertIs(elusione.prepara_rilevatore, esecuzione.prepara_rilevatore)
-        self.assertIs(spiega.prepara_train_val, esecuzione.prepara_train_val)
+        self.assertIs(spiega.prepara_train_cal, esecuzione.prepara_train_cal)
         self.assertIs(spiega.prepara_rilevatore, esecuzione.prepara_rilevatore)
 
     def test_report_deterministico_e_con_componenti(self) -> None:
@@ -470,14 +504,32 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(Path(primo["report"]).parent, self.root / "results")
         self.assertEqual(Path(primo["report"]).name, "elusione.md")
         self.assertEqual(testo_primo, testo_secondo)
+        self.assertNotIn("##", testo_primo)
+        self.assertNotIn("Docker", testo_primo)
+        self.assertIn(r"\begin{tabulary}{\linewidth}", testo_primo)
+        self.assertIn(
+            "Effetto della rotazione degli IP e della diluizione temporale su ",
+            testo_primo,
+        )
         for scenario in elusione.SCENARI:
-            self.assertIn(f"| {scenario} |", testo_primo)
+            self.assertIn(scenario.replace("_", "\\_"), testo_primo)
         for componente in elusione.COMPONENTI_REPORT:
-            self.assertIn(f"| {componente} |", testo_primo)
-        self.assertIn("| 03_hybrid | payload |", testo_primo)
+            self.assertIn(componente, testo_primo)
+        self.assertIn("03\\_hybrid & payload &", testo_primo)
         self.assertIn("offuscamento", testo_primo)
-        # 3 scenari x (01_base, 02 payload, 03 complessivo + 4 componenti).
-        self.assertEqual(testo_primo.count("| baseline |"), 7)
+        self.assertIn("04\\_isolation\\_forest", testo_primo)
+        # 3 scenari x (01_base, 02 payload, 03 complessivo + 4 componenti, 04).
+        self.assertEqual(
+            sum(
+                1
+                for riga in testo_primo.splitlines()
+                if riga.startswith("baseline & ")
+            ),
+            8,
+        )
+        # Solo i 2 episodi matrice contano nel recall: il challenge resta fuori.
+        self.assertIn("& 2/2 &", testo_primo)
+        self.assertNotIn("3/3", testo_primo)
 
 
 if __name__ == "__main__":

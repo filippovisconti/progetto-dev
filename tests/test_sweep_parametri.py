@@ -94,6 +94,18 @@ def scrivi_contesto(
             "difficolta": "media",
             "user_agent": f"cyberai-attack/{run}/ep-2",
         },
+        {
+            **base_riga,
+            "id_episodio": "ep-3",
+            "inizio_utc": "2026-01-01T00:10:00Z",
+            "fine_utc": "2026-01-01T00:11:40Z",
+            "ip_attaccante": "10.55.2.30",
+            "strumento": "challenges",
+            "categoria_owasp": "A03",
+            "famiglia": "esecuzione",
+            "difficolta": "challenge",
+            "user_agent": f"cyberai-attack/{run}/ep-3",
+        },
     ]
     with (root / "data" / f"registro_attacchi_{run}.csv").open(
         "w", encoding="utf-8", newline=""
@@ -159,9 +171,10 @@ class TestSweepParametri(unittest.TestCase):
             root = Path(tmp)
             scrivi_contesto(root)
             episodi = carica_registro(root)
-            self.assertEqual(len(episodi), 2)
+            self.assertEqual(len(episodi), 3)
             self.assertEqual(episodi[0]["ip_attaccante"], "10.55.2.10")
             self.assertEqual(episodi[1]["inizio_utc"], "2026-01-01T00:05:00Z")
+            self.assertEqual(episodi[2]["strumento"], "challenges")
 
     def test_metriche_casi_noti(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,7 +200,6 @@ class TestSweepParametri(unittest.TestCase):
                 {
                     "falsi_allarmi_ora": 3.0 / ORE_NORMALI,
                     "recall_episodio": 0.5,
-                    "entro_budget": False,
                 },
             )
             # L'uguaglianza esatta con l'IP dell'episodio rileva anche il secondo.
@@ -208,33 +220,28 @@ class TestSweepParametri(unittest.TestCase):
                 1.0 / ORE_NORMALI,
             )
 
-    def test_entro_budget(self) -> None:
+    def test_senza_entro_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             scrivi_contesto(root)
             allarmi = [allarme(150, "1.1.1.1")]
-            self.assertFalse(
-                valuta(allarmi, CONFIG_TEST, root)["entro_budget"]
-            )
+            risultato = valuta(allarmi, CONFIG_TEST, root)
+            self.assertNotIn("entro_budget", risultato)
             largo = dict(CONFIG_TEST, MAX_FA_PER_HOUR="2.0")
-            self.assertTrue(
-                valuta(allarmi, largo, root)["entro_budget"]
-            )
+            self.assertEqual(valuta(allarmi, largo, root), risultato)
 
     def test_scegli_vincitore(self) -> None:
         config = dict(CONFIG_TEST)
         self.assertIsNone(scegli_vincitore({}, config))
-        # Entro budget: vince il recall più alto, non il FA/ora più basso.
+        # Senza limite decide solo il recall: in parità vince il FA/ora più basso
         risultati = {
             "R1": {
                 "falsi_allarmi_ora": 0.2,
                 "recall_episodio": 0.6,
-                "entro_budget": True,
             },
             "02_char_distribution": {
                 "falsi_allarmi_ora": 0.9,
                 "recall_episodio": 0.9,
-                "entro_budget": True,
             },
         }
         self.assertEqual(scegli_vincitore(risultati, config), "02_char_distribution")
@@ -243,40 +250,36 @@ class TestSweepParametri(unittest.TestCase):
             "R2": {
                 "falsi_allarmi_ora": 0.1,
                 "recall_episodio": 0.9,
-                "entro_budget": True,
                 "ritardo": 60.0,
                 "spiegabilita": True,
             },
             "R3": {
                 "falsi_allarmi_ora": 0.1,
                 "recall_episodio": 0.9,
-                "entro_budget": True,
                 "ritardo": 30.0,
                 "spiegabilita": True,
             },
             "R4": {
                 "falsi_allarmi_ora": 0.1,
                 "recall_episodio": 0.9,
-                "entro_budget": True,
                 "ritardo": 30.0,
                 "spiegabilita": False,
             },
         }
         self.assertEqual(scegli_vincitore(pareggio, config), "R3")
-        # Fuori budget: vince il FA/ora più basso anche con recall minore.
+        # Senza budget decide solo il recall: in parità vince il FA/ora più basso
+        # non entra nella scelta, quindi X con recall 1.0 batte Y con recall 0.1.
         fuori = {
             "X": {
                 "falsi_allarmi_ora": 3.0,
                 "recall_episodio": 1.0,
-                "entro_budget": False,
             },
             "Y": {
                 "falsi_allarmi_ora": 1.5,
                 "recall_episodio": 0.1,
-                "entro_budget": False,
             },
         }
-        self.assertEqual(scegli_vincitore(fuori, config), "Y")
+        self.assertEqual(scegli_vincitore(fuori, config), "X")
 
     def test_recall_sovrapposizione_finestre(self) -> None:
         ora = 10 * 3600  # 10:00:00 UTC in secondi da BASE

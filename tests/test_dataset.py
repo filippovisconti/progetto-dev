@@ -241,13 +241,14 @@ class DatasetTest(unittest.TestCase):
         self.assertTrue(event["body_truncated"])
         self.assertEqual(len(event["body"].encode("utf-8")), 16)
 
-    def test_multirun_pattern_test_e_challenge(self) -> None:
+    def test_pattern_run_test_cal_e_train(self) -> None:
         config = load_config(self.root / "config" / "config.env")
-        self.assertEqual(lista_run(config, "RUNS_TEST"), ["test1", "test2", "test3"])
-        self.assertEqual(lista_run(config, "RUNS_CHALLENGE"), ["challenge"])
+        self.assertEqual(lista_run(config, "RUNS_TRAIN"), ["train"])
+        self.assertEqual(lista_run(config, "RUNS_CAL"), ["cal"])
+        self.assertEqual(lista_run(config, "RUNS_TEST"), ["test"])
         warmup = config["WARMUP_DURATION_DEV"]
         cutoff = datetime(2026, 12, 19, 10, 0, int(warmup.rstrip("smh")), tzinfo=UTC)
-        for run in ("test1", "test2", "challenge"):
+        for run in ("test", "cal"):
             (self.root / "results" / f"run_{run}.json").write_text(
                 json.dumps(
                     {"run": run, "profile": "dev", "start_run_utc": START_UTC}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlli sul baseline 04_isolation_forest (fuori dai criteri D28)."""
+"""Controlli sul quarto rilevatore 04_isolation_forest (in RILEVATORI_MATRICE)."""
 from __future__ import annotations
 
 import importlib.util
@@ -138,7 +138,7 @@ class IsolationForestBaselineTest(unittest.TestCase):
         self.val = _traffico_normale(60 * 20, prefisso="va", n_finestre=8)
         self.test = _traffico_normale(60 * 40, prefisso="te", n_finestre=8)
         # Percentile 50 rende non vuoti gli allarmi sintetici e verifica la
-        # calibrazione su val senza dipendere da un episodio reale.
+        # calibrazione su cal senza dipendere da un episodio reale.
         self.cfg50 = {**CONFIG, "ISOLATION_FOREST_VAL_PERCENTILE": "50"}
 
     def test_addestra_solo_su_train(self) -> None:

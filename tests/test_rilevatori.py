@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlli su interfaccia, calibrazione su val, determinismo e casi noti."""
+"""Controlli su interfaccia, calibrazione su cal, determinismo e casi noti."""
 from __future__ import annotations
 
 import builtins
@@ -150,7 +150,7 @@ class RilevatoriTest(unittest.TestCase):
                     self.assertIsInstance(allarme.features, dict)
                     self.assertIsInstance(allarme.valori_normali, dict)
 
-    def test_calibrazione_solo_su_val(self) -> None:
+    def test_calibrazione_solo_su_cal(self) -> None:
         self.assertEqual(calibra_soglia([0.0, 1.0, 2.0, 3.0], 50.0), 1.5)
         with self.assertRaises(ValueError):
             calibra_soglia([], 99.5)

@@ -129,7 +129,7 @@ Esegue rilevatori e valutazione sui dati in `data/`/`results/` e genera:
 - `results/tabella_precisione.md` — tabella di precisione e falsi allarmi;
 - `results/criteri_accettazione.md` — criteri di accettazione ed esito, con confronto di `03_hybrid` verso il migliore tra `01_base`, `02_char_distribution` e `04_isolation_forest`;
 - `results/bootstrap_appaiato.md` — verifica con bootstrap appaiato per ciclo completo di 36 episodi (`-cN`, primo ciclo senza suffisso) sugli episodi di `test`;
-- `results/confronto_difficolta.md` — confronto per difficoltà, media macro e falsi allarmi/ora;
+- `results/confronto_difficolta.md` — confronto per difficoltà e falsi allarmi/ora;
 - `results/confronto_famiglie.md` — recall per famiglia di attacco;
 - `results/confronto_challenge.md` — recall per categoria OWASP sulle challenge;
 - `results/confronto_gobuster.md` — recall sugli episodi `gobuster` con wordlist esterna;

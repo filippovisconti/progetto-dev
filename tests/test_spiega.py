@@ -59,11 +59,11 @@ class SpiegaCliTest(unittest.TestCase):
                 "DATA_DIR": str(self.root / "data"),
                 "RESULTS_DIR": str(self.root / "results"),
                 "RUNS_TRAIN": "train",
-                "RUNS_VAL": "val",
-                "RUNS_TEST": "test1",
+                "RUNS_CAL": "cal",
+                "RUNS_TEST": "test",
             }
         )
-        for run in ("train", "val", "test1"):
+        for run in ("train", "cal", "test"):
             (self.root / "results" / f"run_{run}.json").write_text(
                 json.dumps(
                     {
@@ -80,8 +80,8 @@ class SpiegaCliTest(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
-        (self.root / "data" / "val_nginx.log").write_text(
-            make_line("2026-12-19T10:01:00Z", "val-1", "/api/Users") + "\n",
+        (self.root / "data" / "cal_nginx.log").write_text(
+            make_line("2026-12-19T10:01:00Z", "cal-1", "/api/Users") + "\n",
             encoding="utf-8",
         )
         self.test_events = [
@@ -89,7 +89,7 @@ class SpiegaCliTest(unittest.TestCase):
             make_line("2026-12-19T10:02:00Z", "att-a", "/api/Users/aaaa"),
             make_line("2026-12-19T10:03:00Z", "att-b", "/api/Users/bbbbbbbb"),
         ]
-        (self.root / "data" / "test1_nginx.log").write_text(
+        (self.root / "data" / "test_nginx.log").write_text(
             "\n".join(self.test_events) + "\n", encoding="utf-8"
         )
 
@@ -100,10 +100,10 @@ class SpiegaCliTest(unittest.TestCase):
 
     def test_elenco_e_indice_arbitrario_non_negli_esempi(self) -> None:
         elenco = self._esegui(
-            ["--run", "test1", "--rilevatore", "01_base", "--elenco"]
+            ["--run", "test", "--rilevatore", "01_base", "--elenco"]
         )
         righe = elenco.splitlines()
-        self.assertEqual(righe[0], "Run: test1 — rilevatore: 01_base — allarmi: 2")
+        self.assertEqual(righe[0], "Run: test — rilevatore: 01_base — allarmi: 2")
         self.assertIn("1. ", righe[1])
         self.assertIn("att-a", righe[1])
         self.assertIn("2. ", righe[2])
@@ -112,7 +112,7 @@ class SpiegaCliTest(unittest.TestCase):
         # L'allarme 2 non è tra gli esempi (che riguardano solo attacchi noti):
         # la CLI lo ricalcola e lo spiega lo stesso per indice.
         testo = self._esegui(
-            ["--run", "test1", "--rilevatore", "01_base", "--indice", "2"]
+            ["--run", "test", "--rilevatore", "01_base", "--indice", "2"]
         )
         self.assertIn("Allarme: 2/2", testo)
         self.assertIn("Timestamp UTC: 2026-12-19T10:03:00+00:00", testo)
@@ -126,12 +126,12 @@ class SpiegaCliTest(unittest.TestCase):
 
     def test_request_id_coincide_con_indice_e_selezione_stretta(self) -> None:
         per_indice = self._esegui(
-            ["--run", "test1", "--rilevatore", "01_base", "--indice", "1"]
+            ["--run", "test", "--rilevatore", "01_base", "--indice", "1"]
         )
         per_id = self._esegui(
             [
                 "--run",
-                "test1",
+                "test",
                 "--rilevatore",
                 "01_base",
                 "--request-id",
@@ -140,7 +140,7 @@ class SpiegaCliTest(unittest.TestCase):
         )
         self.assertEqual(per_indice, per_id)
 
-        allarmi, _ = carica_allarmi("test1", "01_base", self.config, self.root)
+        allarmi, _ = carica_allarmi("test", "01_base", self.config, self.root)
         with self.assertRaisesRegex(ValueError, "fuori dall'intervallo 1..2"):
             seleziona_per_indice(allarmi, 3)
         with self.assertRaisesRegex(ValueError, "nessun allarme"):
@@ -148,11 +148,11 @@ class SpiegaCliTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ambiguo"):
             seleziona_per_request_id(allarmi + allarmi[:1], "att-a")
 
-    def test_val_multiple_sommate_e_senza_registro_attacchi(self) -> None:
-        (self.root / "results" / "run_val2.json").write_text(
+    def test_cal_multiple_sommate_e_senza_registro_attacchi(self) -> None:
+        (self.root / "results" / "run_cal2.json").write_text(
             json.dumps(
                 {
-                    "run": "val2",
+                    "run": "cal2",
                     "profile": "dev",
                     "start_run_utc": START_UTC,
                     "end_run_utc": END_UTC,
@@ -160,33 +160,33 @@ class SpiegaCliTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        (self.root / "data" / "val2_nginx.log").write_text(
-            make_line("2026-12-19T10:02:00Z", "val2-1", "/api/Users") + "\n"
-            + make_line("2026-12-19T10:03:00Z", "val2-2", "/api/Users") + "\n",
+        (self.root / "data" / "cal2_nginx.log").write_text(
+            make_line("2026-12-19T10:02:00Z", "cal2-1", "/api/Users") + "\n"
+            + make_line("2026-12-19T10:03:00Z", "cal2-2", "/api/Users") + "\n",
             encoding="utf-8",
         )
-        self.config["RUNS_VAL"] = "val,val2"
+        self.config["RUNS_CAL"] = "cal,cal2"
         self.assertFalse(
-            (self.root / "data" / "registro_attacchi_val.csv").exists()
+            (self.root / "data" / "registro_attacchi_cal.csv").exists()
         )
         self.assertFalse(
-            (self.root / "data" / "registro_attacchi_val2.csv").exists()
+            (self.root / "data" / "registro_attacchi_cal2.csv").exists()
         )
 
         from src.esperimento.valutazione import esecuzione, spiega
 
-        train, val, contesto = esecuzione.prepara_train_val(
+        train, cal, contesto = esecuzione.prepara_train_cal(
             self.config, self.root
         )
         self.assertEqual(len(train), 3)
-        self.assertEqual(len(val), 3)
-        self.assertEqual(contesto.run, "val,val2")
+        self.assertEqual(len(cal), 3)
+        self.assertEqual(contesto.run, "cal,cal2")
         self.assertAlmostEqual(
             contesto.ore,
             2.0 * (timedelta(hours=1) - timedelta(seconds=10)).total_seconds()
             / 3600.0,
         )
-        self.assertIs(spiega.prepara_train_val, esecuzione.prepara_train_val)
+        self.assertIs(spiega.prepara_train_cal, esecuzione.prepara_train_cal)
         self.assertIs(
             spiega.prepara_rilevatore, esecuzione.prepara_rilevatore
         )
@@ -200,7 +200,7 @@ class SpiegaCliTest(unittest.TestCase):
             side_effect=vieta,
         ):
             testo = self._esegui(
-                ["--run", "test1", "--rilevatore", "01_base", "--indice", "1"]
+                ["--run", "test", "--rilevatore", "01_base", "--indice", "1"]
             )
         self.assertIn("Spiegazione: ", testo)
 
@@ -230,9 +230,9 @@ class SpiegaCliTest(unittest.TestCase):
             }
             for posizione, percorso in enumerate(uri, start=1)
         ]
-        elenco = formatta_elenco("test1", "03_hybrid", [allarme])
+        elenco = formatta_elenco("test", "03_hybrid", [allarme])
         self.assertIn("finestra ", elenco)
-        testo = formatta_allarme("test1", allarme, eventi, 1, 1)
+        testo = formatta_allarme("test", allarme, eventi, 1, 1)
         self.assertIn("Richiesta: GET /api/Users, GET /api/Users/a, GET /api/Users/b", testo)
         self.assertIn("e altre 1 richieste", testo)
         self.assertIn("Spiegazione: Il rilevatore 03_hybrid ha segnalato la finestra", testo)

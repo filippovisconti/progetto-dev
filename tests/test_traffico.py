@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Controllo di uscita del traffico generato: manifest, log e distribuzione delle run.
 
-Valida i prodotti delle run `train`, `val`, `test1`, `test2`, `test3` e
-`challenge` generate da `scripts/01_genera_traffico.sh`:
-`results/run_<run>.json` e `data/<run>_nginx.log`. Il pool IP resta nel volume
+Valida i prodotti delle run `train`, `cal` e `test` generate da
+`scripts/01_genera_traffico.sh`: `results/run_<run>.json` e
+`data/<run>_nginx.log`, più i registri attacchi/richieste della run `test`.
+Il pool IP resta nel volume
 `locust_results` (D26): qui si verifica che ogni IP del log stia in
 `IP_POOL_CIDR` e che il traffico normale non porti l'UA d'attacco (D27).
 
@@ -11,12 +12,13 @@ Eseguibile con:
     python3 -m unittest tests/test_traffico.py
     python3 -m unittest discover -s tests
 
-Se nessun artefatto è presente il test viene saltato (traffico non ancora generato);
+Se gli artefatti della run `test` non sono ancora presenti il test viene saltato;
 se ne manca solo una parte fallisce elencando i file assenti, perché la generazione non è completa.
 """
 
 from __future__ import annotations
 
+import csv
 import ipaddress
 import json
 import re
@@ -26,7 +28,25 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-RUNS = ("train", "val", "test1", "test2", "test3", "challenge")
+RUNS = ("train", "cal", "test")
+RUNS_SENZA_ATTACCHI = ("train", "cal")
+RUN_TEST = "test"
+
+REQUIRED_ATTACK_FIELDS = {
+    "id_episodio",
+    "inizio_utc",
+    "fine_utc",
+    "ip_attaccante",
+    "strumento",
+    "tipo_attacco",
+    "categoria_owasp",
+    "bersaglio",
+    "famiglia",
+    "difficolta",
+    "user_agent",
+}
+
+REQUIRED_REQUEST_FIELDS = {"timestamp_utc", "ip", "metodo", "path", "user_agent"}
 
 # Campi scritti da nginx/log_format.conf: ogni riga del log deve averli tutti.
 REQUIRED_LOG_FIELDS = {
@@ -114,13 +134,7 @@ def duration_key(run: str, profile: str) -> str:
     """Chiave config.env della durata attesa per una run."""
     if profile == "dev":
         return "RUN_DURATION_DEV"
-    if run == "train":
-        return "RUN_DURATION_TRAIN"
-    if run == "val":
-        return "RUN_DURATION_VAL"
-    if run.startswith("test"):
-        return "RUN_DURATION_TEST"
-    return "RUN_DURATION_CHALLENGE"
+    return f"RUN_DURATION_{run.upper()}"
 
 
 def load_log(path: Path) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
@@ -140,7 +154,7 @@ def load_log(path: Path) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
 
 
 class TrafficoTest(unittest.TestCase):
-    """Verifica i prodotti delle run train/val/test."""
+    """Verifica i prodotti delle run train/cal/test."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -162,19 +176,11 @@ class TrafficoTest(unittest.TestCase):
             )
             for run in RUNS
         }
-        if not any(
-            any(path.is_file() for path in artifacts[run])
-            for run in ("test1", "test2", "test3", "challenge")
-        ):
+        test_manifest, _ = artifacts[RUN_TEST]
+        if not test_manifest.is_file():
             raise unittest.SkipTest(
-                "artefatti delle run assenti (nessuna run test1..3/challenge): "
-                "esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
-            )
-        all_missing = all(not any(path.is_file() for path in paths) for paths in artifacts.values())
-        if all_missing:
-            raise unittest.SkipTest(
-                "artefatti di train/val/test/challenge assenti: "
-                "esegui prima scripts/01_genera_traffico.sh train|val|test1..3|challenge"
+                "artefatti della run test assenti: "
+                "esegui prima scripts/01_genera_traffico.sh test"
             )
 
         cls.network = ipaddress.ip_network(cls.config["IP_POOL_CIDR"], strict=False)
@@ -275,6 +281,88 @@ class TrafficoTest(unittest.TestCase):
                         f"atteso {expected}s da {duration_key(run, profile)}"
                     ),
                 )
+
+    # --- Campagna e registri -------------------------------------------------
+
+    def _registro_path(self, key: str, run: str) -> Path:
+        return self.data_dir / pattern_file(self.config[key], run)
+
+    def _read_csv(self, path: Path, required: set[str]) -> list[dict[str, str]]:
+        if not path.is_file():
+            self.fail(f"registro mancante: {path.relative_to(self.root)}")
+        with path.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            mancanti = sorted(required - set(reader.fieldnames or ()))
+            self.assertFalse(mancanti, f"{path.name}: colonne mancanti {mancanti}")
+            return list(reader)
+
+    def test_run_senza_attacchi(self) -> None:
+        for run in RUNS_SENZA_ATTACCHI:
+            with self.subTest(run=run):
+                for key in ("ATTACK_LOG_PATTERN", "REQUEST_LOG_PATTERN"):
+                    path = self._registro_path(key, run)
+                    self.assertFalse(
+                        path.exists(),
+                        f"run {run} senza campagna ma esiste {path.relative_to(self.root)}",
+                    )
+                with_attack_ua = [
+                    entry
+                    for entry in self._entries(run)
+                    if str(entry.get("user_agent", "")).startswith("cyberai-attack/")
+                ]
+                self.assertFalse(
+                    with_attack_ua,
+                    f"run {run}: {len(with_attack_ua)} richieste con UA d'attacco",
+                )
+
+    def test_registro_attacchi_test(self) -> None:
+        manifest = self._manifest(RUN_TEST)
+        righe = self._read_csv(
+            self._registro_path("ATTACK_LOG_PATTERN", RUN_TEST), REQUIRED_ATTACK_FIELDS
+        )
+        self.assertTrue(righe, f"registro_attacchi_{RUN_TEST}.csv vuoto")
+        ids = [riga["id_episodio"] for riga in righe]
+        self.assertEqual(len(ids), len(set(ids)), "id_episodio duplicati nel registro attacchi")
+        for riga in righe:
+            self.assertEqual(
+                riga["user_agent"],
+                f"cyberai-attack/{RUN_TEST}/{riga['id_episodio']}",
+                f"episodio {riga['id_episodio']}: user_agent non coerente",
+            )
+            self._utc(riga["inizio_utc"], f"episodio {riga['id_episodio']}: inizio_utc")
+            self._utc(riga["fine_utc"], f"episodio {riga['id_episodio']}: fine_utc")
+        if manifest["profile"] != "prod":
+            return
+        # La modalità completa prevede 72 episodi gobuster e 24 challenge.
+        gobuster = [riga for riga in righe if riga["strumento"] == "gobuster"]
+        challenge = [riga for riga in righe if riga["strumento"] == "challenges"]
+        self.assertEqual(
+            len(gobuster),
+            int(self.config["GENERALIZZAZIONE_EPISODI"]),
+            "episodi gobuster diversi da GENERALIZZAZIONE_EPISODI",
+        )
+        self.assertEqual(len(challenge), 24, "episodi challenge diversi da 24")
+
+    def test_registro_richieste_test(self) -> None:
+        attacchi = self._read_csv(
+            self._registro_path("ATTACK_LOG_PATTERN", RUN_TEST), REQUIRED_ATTACK_FIELDS
+        )
+        user_agent_attesi = {
+            f"cyberai-attack/{RUN_TEST}/{riga['id_episodio']}" for riga in attacchi
+        }
+        richieste = self._read_csv(
+            self._registro_path("REQUEST_LOG_PATTERN", RUN_TEST), REQUIRED_REQUEST_FIELDS
+        )
+        self.assertTrue(richieste, f"registro_richieste_{RUN_TEST}.csv vuoto")
+        for numero, riga in enumerate(richieste, start=2):
+            contesto = f"registro_richieste_{RUN_TEST}.csv riga {numero}"
+            self.assertIn(riga["user_agent"], user_agent_attesi, f"{contesto}: UA senza episodio")
+            self.assertIn(
+                ipaddress.ip_address(riga["ip"]),
+                self.network,
+                f"{contesto}: IP {riga['ip']} fuori da IP_POOL_CIDR",
+            )
+            self._utc(riga["timestamp_utc"], f"{contesto}: timestamp_utc")
 
     # --- Log Nginx -----------------------------------------------------------
 

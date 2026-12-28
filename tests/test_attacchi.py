@@ -311,15 +311,16 @@ class VariantiTest(unittest.TestCase):
         self.assertEqual({e.famiglia for e in episodes}, set(challenges.GROUPS))
 
     def test_generalizzazione_18_episodi_deterministici(self) -> None:
+        count = int(self.config["GENERALIZZAZIONE_EPISODI"])
         episodes = varianti.episodi_generalizzazione("conferma", 411)
-        self.assertEqual(len(episodes), 18)
+        self.assertEqual(len(episodes), count)
         self.assertEqual(
             episodes,
             varianti.episodi_generalizzazione("conferma", 411),
         )
         self.assertEqual(
             {e.id_episodio for e in episodes},
-            {f"conferma-gobuster-{index:02d}" for index in range(1, 19)},
+            {f"conferma-gobuster-{index:02d}" for index in range(1, count + 1)},
         )
         for episode in episodes:
             self.assertEqual(episode.id_episodio[: len("conferma-")], "conferma-")
@@ -359,6 +360,7 @@ class CampagnaTest(unittest.TestCase):
         seconds: int = 10000,
         tmp: Path,
         pool_path: Path | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> tuple[_Clock, list[tuple[Any, ...]]]:
         clock = _Clock()
         env = dict(self.config)
@@ -373,6 +375,8 @@ class CampagnaTest(unittest.TestCase):
             ),
             "ATTACK_OUT_DIR": str(tmp),
         })
+        if extra_env:
+            env.update(extra_env)
         if pool_path is not None:
             env["IP_POOL_PATH"] = str(pool_path)
         else:
@@ -574,6 +578,7 @@ class CampagnaTest(unittest.TestCase):
         self.assertGreater((max(starts) - min(starts)).total_seconds(), 500)
 
     def test_generalizzazione_18_episodi_senza_cicli(self) -> None:
+        expected = int(self.config["GENERALIZZAZIONE_EPISODI"])
         with tempfile.TemporaryDirectory() as tmp_name:
             tmp = Path(tmp_name)
             pool = _pool_file(tmp, "conferma", self.active)
@@ -585,9 +590,9 @@ class CampagnaTest(unittest.TestCase):
                 pool_path=pool,
             )
             rows = _csv_rows(tmp / "registro_attacchi_conferma.csv")
-        self.assertEqual(len(rows), 18)
+        self.assertEqual(len(rows), expected)
         ids = [row["id_episodio"] for row in rows]
-        self.assertEqual(len(set(ids)), 18)
+        self.assertEqual(len(set(ids)), expected)
         self.assertTrue(all(i.startswith("conferma-gobuster-") for i in ids))
         self.assertTrue(all(row["strumento"] == "gobuster" for row in rows))
         self.assertTrue(all(row["tipo_attacco"] == "scanning-gobuster" for row in rows))
@@ -613,7 +618,7 @@ class CampagnaTest(unittest.TestCase):
             )
             rows = _csv_rows(tmp / "registro_attacchi_conferma.csv")
         self.assertGreater(len(rows), 0)
-        self.assertLess(len(rows), 18)
+        self.assertLess(len(rows), int(self.config["GENERALIZZAZIONE_EPISODI"]))
         self.assertEqual(len(benign), len(rows))
 
     def test_mode_generalizzazione_valido_e_invalido(self) -> None:
@@ -875,6 +880,124 @@ class CampagnaTest(unittest.TestCase):
             self.assertTrue(url.startswith("http://nginx:8080/"))
             self.assertIn(url[len("http://nginx:8080"):], known)
 
+    def test_mode_completa_fasi_distribuzione_e_cicli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_name:
+            tmp = Path(tmp_name)
+            pool = _pool_file(tmp, "test", self.active)
+            clock = _Clock()
+            deadline = clock.now + timedelta(seconds=8 * 3600)
+            env = dict(self.config)
+            env.update({
+                "RUN_NAME": "test",
+                "RUN_PROFILE": "prod",
+                "RUN_SEED": "707",
+                "SEED_ATTACK": "515",
+                "ATTACK_MODE": "completa",
+                "GENERALIZZAZIONE_EPISODI": "72",
+                "ATTACK_DEADLINE_UTC": impostazioni._stamp(deadline),
+                "ATTACK_OUT_DIR": str(tmp),
+                "IP_POOL_PATH": str(pool),
+            })
+            stderr = io.StringIO()
+            benign_calls: list[tuple[Any, ...]] = []
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    contextlib.redirect_stderr(stderr), \
+                    mock.patch.object(
+                        piano, "_write_request_log",
+                        wraps=piano._write_request_log,
+                    ) as write_mock:
+                piano.main(
+                    utc_now=clock,
+                    benign_history=lambda *a, **k: benign_calls.append(a),
+                    execute=lambda *a, **k: None,
+                    sleep=clock.sleep,
+                )
+            attack = _csv_rows(tmp / "registro_attacchi_test.csv")
+            requests_rows = _csv_rows(tmp / "registro_richieste_test.csv")
+            log_lines = stderr.getvalue()
+            with mock.patch.dict(os.environ, env, clear=True):
+                config = impostazioni.carica_configurazione()
+                phases = piano._complete_schedule(
+                    config, deadline - timedelta(seconds=8 * 3600)
+                )
+        self.assertGreater(len(attack), 0)
+        self.assertEqual(requests_rows, [])
+        self.assertGreater(len(benign_calls), 0)
+        ids = [row["id_episodio"] for row in attack]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(
+            all(
+                row["user_agent"] == f"cyberai-attack/test/{row['id_episodio']}"
+                for row in attack
+            )
+        )
+        gobuster = [r for r in attack if r["strumento"] == "gobuster"]
+        challenge = [r for r in attack if r["id_episodio"].startswith("challenge-")]
+        self.assertTrue(all(r["ip_attaccante"] in self.active for r in challenge))
+        self.assertTrue(all(r["ip_attaccante"] not in self.active for r in gobuster))
+        matrix = [
+            r for r in attack
+            if r["strumento"] != "gobuster"
+            and not r["id_episodio"].startswith("challenge-")
+        ]
+        self.assertEqual(len(gobuster), 72)
+        self.assertEqual(len(challenge), 24)
+        self.assertEqual(len({r["id_episodio"] for r in challenge}), 24)
+        self.assertTrue(
+            all(r["id_episodio"].startswith("test-gobuster-") for r in gobuster)
+        )
+        per_cycle = 12 * self.episodi
+        self.assertGreaterEqual(len(matrix) // per_cycle, 2)
+        self.assertEqual(len(matrix) % per_cycle, 0)
+        cycles = set()
+        for row in matrix:
+            head, _, tail = row["id_episodio"].rpartition("-c")
+            cycles.add(int(tail) if head and tail.isdigit() else 1)
+        self.assertIn(1, cycles)
+        self.assertIn(2, cycles)
+        starts = [parse_utc(r["inizio_utc"]) for r in attack]
+        ends = [parse_utc(r["fine_utc"]) for r in attack]
+        self.assertTrue(
+            all(start <= end <= deadline for start, end in zip(starts, ends))
+        )
+        self.assertEqual(len(phases), 4)
+        for phase_index, phase in enumerate(phases):
+            gob = [target for ep, target in phase if ep.id_episodio.startswith("test-gobuster-")]
+            cha = [target for ep, target in phase if ep.id_episodio.startswith("challenge-")]
+            targets = [target for _, target in phase]
+            self.assertEqual(len(gob), 18)
+            self.assertEqual(len(cha), 6)
+            self.assertEqual(targets, sorted(targets))
+            self.assertGreater((max(gob) - min(gob)).total_seconds(), 1800)
+            self.assertGreater((max(cha) - min(cha)).total_seconds(), 1800)
+            self.assertIn(f"[campagna] fase {phase_index + 1}/4", log_lines)
+        self.assertGreaterEqual(write_mock.call_count, 4)
+
+    def test_fasi_campagna_configurabile_e_validata(self) -> None:
+        env = dict(self.config)
+        env.pop("FASI_CAMPAGNA", None)
+        env.update({
+            "RUN_NAME": "test",
+            "RUN_PROFILE": "prod",
+            "ATTACK_MODE": "completa",
+            "SEED_ATTACK": "515",
+            "ATTACK_DEADLINE_UTC": impostazioni._stamp(
+                datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
+            ),
+        })
+        with mock.patch.dict(os.environ, env, clear=True):
+            config = impostazioni.carica_configurazione()
+        self.assertEqual(config.mode, "completa")
+        self.assertEqual(config.fasi_campagna, 4)
+        env["FASI_CAMPAGNA"] = "2"
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(impostazioni.carica_configurazione().fasi_campagna, 2)
+        for invalid in ("0", "-1", "abc"):
+            env["FASI_CAMPAGNA"] = invalid
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    self.assertRaises(RuntimeError):
+                impostazioni.carica_configurazione()
+
     def test_finestra_run_copre_tutti_gli_episodi(self) -> None:
         kwargs = {
             "history_requests": int(self.config["ATTACK_HISTORY_REQUESTS"]),
@@ -895,14 +1018,16 @@ class CampagnaTest(unittest.TestCase):
             self.assertLessEqual(
                 strumenti._required_seconds(matrix, **kwargs), window_test
             )
-            window_challenge = (
-                parse_timespan_seconds(self.config["RUN_DURATION_CHALLENGE"])
-                - int(self.config["ATTACK_START_DELAY_PROD"])
-                - int(self.config["ATTACK_END_MARGIN_PROD"])
-            )
+            window_challenge = window_test
             self.assertLessEqual(
                 strumenti._required_seconds(
                     varianti.episodi_challenge("challenge", 414), **kwargs
+                ),
+                window_challenge,
+            )
+            self.assertLessEqual(
+                strumenti._required_seconds(
+                    varianti.episodi_generalizzazione("test", 515), **kwargs
                 ),
                 window_challenge,
             )

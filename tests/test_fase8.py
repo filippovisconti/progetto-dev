@@ -20,10 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 CONFIG = {
     "RUNS_TRAIN": "train",
-    "RUNS_VAL": "val",
-    "RUNS_TEST": "test1",
-    "RUNS_CHALLENGE": "challenge",
-    "RUNS_CONFERMA": "lunga",
+    "RUNS_CAL": "cal",
+    "RUNS_TEST": "test",
     "DATA_DIR": "data",
     "RESULTS_DIR": "results",
     "CHECKSUM_FILE": "dati.sha256",
@@ -81,17 +79,21 @@ class ScaricaDatiTest(unittest.TestCase):
             "https://github.com/org/repo/releases/download/dataset-v1/run_train.json",
         )
 
-    def test_conferma_incluso_con_log_e_registri(self) -> None:
-        self.assertIn("lunga_nginx.log", self.data_names)
-        self.assertIn("registro_attacchi_lunga.csv", self.data_names)
-        self.assertIn("registro_richieste_lunga.csv", self.data_names)
-        self.assertIn("run_lunga.json", self.results_names)
+    def test_test_misto_incluso_con_log_e_registri(self) -> None:
+        self.assertIn("train_nginx.log", self.data_names)
+        self.assertIn("cal_nginx.log", self.data_names)
+        self.assertIn("test_nginx.log", self.data_names)
+        self.assertIn("registro_attacchi_test.csv", self.data_names)
+        self.assertIn("registro_richieste_test.csv", self.data_names)
+        self.assertIn("run_test.json", self.results_names)
+        self.assertNotIn("registro_attacchi_cal.csv", self.data_names)
 
-    def test_config_senza_conferma_compatibile(self) -> None:
-        config = {k: v for k, v in CONFIG.items() if k != "RUNS_CONFERMA"}
+    def test_config_senza_cal_compatibile(self) -> None:
+        config = {k: v for k, v in CONFIG.items() if k != "RUNS_CAL"}
         data_names, results_names = scarica_dati.distribuzione_attesa(config)
-        self.assertNotIn("lunga_nginx.log", data_names)
-        self.assertIn("challenge_nginx.log", data_names)
+        self.assertNotIn("cal_nginx.log", data_names)
+        self.assertIn("test_nginx.log", data_names)
+        self.assertIn("registro_attacchi_test.csv", data_names)
         self.assertIn("run_train.json", results_names)
 
     def test_successo_senza_gh_e_distribuzione(self) -> None:
@@ -119,9 +121,9 @@ class ScaricaDatiTest(unittest.TestCase):
         staging = self.root / "staging"
         staging.mkdir()
         for name, content in self.contents.items():
-            if name != "val_nginx.log":
+            if name != "cal_nginx.log":
                 (staging / name).write_bytes(content)
-        with self.assertRaisesRegex(FileNotFoundError, "val_nginx.log"):
+        with self.assertRaisesRegex(FileNotFoundError, "cal_nginx.log"):
             scarica_dati.verifica_impronte(self.root / CONFIG["CHECKSUM_FILE"], staging)
 
     def test_http_404_errore_chiaro(self) -> None:
@@ -158,7 +160,7 @@ class ConsegnaTest(unittest.TestCase):
         if not all(path.is_file() for path in targets.values()):
             self.skipTest("dataset locale incompleto: verifica impronte saltata")
         if set(impronte) != data_names | results_names:
-            # La run lunga è in corso: dati.sha256 si rigenera alla sua fine.
+            # La run test è in corso: dati.sha256 si rigenera alla sua fine.
             self.skipTest("dati.sha256 non ancora allineato alle run in corso")
         self.assertFalse(any("ip_pool_" in name for name in impronte))
         with tempfile.TemporaryDirectory(prefix="fase8-verifica-") as staging_name:
