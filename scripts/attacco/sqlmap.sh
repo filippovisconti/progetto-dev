@@ -2,9 +2,9 @@
 # sqlmap su TARGET_URL con X-Forwarded-For: solo nginx nella rete interna, mai indirizzi esterni.
 set -euo pipefail
 
-# Tetto wall-clock anti-saturazione: nessun default cablato, va in config/config.env.
+# Tetto wall-clock anti-saturazione: nessun default cablato, va in config/config.esperimento.env.
 if [ -z "${SQLMAP_MAX_DURATION_SEC:-}" ]; then
-    printf 'ERRORE: SQLMAP_MAX_DURATION_SEC non impostata: impostarla in config/config.env.\n' >&2
+    printf 'ERRORE: SQLMAP_MAX_DURATION_SEC non impostata: impostarla in config/config.esperimento.env.\n' >&2
     exit 2
 fi
 

@@ -971,6 +971,11 @@ class CampagnaTest(unittest.TestCase):
             self.assertGreater((max(gob) - min(gob)).total_seconds(), 1800)
             self.assertGreater((max(cha) - min(cha)).total_seconds(), 1800)
             self.assertIn(f"[campagna] fase {phase_index + 1}/4", log_lines)
+            for ep, target in phase:
+                self.assertLessEqual(
+                    target + timedelta(seconds=piano._episode_cost(ep, config)),
+                    deadline - timedelta(seconds=60),
+                )
         self.assertGreaterEqual(write_mock.call_count, 4)
 
     def test_fasi_campagna_configurabile_e_validata(self) -> None:

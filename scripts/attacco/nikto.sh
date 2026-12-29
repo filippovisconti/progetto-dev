@@ -2,10 +2,10 @@
 # Nikto contro il solo TARGET_URL della rete interna: nessun indirizzo esterno.
 set -euo pipefail
 
-# Limiti anti-saturazione: nessun default cablato, vanno configurati in config/config.env.
+# Limiti anti-saturazione: nessun default cablato, vanno configurati in config/config.esperimento.env.
 for var in NIKTO_MAX_DURATION_SEC NIKTO_PAUSE_SEC; do
     if [ -z "${!var:-}" ]; then
-        printf 'ERRORE: %s non impostata: impostarla in config/config.env.\n' "$var" >&2
+        printf 'ERRORE: %s non impostata: impostarla in config/config.esperimento.env.\n' "$var" >&2
         exit 2
     fi
 done

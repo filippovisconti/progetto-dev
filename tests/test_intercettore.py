@@ -9,6 +9,7 @@ import os
 import socket
 import sys
 import threading
+import time
 import types
 import unittest
 from datetime import UTC, datetime
@@ -52,6 +53,10 @@ class _UpstreamHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/missing"):
             status = 404
             payload = b"not found"
+        elif self.path.startswith("/slow"):
+            time.sleep(0.4)
+            status = 200
+            payload = b"slow response"
         elif self.path.startswith("/bad-gateway"):
             status = 502
             payload = b"upstream error"
@@ -64,7 +69,11 @@ class _UpstreamHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(payload)
+            try:
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                # L'upstream lento può scrivere quando il proxy ha già chiuso.
+                pass
 
     do_GET = _handle
     do_POST = _handle
@@ -230,6 +239,19 @@ class IntercettoreTest(unittest.TestCase):
         self.assertEqual(len(upstream.server.records), 1)
         self.assertEqual(len(sink), 1)
         self.assertEqual(sink[0][3], "/bad-gateway")
+
+    def test_timeout_lettura_proxy_registra_comunque_la_richiesta(self) -> None:
+        sink: list[tuple[str, str, str, str, str]] = []
+        with _Upstream() as upstream, Intercettore(
+            upstream.url, EPISODE_IP, EPISODE_UA, sink, timeout=0.15
+        ) as proxy_url:
+            status, _headers, _body = _request(proxy_url, "GET", "/slow?q=1")
+        self.assertEqual(status, 502)
+        self.assertEqual(len(sink), 1)
+        self.assertEqual(sink[0][1:3], (EPISODE_IP, "GET"))
+        self.assertEqual(sink[0][3], "/slow?q=1")
+        self.assertEqual(sink[0][4], EPISODE_UA)
+        self.assertEqual(len(upstream.server.records), 1)
 
     def test_chiude_server_anche_su_eccezione(self) -> None:
         with _Upstream() as upstream:

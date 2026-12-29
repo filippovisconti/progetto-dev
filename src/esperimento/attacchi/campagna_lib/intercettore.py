@@ -121,9 +121,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             )
             payload = body if body or method in ("POST", "PUT", "PATCH") else None
             connection.request(method, path, body=payload, headers=headers)
-            response = connection.getresponse()
-            # Registra solo dopo una risposta upstream: un inoltro fallito non
-            # lascia righe senza la corrispondente richiesta nel log Nginx.
+            # Nginx logga comunque le richieste ricevute anche se il proxy va in
+            # timeout in lettura, quindi registriamo appena l'invio è riuscito:
+            # un inoltro fallito per connessione rifiutata non aggiunge righe.
             _request_sink_add(
                 server.request_sink,
                 server.episode_ip,
@@ -131,6 +131,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 upstream_url,
                 server.episode_user_agent,
             )
+            response = connection.getresponse()
             status = response.status
             reason = response.reason
             response_headers = response.getheaders()

@@ -276,7 +276,10 @@ def _complete_schedule(
             used += cycle_cost
             next_cycle += 1
         items = _interleave_episodes(matrix_eps, fixed)
-        slot = phase_span / len(items) if items else 0.0
+        # Margine per durata episodio e jitter: l'ultima fase non sfora la deadline.
+        costo_fase = max((_episode_cost(e, config) for e in items), default=0.0)
+        spazio_utile = max(0.0, phase_span - costo_fase)
+        slot = spazio_utile * 0.88 / len(items) if items else 0.0
         rng = random.Random(f"{config.seed}:completa-fase:{phase_index + 1}")
         targets = [
             phase_start + timedelta(seconds=index * slot + rng.uniform(0.0, slot * 0.55))

@@ -141,6 +141,9 @@ LOCUST_ARGS=(
     --spawn-rate "$SPAWN_RATE"
     --run-time "$RUN_DURATION"
     --csv "/results/$RUN"
+    # Gli errori di richiesta (504/timeout) restano nel report Locust: la
+    # politica del progetto non li filtra e non devono far fallire lo script.
+    --exit-code-on-error 0
 )
 
 # Gli override passano dallo script, non dal command di docker-compose.yml.
