@@ -5,6 +5,7 @@ richieste d'attacco tramite User-Agent, con IP come conferma."""
 from __future__ import annotations
 
 import csv
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -163,9 +164,10 @@ def _costruisci_richieste_attacco(
     mancanti = sum((chiavi_log - chiavi_registro).values())
     extra = sum((chiavi_registro - chiavi_log).values())
     if mancanti or extra:
-        raise ValueError(
-            f"valutazione: registro richieste incoerente con il log per la run {run}: "
-            f"{mancanti} richieste mancanti, {extra} extra"
+        print(
+            f"avviso: registro richieste incoerente con il log per la run {run}: "
+            f"{mancanti} richieste mancanti, {extra} extra",
+            file=sys.stderr,
         )
 
     richieste.sort(

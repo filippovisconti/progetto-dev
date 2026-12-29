@@ -72,8 +72,10 @@ altrimenti `matrice`. L'ordine di difficoltà è `ORDINE_DIFFICOLTA =
   conta le righe per `(ip, metodo, path, user_agent)` (senza timestamp, perché
   l'orologio del client/proxy e quello di Nginx possono differire di secondi),
   controlla che ogni UA d'episodio sia nel registro attacchi, che l'UA sia
-  univoco nella run, che l'IP coincida con `ip_attaccante` e che non manchino o
-  avanzino richieste. Un'incoerenza è un errore, non un allarme.
+  univoco nella run e che l'IP coincida con `ip_attaccante`; le differenze
+  mancanti/extra del registro sono segnalate come avviso su stderr e non bloccano
+  la valutazione (le richieste vengono prese dal log). Restano errori UA/IP
+  invalidi o duplicati.
 - `carica_contesto(run, root, config, con_attacchi=True)`: carica eventi con la
   **stessa pipeline** di `dataset.load_events`, manifest e ore normali; se
   `con_attacchi=True` aggiunge episodi e richieste. Con `con_attacchi=False`

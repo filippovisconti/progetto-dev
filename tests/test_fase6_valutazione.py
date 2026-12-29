@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1825,13 +1825,16 @@ class TestIntegrazioneD28(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "UA"):
             carica_contesto("test", self.root, self.config)
 
-    def test_registro_richieste_mancante_errore(self) -> None:
+    def test_registro_richieste_mancante_avviso(self) -> None:
         self._costruisci()
         self._riscrivi_richieste("test", lambda righe: righe[:-1])
-        with self.assertRaisesRegex(ValueError, "mancanti"):
-            carica_contesto("test", self.root, self.config)
+        avvisi = io.StringIO()
+        with redirect_stderr(avvisi):
+            contesto = carica_contesto("test", self.root, self.config)
+        self.assertIn("1 richieste mancanti, 0 extra", avvisi.getvalue())
+        self.assertEqual(len(contesto.richieste), 8)
 
-    def test_registro_richieste_extra_errore(self) -> None:
+    def test_registro_richieste_extra_avviso(self) -> None:
         self._costruisci()
 
         def aggiungi_extra(righe: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -1840,8 +1843,12 @@ class TestIntegrazioneD28(unittest.TestCase):
             return righe + [extra]
 
         self._riscrivi_richieste("test", aggiungi_extra)
-        with self.assertRaisesRegex(ValueError, "extra"):
-            carica_contesto("test", self.root, self.config)
+        avvisi = io.StringIO()
+        with redirect_stderr(avvisi):
+            contesto = carica_contesto("test", self.root, self.config)
+        self.assertIn("0 richieste mancanti, 1 extra", avvisi.getvalue())
+        self.assertEqual(len(contesto.richieste), 8)
+        self.assertTrue(all(r.path != "/altro" for r in contesto.richieste))
 
     def test_timestamp_registro_diverso_dal_log_pass(self) -> None:
         # Il registro può avere timestamp di secondo diverso dal log Nginx:
@@ -1903,7 +1910,7 @@ class TestIntegrazioneD28(unittest.TestCase):
         contesto = carica_contesto("test", self.root, self.config)
         self.assertTrue(all("?q=" in richiesta.path for richiesta in contesto.richieste))
 
-    def test_registro_richieste_query_diversa_errore(self) -> None:
+    def test_registro_richieste_query_diversa_avviso(self) -> None:
         self._costruisci()
 
         def cambia_query(righe: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -1911,14 +1918,21 @@ class TestIntegrazioneD28(unittest.TestCase):
             return righe
 
         self._riscrivi_richieste("test", cambia_query)
-        with self.assertRaisesRegex(ValueError, "incoerente"):
-            carica_contesto("test", self.root, self.config)
+        avvisi = io.StringIO()
+        with redirect_stderr(avvisi):
+            contesto = carica_contesto("test", self.root, self.config)
+        self.assertIn("1 richieste mancanti, 1 extra", avvisi.getvalue())
+        self.assertEqual(len(contesto.richieste), 8)
+        self.assertTrue(all(r.path != "/login?q=altra" for r in contesto.richieste))
 
-    def test_duplicato_artificiale_molteplicita_diversa_errore(self) -> None:
+    def test_duplicato_artificiale_molteplicita_avviso(self) -> None:
         self._costruisci()
         self._riscrivi_richieste("test", lambda righe: righe + [dict(righe[0])])
-        with self.assertRaisesRegex(ValueError, "extra"):
-            carica_contesto("test", self.root, self.config)
+        avvisi = io.StringIO()
+        with redirect_stderr(avvisi):
+            contesto = carica_contesto("test", self.root, self.config)
+        self.assertIn("0 richieste mancanti, 1 extra", avvisi.getvalue())
+        self.assertEqual(len(contesto.richieste), 8)
 
 
 if __name__ == "__main__":
