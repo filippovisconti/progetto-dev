@@ -33,9 +33,12 @@ from urllib.parse import parse_qs, urlsplit
 if importlib.util.find_spec("requests") is None:
     _stub = types.ModuleType("requests")
     _stub.RequestException = RuntimeError  # type: ignore[attr-defined]
+    _stub.Timeout = RuntimeError  # type: ignore[attr-defined]
     _stub.get = _stub.post = _stub.delete = _stub.put = lambda *a, **k: None
     _stub.Session = object  # type: ignore[attr-defined]
     sys.modules["requests"] = _stub
+
+import requests
 
 from src.esperimento.attacchi import challenges, varianti
 from src.esperimento.attacchi.campagna_lib import (
@@ -1131,11 +1134,14 @@ class _FakeResponse:
 
 
 class _FakeSession:
-    def __init__(self) -> None:
+    def __init__(self, timeout: bool = False) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.timeout = timeout
 
     def request(self, method: str, url: str, **kwargs: Any) -> _FakeResponse:
         self.calls.append({"method": method, "url": url, **kwargs})
+        if self.timeout:
+            raise requests.Timeout("timeout simulato")
         path = urlsplit(url).path
         if path == "/rest/captcha/":
             return _FakeResponse(200, {"captchaId": 1, "captcha": "1+1", "answer": "2"})
@@ -1161,8 +1167,9 @@ class ChallengesTest(unittest.TestCase):
         self, group: str, timeout: str | None = "4.5",
         *, slug: str | None = None, log_path: str | None = None,
         user_agent: str | None = None, repeats: str | None = "1",
+        timeout_session: bool = False,
     ) -> tuple[int, _FakeSession, str]:
-        fake = _FakeSession()
+        fake = _FakeSession(timeout_session)
         env: dict[str, str] = {} if timeout is None else {"CHALLENGE_TIMEOUT_SEC": timeout}
         if repeats is not None:
             env["CHALLENGE_REPEATS"] = repeats
@@ -1209,6 +1216,26 @@ class ChallengesTest(unittest.TestCase):
             self.assertEqual(rows[0]["ip"], self.IP)
             parse_utc(rows[0]["timestamp_utc"])
             self.assertIn("config/metrics", stderr)
+
+    def test_timeout_registra_richiesta_prima_della_risposta(self) -> None:
+        """Un timeout dopo l'invio non deve perdere la riga nel registro richieste."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = str(Path(tmp) / "richieste.csv")
+            ua = "cyberai-attack/challenge/challenge-access-view-basket"
+            code, fake, _ = self._esegui_gruppo(
+                "access", slug="view-basket", log_path=log_path,
+                user_agent=ua, timeout_session=True,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(len(fake.calls), 1)
+            with Path(log_path).open(encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["ip"], self.IP)
+            self.assertEqual(rows[0]["metodo"], "POST")
+            self.assertEqual(rows[0]["path"], "/api/Users")
+            self.assertEqual(rows[0]["user_agent"], ua)
+            parse_utc(rows[0]["timestamp_utc"])
 
     def test_ripetizione_challenge_da_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

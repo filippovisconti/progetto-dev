@@ -92,9 +92,10 @@ def _request(
         # Body già serializzato per supportare il JSON con chiavi duplicate (HPP).
         req_headers.setdefault("Content-Type", "application/json")
         kwargs["data"] = body
-    response = session.request(method, url, headers=req_headers, **kwargs)
+    # Nginx logga la richiesta appena la riceve: registriamo prima dell'invio
+    # così la riga resta anche se lo strumento va in timeout o viene terminato.
     _append_request_log(url, ip, method, user_agent)
-    return response
+    return session.request(method, url, headers=req_headers, **kwargs)
 
 
 def _json_object(resp: requests.Response) -> dict[str, Any]:
