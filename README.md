@@ -13,6 +13,7 @@ scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 - `docs/DEFINIZIONI.md` spiega i termini tecnici; `docs/PLAN.md` raccoglie decisioni, fasi e controlli.
 - Per il codice bastano `src/esperimento/rilevatori/` (01_base, 02_char_distribution, 03_hybrid, 04_isolation_forest e componenti) e `src/esperimento/valutazione/`; gli altri sottopacchetti sono supporto.
 - Per eseguire: `scripts/00_prepara.sh`, `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh`, `scripts/04_rigenera.sh`; Docker e Compose sono in `deploy/`, i parametri in `config/`.
+- Documentazione tecnica per componente: [`src/esperimento/README.md`](src/esperimento/README.md) (con [`rilevatori/`](src/esperimento/rilevatori/README.md), [`traffico/`](src/esperimento/traffico/README.md), [`attacchi/`](src/esperimento/attacchi/README.md), [`valutazione/`](src/esperimento/valutazione/README.md)), [`src/admin/README.md`](src/admin/README.md), [`src/comandi/README.md`](src/comandi/README.md), [`scripts/README.md`](scripts/README.md), [`config/README.md`](config/README.md), [`deploy/README.md`](deploy/README.md), [`tests/README.md`](tests/README.md).
 
 ## Requisiti e ambiente
 
