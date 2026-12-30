@@ -39,6 +39,21 @@ def _tasso(valore: float) -> str:
     return f"{valore:.2f}".replace(".", ",") + "/h"
 
 
+def _errori_asimmetrici(
+    valore: float,
+    inf: float | None,
+    sup: float | None,
+    limite_sup: float | None = None,
+) -> tuple[float, float] | None:
+    """Barra d'errore (sotto, sopra) da un IC; estremi ritagliati in [0, limite_sup]."""
+    if inf is None or sup is None:
+        return None
+    massimo = float("inf") if limite_sup is None else limite_sup
+    inf_ic = min(max(0.0, float(inf)), massimo)
+    sup_ic = min(max(0.0, float(sup)), massimo)
+    return max(0.0, valore - inf_ic), max(0.0, sup_ic - valore)
+
+
 def disegna_confronto_punti_operativi(
     risultati: dict[str, Any],
     config: dict[str, str],
@@ -122,6 +137,13 @@ def disegna_confronto_punti_operativi(
                 float(metriche[nome]["recall_tier"].get(tier, 0.0))
                 for tier in ORDINE_DIFFICOLTA
             ]
+            ic_tier = metriche[nome].get("recall_tier_ic") or {}
+            errori = []
+            for tier, valore in zip(ORDINE_DIFFICOLTA, valori):
+                ic = ic_tier.get(tier) or {}
+                errori.append(
+                    _errori_asimmetrici(valore, ic.get("inf"), ic.get("sup"), 1.0)
+                )
             assi_recall.bar(
                 ascisse,
                 valori,
@@ -132,10 +154,31 @@ def disegna_confronto_punti_operativi(
                 hatch=TRATTEGGIO_OPACO if nome == NOME_OPACO else None,
                 zorder=3,
             )
-            for x, valore in zip(ascisse, valori):
+            validi = [
+                (x, valore, errore)
+                for x, valore, errore in zip(ascisse, valori, errori)
+                if errore is not None
+            ]
+            if validi:
+                assi_recall.errorbar(
+                    [x for x, _valore, _errore in validi],
+                    [valore for _x, valore, _errore in validi],
+                    yerr=[
+                        [errore[0] for _x, _valore, errore in validi],
+                        [errore[1] for _x, _valore, errore in validi],
+                    ],
+                    fmt="none",
+                    ecolor="#111827",
+                    elinewidth=1.0,
+                    capsize=2.5,
+                    capthick=1.0,
+                    zorder=5,
+                )
+            for x, valore, errore in zip(ascisse, valori, errori):
+                tetto = valore + (errore[1] if errore else 0.0)
                 assi_recall.text(
                     x,
-                    min(valore + 0.025, 1.13),
+                    min(tetto + 0.04, 1.15),
                     _percentuale(valore),
                     ha="center",
                     va="bottom",
@@ -171,6 +214,7 @@ def disegna_confronto_punti_operativi(
             asse: Any,
             valori: list[float],
             etichette: list[str],
+            errori: list[tuple[float, float] | None],
             massimo: float,
             titolo: str,
         ) -> None:
@@ -182,8 +226,8 @@ def disegna_confronto_punti_operativi(
                         color="#F8FAFC",
                         zorder=0,
                     )
-            for posizione, (nome, valore, etichetta) in enumerate(
-                zip(nomi, valori, etichette)
+            for posizione, (nome, valore, etichetta, errore) in enumerate(
+                zip(nomi, valori, etichette, errori)
             ):
                 colore = COLORI[nome]
                 opaco = nome == NOME_OPACO
@@ -208,6 +252,18 @@ def disegna_confronto_punti_operativi(
                     zorder=3,
                     clip_on=False,
                 )
+                if errore is not None:
+                    asse.errorbar(
+                        valore,
+                        posizione,
+                        xerr=[[errore[0]], [errore[1]]],
+                        fmt="none",
+                        ecolor="#111827",
+                        elinewidth=1.0,
+                        capsize=2.5,
+                        capthick=1.0,
+                        zorder=5,
+                    )
                 if massimo and valore / massimo > 0.75:
                     posizione_testo = (-8, 9)
                     allineamento = "right"
@@ -241,11 +297,27 @@ def disegna_confronto_punti_operativi(
             asse.tick_params(axis="both", length=0, pad=5)
 
         valori_falsi = [float(metriche[nome]["falsi_incidenti_ora"]) for nome in nomi]
-        massimo_falsi = max(valori_falsi + [1.0])
+        errori_falsi = [
+            _errori_asimmetrici(
+                float(metriche[nome]["falsi_incidenti_ora"]),
+                metriche[nome].get("falsi_incidenti_ora_ic_inf"),
+                metriche[nome].get("falsi_incidenti_ora_ic_sup"),
+            )
+            for nome in nomi
+        ]
+        massimo_falsi = max(
+            valori_falsi
+            + [
+                valore + (errore[1] if errore else 0.0)
+                for valore, errore in zip(valori_falsi, errori_falsi)
+            ]
+            + [1.0]
+        )
         disegna_lollipop(
             assi_falsi,
             valori_falsi,
             [_tasso(valore) for valore in valori_falsi],
+            errori_falsi,
             massimo_falsi,
             "Falsi incidenti/ora",
         )
@@ -261,11 +333,41 @@ def disegna_confronto_punti_operativi(
             -0.34,
         )
 
+        valori_mancati = {
+            nome: [
+                float(metriche[nome].get("episodi_mancati_tier", {}).get(tier, 0))
+                for tier in ORDINE_DIFFICOLTA
+            ]
+            for nome in nomi
+        }
+        errori_mancati: dict[str, list[tuple[float, float] | None]] = {}
+        for nome in nomi:
+            ic_tier = metriche[nome].get("recall_tier_ic") or {}
+            totali_nome = metriche[nome].get("episodi_totali_tier") or {}
+            errori = []
+            for tier, valore in zip(ORDINE_DIFFICOLTA, valori_mancati[nome]):
+                ic = ic_tier.get(tier) or {}
+                totali = totali_nome.get(tier)
+                inf = ic.get("inf")
+                sup = ic.get("sup")
+                if totali and inf is not None and sup is not None:
+                    totale = float(totali)
+                    # IC dei mancati derivato da quello del recall: totale*(1 - recall).
+                    errore = _errori_asimmetrici(
+                        valore,
+                        totale * (1.0 - float(sup)),
+                        totale * (1.0 - float(inf)),
+                        totale,
+                    )
+                else:
+                    errore = None
+                errori.append(errore)
+            errori_mancati[nome] = errori
         massimo_mancati = max(
             [
-                float(metriche[nome].get("episodi_mancati_tier", {}).get(tier, 0))
+                valore + (errore[1] if errore else 0.0)
                 for nome in nomi
-                for tier in ORDINE_DIFFICOLTA
+                for valore, errore in zip(valori_mancati[nome], errori_mancati[nome])
             ]
             + [1.0]
         )
@@ -274,13 +376,11 @@ def disegna_confronto_punti_operativi(
                 posizione + (indice - centro) * larghezza
                 for posizione in range(len(ORDINE_DIFFICOLTA))
             ]
-            valori_mancati = [
-                float(metriche[nome].get("episodi_mancati_tier", {}).get(tier, 0))
-                for tier in ORDINE_DIFFICOLTA
-            ]
+            valori_mancati_nome = valori_mancati[nome]
+            errori_nome = errori_mancati[nome]
             assi_mancati.bar(
                 ascisse,
-                valori_mancati,
+                valori_mancati_nome,
                 width=larghezza,
                 color=COLORI[nome],
                 edgecolor="white",
@@ -288,10 +388,31 @@ def disegna_confronto_punti_operativi(
                 hatch=TRATTEGGIO_OPACO if nome == NOME_OPACO else None,
                 zorder=3,
             )
-            for x, valore in zip(ascisse, valori_mancati):
+            validi = [
+                (x, valore, errore)
+                for x, valore, errore in zip(ascisse, valori_mancati_nome, errori_nome)
+                if errore is not None
+            ]
+            if validi:
+                assi_mancati.errorbar(
+                    [x for x, _valore, _errore in validi],
+                    [valore for _x, valore, _errore in validi],
+                    yerr=[
+                        [errore[0] for _x, _valore, errore in validi],
+                        [errore[1] for _x, _valore, errore in validi],
+                    ],
+                    fmt="none",
+                    ecolor="#111827",
+                    elinewidth=1.0,
+                    capsize=2.5,
+                    capthick=1.0,
+                    zorder=5,
+                )
+            for x, valore, errore in zip(ascisse, valori_mancati_nome, errori_nome):
+                tetto = valore + (errore[1] if errore else 0.0)
                 assi_mancati.text(
                     x,
-                    valore + massimo_mancati * 0.02,
+                    tetto + massimo_mancati * 0.03,
                     f"{valore:.0f}",
                     ha="center",
                     va="bottom",

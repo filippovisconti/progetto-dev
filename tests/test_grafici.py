@@ -13,7 +13,13 @@ def _metriche_finite() -> dict[str, dict[str, object]]:
     return {
         "01_base": {
             "recall_tier": {"facile": 0.5, "media": 0.29, "difficile": 0.0},
+            "recall_tier_ic": {
+                "facile": {"inf": 0.38, "sup": 0.62},
+                "media": {"inf": 0.18, "sup": 0.41},
+            },
             "falsi_incidenti_ora": 123.22,
+            "falsi_incidenti_ora_ic_inf": 100.0,
+            "falsi_incidenti_ora_ic_sup": 150.0,
             "episodi_non_rilevati": 144,
             "episodi_totali": 198,
             "episodi_mancati_tier": {"facile": 36, "media": 45, "difficile": 63},
@@ -21,7 +27,14 @@ def _metriche_finite() -> dict[str, dict[str, object]]:
         },
         "02_char_distribution": {
             "recall_tier": {"facile": 0.5, "media": 0.57, "difficile": 0.57},
+            "recall_tier_ic": {
+                "facile": {"inf": 0.38, "sup": 0.62},
+                "media": {"inf": 0.44, "sup": 0.69},
+                "difficile": {"inf": None, "sup": None},
+            },
             "falsi_incidenti_ora": 0.0,
+            "falsi_incidenti_ora_ic_inf": 0.0,
+            "falsi_incidenti_ora_ic_sup": 0.0,
             "episodi_non_rilevati": 90,
             "episodi_totali": 198,
             "episodi_mancati_tier": {"facile": 36, "media": 27, "difficile": 27},
@@ -29,7 +42,14 @@ def _metriche_finite() -> dict[str, dict[str, object]]:
         },
         "03_hybrid": {
             "recall_tier": {"facile": 0.78, "media": 1.0, "difficile": 1.0},
+            "recall_tier_ic": {
+                "facile": {"inf": 0.67, "sup": 0.87},
+                "media": {"inf": 0.94, "sup": 1.0},
+                "difficile": {"inf": 0.94, "sup": 1.0},
+            },
             "falsi_incidenti_ora": 0.27,
+            "falsi_incidenti_ora_ic_inf": 0.1,
+            "falsi_incidenti_ora_ic_sup": 0.6,
             "episodi_non_rilevati": 16,
             "episodi_totali": 198,
             "episodi_mancati_tier": {"facile": 16, "media": 0, "difficile": 0},
@@ -37,7 +57,14 @@ def _metriche_finite() -> dict[str, dict[str, object]]:
         },
         "04_isolation_forest": {
             "recall_tier": {"facile": 0.2, "media": 0.33, "difficile": 0.5},
+            "recall_tier_ic": {
+                "facile": {"inf": 0.11, "sup": 0.32},
+                "media": {"inf": 0.22, "sup": 0.46},
+                "difficile": {"inf": 0.37, "sup": 0.63},
+            },
             "falsi_incidenti_ora": 2.5,
+            "falsi_incidenti_ora_ic_inf": None,
+            "falsi_incidenti_ora_ic_sup": None,
             "episodi_non_rilevati": 100,
             "episodi_totali": 198,
             "episodi_mancati_tier": {"facile": 58, "media": 42, "difficile": 32},
@@ -60,6 +87,17 @@ class GraficiTest(unittest.TestCase):
         )
         self.assertIn(grafici.NOME_OPACO, metriche)
 
+    def test_errori_asimmetrici_da_ic(self) -> None:
+        self.assertEqual(
+            grafici._errori_asimmetrici(0.5, 0.25, 0.75, 1.0), (0.25, 0.25)
+        )
+        self.assertEqual(
+            grafici._errori_asimmetrici(0.5, -0.2, 1.4, 1.0), (0.5, 0.5)
+        )
+        self.assertEqual(grafici._errori_asimmetrici(2.0, 1.0, 3.0), (1.0, 1.0))
+        self.assertIsNone(grafici._errori_asimmetrici(0.5, None, 0.75, 1.0))
+        self.assertIsNone(grafici._errori_asimmetrici(0.5, 0.25, None, 1.0))
+
     def test_serie_richiede_tutti_i_rilevatori(self) -> None:
         metriche = _metriche_finite()
         del metriche["04_isolation_forest"]
@@ -73,6 +111,7 @@ class GraficiTest(unittest.TestCase):
             "04_isolation_forest;",
             testo,
         )
+        self.assertIn("intervalli di confidenza al 95%", testo)
         self.assertNotIn("budget", testo.lower())
 
     @unittest.skipUnless(
