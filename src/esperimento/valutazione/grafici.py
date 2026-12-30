@@ -64,7 +64,6 @@ def disegna_confronto_punti_operativi(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.gridspec import GridSpec
     from matplotlib.patches import Patch
     from matplotlib.ticker import FixedLocator, NullLocator
 
@@ -98,36 +97,42 @@ def disegna_confronto_punti_operativi(
             "ps.fonttype": 42,
         }
     ):
-        figura = plt.figure(figsize=(7.2, 7.9))
-        griglia = GridSpec(
-            2,
-            2,
-            figure=figura,
-            height_ratios=[1.6, 1.0],
-            width_ratios=[1.0, 1.25],
-            hspace=0.58,
-            wspace=0.26,
-        )
-        assi_recall = figura.add_subplot(griglia[0, :])
-        assi_falsi = figura.add_subplot(griglia[1, 0])
-        assi_mancati = figura.add_subplot(griglia[1, 1])
+        # Tre pannelli a piena larghezza: evitano che i nomi lunghi dei
+        # rilevatori e le etichette con IC si comprimano in mezze colonne.
+        figura = plt.figure(figsize=(7.2, 8.2), layout="constrained")
+        # Margini esterni espliciti: il layout vincolato da solo compatta
+        # le etichette fino a pochi punti dal bordo pagina.
+        figura.get_layout_engine().set(rect=(0.02, 0.01, 0.96, 0.98))
+        griglia = figura.add_gridspec(3, 1, height_ratios=[1.25, 0.95, 1.1])
+        assi_recall = figura.add_subplot(griglia[0])
+        assi_falsi = figura.add_subplot(griglia[1])
+        assi_mancati = figura.add_subplot(griglia[2])
 
-        def didascalia(asse: Any, testo: str, y: float) -> None:
-            asse.text(
-                0.5,
-                y,
-                testo,
-                transform=asse.transAxes,
-                ha="center",
-                va="top",
-                fontsize=7.2,
-                style="italic",
-                color="#6B7280",
+        maniglie = [
+            Patch(
+                facecolor=COLORI[nome],
+                edgecolor="white",
+                hatch=TRATTEGGIO_OPACO if nome == NOME_OPACO else None,
+                label=nome,
             )
+            for nome in nomi
+        ]
+        figura.legend(
+            handles=maniglie,
+            loc="outside upper center",
+            ncol=2,
+            prop={"family": "monospace", "size": 8.5},
+            handlelength=1.2,
+            handletextpad=0.6,
+            columnspacing=1.6,
+        )
 
-        altezza_barre = 0.78
+        altezza_barre = 0.82
         larghezza = altezza_barre / len(nomi)
         centro = (len(nomi) - 1) / 2
+
+        # Recall: etichette sopra l'estremo superiore dell'IC (offset in punti,
+        # non in unità dati, così restano leggibili a ogni altezza).
         for indice, nome in enumerate(nomi):
             ascisse = [
                 posizione + (indice - centro) * larghezza
@@ -152,7 +157,7 @@ def disegna_confronto_punti_operativi(
                 edgecolor="white",
                 linewidth=1.2,
                 hatch=TRATTEGGIO_OPACO if nome == NOME_OPACO else None,
-                zorder=3,
+                zorder=2,
             )
             validi = [
                 (x, valore, errore)
@@ -176,126 +181,48 @@ def disegna_confronto_punti_operativi(
                 )
             for x, valore, errore in zip(ascisse, valori, errori):
                 tetto = valore + (errore[1] if errore else 0.0)
-                assi_recall.text(
-                    x,
-                    min(tetto + 0.04, 1.15),
+                assi_recall.annotate(
                     _percentuale(valore),
+                    (x, tetto),
+                    xytext=(0, 3),
+                    textcoords="offset points",
                     ha="center",
                     va="bottom",
-                    fontsize=8,
+                    fontsize=8.2,
                     fontweight="bold",
                     color="#1F2937",
+                    zorder=6,
                 )
+
         assi_recall.set_xticks(range(len(ORDINE_DIFFICOLTA)))
         assi_recall.set_xticklabels(
-            [tier.capitalize() for tier in ORDINE_DIFFICOLTA], fontsize=9
+            [tier.capitalize() for tier in ORDINE_DIFFICOLTA], fontsize=8.5
         )
-        assi_recall.set_ylim(0.0, 1.2)
+        # Headroom per l'etichetta sopra il 100% e l'eventuale IC superiore.
+        assi_recall.set_ylim(0.0, 1.18)
         assi_recall.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-        assi_recall.set_yticklabels(["0%", "25%", "50%", "75%", "100%"])
+        assi_recall.set_yticklabels(["0%", "25%", "50%", "75%", "100%"], fontsize=8)
         assi_recall.set_ylabel("Recall per episodio")
+        assi_recall.set_xlabel(
+            "Più alto è meglio",
+            fontsize=8,
+            style="italic",
+            color="#6B7280",
+            labelpad=6,
+        )
         assi_recall.set_title(
             "Recall per difficoltà con le soglie adottate",
             loc="left",
             fontweight="bold",
-            fontsize=10.5,
+            fontsize=10,
             color="#111827",
-            pad=10,
+            pad=8,
         )
         assi_recall.grid(True, axis="y")
-        assi_recall.tick_params(axis="both", length=0, pad=5)
-        didascalia(
-            assi_recall,
-            "Più alto è meglio",
-            -0.16,
-        )
+        assi_recall.tick_params(axis="both", length=0, pad=4)
 
-        def disegna_lollipop(
-            asse: Any,
-            valori: list[float],
-            etichette: list[str],
-            errori: list[tuple[float, float] | None],
-            massimo: float,
-            titolo: str,
-        ) -> None:
-            for posizione in range(len(nomi)):
-                if posizione % 2 == 0:
-                    asse.axhspan(
-                        posizione - 0.5,
-                        posizione + 0.5,
-                        color="#F8FAFC",
-                        zorder=0,
-                    )
-            for posizione, (nome, valore, etichetta, errore) in enumerate(
-                zip(nomi, valori, etichette, errori)
-            ):
-                colore = COLORI[nome]
-                opaco = nome == NOME_OPACO
-                asse.hlines(
-                    posizione,
-                    0.0,
-                    valore,
-                    color=colore,
-                    linewidth=2.6,
-                    linestyles="dashed" if opaco else "solid",
-                    zorder=2,
-                )
-                asse.plot(
-                    valore,
-                    posizione,
-                    marker="D" if opaco else "o",
-                    markersize=7.2 if opaco else 8.0,
-                    markerfacecolor=colore,
-                    markeredgecolor="white",
-                    markeredgewidth=1.4,
-                    linestyle="none",
-                    zorder=3,
-                    clip_on=False,
-                )
-                if errore is not None:
-                    asse.errorbar(
-                        valore,
-                        posizione,
-                        xerr=[[errore[0]], [errore[1]]],
-                        fmt="none",
-                        ecolor="#111827",
-                        elinewidth=1.0,
-                        capsize=2.5,
-                        capthick=1.0,
-                        zorder=5,
-                    )
-                if massimo and valore / massimo > 0.75:
-                    posizione_testo = (-8, 9)
-                    allineamento = "right"
-                    verticale = "bottom"
-                else:
-                    posizione_testo = (9, 0)
-                    allineamento = "left"
-                    verticale = "center"
-                asse.annotate(
-                    etichetta,
-                    (valore, posizione),
-                    xytext=posizione_testo,
-                    textcoords="offset points",
-                    ha=allineamento,
-                    va=verticale,
-                    fontsize=8,
-                    fontweight="bold",
-                    color="#111827",
-                )
-            asse.set_yticks(list(range(len(nomi))))
-            asse.set_xlim(0.0, massimo * 1.45)
-            asse.set_title(
-                titolo,
-                loc="left",
-                fontweight="bold",
-                fontsize=9.8,
-                color="#111827",
-                pad=10,
-            )
-            asse.grid(True, axis="x")
-            asse.tick_params(axis="both", length=0, pad=5)
-
+        # Falsi incidenti/ora: lollipop con scala symlog; i valori stanno in una
+        # colonna a destra dell'asse, separata dalle barre d'errore e dai marker.
         valori_falsi = [float(metriche[nome]["falsi_incidenti_ora"]) for nome in nomi]
         errori_falsi = [
             _errori_asimmetrici(
@@ -313,25 +240,89 @@ def disegna_confronto_punti_operativi(
             ]
             + [1.0]
         )
-        disegna_lollipop(
-            assi_falsi,
-            valori_falsi,
-            [_tasso(valore) for valore in valori_falsi],
-            errori_falsi,
-            massimo_falsi,
-            "Falsi incidenti/ora",
-        )
+        for posizione, (nome, valore, errore) in enumerate(
+            zip(nomi, valori_falsi, errori_falsi)
+        ):
+            colore = COLORI[nome]
+            opaco = nome == NOME_OPACO
+            if posizione % 2 == 0:
+                assi_falsi.axhspan(
+                    posizione - 0.5,
+                    posizione + 0.5,
+                    color="#F8FAFC",
+                    zorder=0,
+                )
+            assi_falsi.hlines(
+                posizione,
+                0.0,
+                valore,
+                color=colore,
+                linewidth=2.6,
+                linestyles="dashed" if opaco else "solid",
+                zorder=2,
+            )
+            assi_falsi.plot(
+                valore,
+                posizione,
+                marker="D" if opaco else "o",
+                markersize=7.2 if opaco else 8.0,
+                markerfacecolor=colore,
+                markeredgecolor="white",
+                markeredgewidth=1.4,
+                linestyle="none",
+                zorder=3,
+                clip_on=False,
+            )
+            if errore is not None:
+                assi_falsi.errorbar(
+                    valore,
+                    posizione,
+                    xerr=[[errore[0]], [errore[1]]],
+                    fmt="none",
+                    ecolor="#111827",
+                    elinewidth=1.0,
+                    capsize=2.5,
+                    capthick=1.0,
+                    zorder=5,
+                )
+            assi_falsi.text(
+                1.03,
+                posizione,
+                _tasso(valore),
+                transform=assi_falsi.get_yaxis_transform(),
+                ha="left",
+                va="center",
+                fontsize=8.2,
+                fontweight="bold",
+                color="#111827",
+                clip_on=False,
+            )
+        assi_falsi.set_yticks(list(range(len(nomi))))
         assi_falsi.set_yticklabels(nomi, fontfamily="monospace", fontsize=8)
-        assi_falsi.invert_yaxis()
         assi_falsi.set_xscale("symlog", linthresh=1.0, linscale=0.8)
         assi_falsi.xaxis.set_major_locator(FixedLocator([0, 1, 10, 100]))
         assi_falsi.xaxis.set_minor_locator(NullLocator())
-        assi_falsi.set_xticklabels(["0", "1", "10", "100"])
-        didascalia(
-            assi_falsi,
-            "Più basso è meglio",
-            -0.34,
+        assi_falsi.set_xticklabels(["0", "1", "10", "100"], fontsize=8)
+        assi_falsi.set_xlim(0.0, massimo_falsi * 1.12)
+        assi_falsi.set_ylim(-0.6, len(nomi) - 0.4)
+        assi_falsi.invert_yaxis()
+        assi_falsi.set_xlabel(
+            "Più basso è meglio · scala symlog",
+            fontsize=8,
+            style="italic",
+            color="#6B7280",
+            labelpad=6,
         )
+        assi_falsi.set_title(
+            "Falsi incidenti/ora",
+            loc="left",
+            fontweight="bold",
+            fontsize=10,
+            color="#111827",
+            pad=8,
+        )
+        assi_falsi.grid(True, axis="x")
+        assi_falsi.tick_params(axis="both", length=0, pad=4)
 
         valori_mancati = {
             nome: [
@@ -363,11 +354,14 @@ def disegna_confronto_punti_operativi(
                     errore = None
                 errori.append(errore)
             errori_mancati[nome] = errori
+
         massimo_mancati = max(
             [
                 valore + (errore[1] if errore else 0.0)
                 for nome in nomi
-                for valore, errore in zip(valori_mancati[nome], errori_mancati[nome])
+                for valore, errore in zip(
+                    valori_mancati[nome], errori_mancati[nome]
+                )
             ]
             + [1.0]
         )
@@ -376,21 +370,21 @@ def disegna_confronto_punti_operativi(
                 posizione + (indice - centro) * larghezza
                 for posizione in range(len(ORDINE_DIFFICOLTA))
             ]
-            valori_mancati_nome = valori_mancati[nome]
+            valori_nome = valori_mancati[nome]
             errori_nome = errori_mancati[nome]
             assi_mancati.bar(
                 ascisse,
-                valori_mancati_nome,
+                valori_nome,
                 width=larghezza,
                 color=COLORI[nome],
                 edgecolor="white",
                 linewidth=1.2,
                 hatch=TRATTEGGIO_OPACO if nome == NOME_OPACO else None,
-                zorder=3,
+                zorder=2,
             )
             validi = [
                 (x, valore, errore)
-                for x, valore, errore in zip(ascisse, valori_mancati_nome, errori_nome)
+                for x, valore, errore in zip(ascisse, valori_nome, errori_nome)
                 if errore is not None
             ]
             if validi:
@@ -408,18 +402,21 @@ def disegna_confronto_punti_operativi(
                     capthick=1.0,
                     zorder=5,
                 )
-            for x, valore, errore in zip(ascisse, valori_mancati_nome, errori_nome):
+            for x, valore, errore in zip(ascisse, valori_nome, errori_nome):
                 tetto = valore + (errore[1] if errore else 0.0)
-                assi_mancati.text(
-                    x,
-                    tetto + massimo_mancati * 0.03,
+                assi_mancati.annotate(
                     f"{valore:.0f}",
+                    (x, tetto),
+                    xytext=(0, 3),
+                    textcoords="offset points",
                     ha="center",
                     va="bottom",
-                    fontsize=7.5,
+                    fontsize=8.2,
                     fontweight="bold",
                     color="#1F2937",
+                    zorder=6,
                 )
+
         totali_tier = metriche[nomi[0]].get("episodi_totali_tier", {})
         assi_mancati.set_xticks(range(len(ORDINE_DIFFICOLTA)))
         assi_mancati.set_xticklabels(
@@ -427,63 +424,31 @@ def disegna_confronto_punti_operativi(
                 f"{tier.capitalize()}\n(n={totali_tier.get(tier, 0)})"
                 for tier in ORDINE_DIFFICOLTA
             ],
-            fontsize=8,
+            fontsize=8.5,
         )
+        # Margine superiore per l'etichetta sopra l'IC più alto.
         assi_mancati.set_ylim(0.0, massimo_mancati * 1.22)
         assi_mancati.set_ylabel("Episodi mancati")
+        assi_mancati.set_xlabel(
+            "Più basso è meglio",
+            fontsize=8,
+            style="italic",
+            color="#6B7280",
+            labelpad=6,
+        )
         assi_mancati.set_title(
             "Mancati rilevamenti per difficoltà",
             loc="left",
             fontweight="bold",
-            fontsize=9.8,
+            fontsize=10,
             color="#111827",
-            pad=10,
+            pad=8,
         )
         assi_mancati.grid(True, axis="y")
-        assi_mancati.tick_params(axis="both", length=0, pad=5)
-        didascalia(
-            assi_mancati,
-            "Più basso è meglio",
-            -0.40,
-        )
+        assi_mancati.tick_params(axis="both", length=0, pad=4)
 
-        maniglie = [
-            Patch(
-                facecolor=COLORI[nome],
-                edgecolor="white",
-                hatch=TRATTEGGIO_OPACO if nome == NOME_OPACO else None,
-                label=nome,
-            )
-            for nome in nomi
-        ]
-        figura.legend(
-            handles=maniglie,
-            loc="upper center",
-            ncol=2,
-            bbox_to_anchor=(0.5, 1.0),
-            frameon=True,
-            fancybox=True,
-            facecolor="#FFFFFF",
-            edgecolor="#E5E7EB",
-            framealpha=0.95,
-            borderpad=0.7,
-            handlelength=1.2,
-            handletextpad=0.6,
-            columnspacing=1.6,
-            prop={"family": "monospace", "size": 8.5},
-        )
-        figura.subplots_adjust(
-            left=0.12,
-            right=0.99,
-            bottom=0.18,
-            top=0.87,
-            hspace=0.58,
-            wspace=0.26,
-        )
         figura.savefig(
             percorso,
-            bbox_inches="tight",
-            pad_inches=0.18,
             metadata={
                 "Title": "Prestazioni con le soglie adottate: recall, falsi incidenti e mancati rilevamenti"
             },

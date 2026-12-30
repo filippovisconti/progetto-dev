@@ -5,6 +5,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from src.esperimento.valutazione import grafici, tabelle_confronto
 
@@ -130,6 +131,48 @@ class GraficiTest(unittest.TestCase):
             self.assertTrue(percorso.is_file())
             self.assertTrue(percorso.read_bytes().startswith(b"%PDF-"))
             self.assertGreater(percorso.stat().st_size, 1000)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("matplotlib") is not None,
+        "matplotlib non installato in locale",
+    )
+    def test_etichette_senza_sovrapposizioni(self) -> None:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.text import Text
+
+        config = {"RESULTS_DIR": "results", "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(plt, "close"):
+            grafici.disegna_confronto_punti_operativi(
+                {"metriche_test": _metriche_finite()}, config, Path(tmp)
+            )
+            figura = plt.gcf()
+            figura.canvas.draw()
+            renderer = figura.canvas.get_renderer()
+        try:
+            testi = [
+                (testo.get_text(), testo.get_window_extent(renderer))
+                for testo in figura.findobj(Text)
+                if testo.get_visible() and testo.get_text().strip()
+            ]
+            bordo = figura.bbox
+            for valore, riquadro in testi:
+                self.assertGreaterEqual(riquadro.x0, bordo.x0 - 0.5, valore)
+                self.assertGreaterEqual(riquadro.y0, bordo.y0 - 0.5, valore)
+                self.assertLessEqual(riquadro.x1, bordo.x1 + 0.5, valore)
+                self.assertLessEqual(riquadro.y1, bordo.y1 + 0.5, valore)
+            for indice, (primo, a) in enumerate(testi):
+                for secondo, b in testi[indice + 1 :]:
+                    sovrapposizione_x = min(a.x1, b.x1) - max(a.x0, b.x0)
+                    sovrapposizione_y = min(a.y1, b.y1) - max(a.y0, b.y0)
+                    self.assertFalse(
+                        sovrapposizione_x > 0.5 and sovrapposizione_y > 0.5,
+                        f"etichette sovrapposte: {primo!r} e {secondo!r}",
+                    )
+        finally:
+            plt.close(figura)
 
 
 if __name__ == "__main__":

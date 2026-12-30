@@ -29,8 +29,8 @@ def _didascalia_figura(risultati: dict[str, Any]) -> str:
     )
     return (
         "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
-        f"rilevatori {elenco}; in basso i falsi incidenti/ora (totali) e i mancati "
-        "rilevamenti per difficoltà, con intervalli di confidenza al 95%]"
+        f"rilevatori {elenco}; al centro i falsi incidenti/ora (totali) e in basso "
+        "i mancati rilevamenti per difficoltà, con intervalli di confidenza al 95%]"
         f"(results/{NOME_FILE_CONFRONTO}){{width=100%}}"
     )
 

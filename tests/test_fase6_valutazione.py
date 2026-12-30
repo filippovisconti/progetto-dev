@@ -1774,8 +1774,8 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertIn(
             "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
             "rilevatori 01_base, 02_char_distribution, 03_hybrid e "
-            "04_isolation_forest; in basso i falsi incidenti/ora (totali) e i "
-            "mancati rilevamenti per difficoltà, con intervalli di confidenza al 95%]"
+            "04_isolation_forest; al centro i falsi incidenti/ora (totali) e in basso "
+            "i mancati rilevamenti per difficoltà, con intervalli di confidenza al 95%]"
             "(results/confronto_punti_operativi.pdf){width=100%}",
             testo_figura,
         )
