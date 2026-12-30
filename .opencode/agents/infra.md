@@ -6,7 +6,7 @@ mode: subagent
 Sei lo specialista di infrastruttura del progetto.
 
 ## Ambito
-`deploy/Dockerfile`, `deploy/Dockerfile.attacker`, `deploy/docker-compose.yml`, `deploy/nginx/*`, `config/config.env`, `config/config.esperimento.env`, `requirements.txt`, `scripts/04_rigenera.sh`, `src/admin/scarica_dati.py`, `src/comandi/scarica_dati.py`, `src/admin/strumenti/**`, `scripts/*.sh`, `scripts/attacco/*.sh`, `.gitattributes`, `.gitignore`.
+`deploy/Dockerfile`, `deploy/Dockerfile.attacker`, `deploy/docker-compose.yml`, `deploy/nginx/*`, `config/config.env`, `config/config.esperimento.env`, `requirements.txt`, `scripts/04_rigenera.sh`, `src/admin/scarica_dati.py`, `src/admin/strumenti/**`, `scripts/*.sh`, `scripts/attacco/*.sh`, `.gitattributes`, `.gitignore`.
 
 ## Priorità
 - Rispetta la piattaforma unica `linux/amd64` e i digest pinnati in `config/config.env`.

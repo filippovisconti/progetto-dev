@@ -13,23 +13,22 @@ scelte sono in [`docs/relazione.md`](docs/relazione.md), le decisioni aperte in
 - `docs/DEFINIZIONI.md` spiega i termini tecnici; `docs/PLAN.md` raccoglie decisioni, fasi e controlli.
 - Per il codice bastano `src/esperimento/rilevatori/` (01_base, 02_char_distribution, 03_hybrid, 04_isolation_forest e componenti) e `src/esperimento/valutazione/`; gli altri sottopacchetti sono supporto.
 - Per eseguire: `scripts/00_prepara.sh`, `scripts/01_genera_traffico.sh`, `scripts/02_attacchi.sh`, `scripts/03_pubblica.sh`, `scripts/04_rigenera.sh`; Docker e Compose sono in `deploy/`, i parametri in `config/`.
-- Documentazione tecnica per componente: [`src/esperimento/README.md`](src/esperimento/README.md) (con [`rilevatori/`](src/esperimento/rilevatori/README.md), [`traffico/`](src/esperimento/traffico/README.md), [`attacchi/`](src/esperimento/attacchi/README.md), [`valutazione/`](src/esperimento/valutazione/README.md)), [`src/admin/README.md`](src/admin/README.md), [`src/comandi/README.md`](src/comandi/README.md), [`scripts/README.md`](scripts/README.md), [`config/README.md`](config/README.md), [`deploy/README.md`](deploy/README.md), [`tests/README.md`](tests/README.md).
+- Documentazione tecnica per componente: [`src/esperimento/README.md`](src/esperimento/README.md) (con [`rilevatori/`](src/esperimento/rilevatori/README.md), [`traffico/`](src/esperimento/traffico/README.md), [`attacchi/`](src/esperimento/attacchi/README.md), [`valutazione/`](src/esperimento/valutazione/README.md)), [`src/admin/README.md`](src/admin/README.md), [`scripts/README.md`](scripts/README.md), [`config/README.md`](config/README.md), [`deploy/README.md`](deploy/README.md), [`tests/README.md`](tests/README.md).
 
 ## Requisiti e ambiente
 
 - Docker Engine/Desktop con Compose v2; piattaforma unica `linux/amd64` (`PLATFORM` in
   `config/config.env`), su macOS Apple Silicon in emulazione (supportato ma più lento, tempi non
   confrontabili con Linux x86_64).
-- `python3` sull'host per script, test e `python3 -m src.comandi.<comando>`; `ruff` è opzionale.
+- `python3` sull'host per script e test, con i moduli CLI invocati come `python3 -m <modulo>`; `ruff` è opzionale.
 
 ## Struttura del repository
 
 - `README.md` — mappa e comandi; `docs/relazione.md` — relazione scientifica; `AGENTS.md` — regole degli agenti.
 - `docs/` — documentazione: `relazione.md` (documento scientifico), `PLAN.md` (decisioni e fasi), `DEFINIZIONI.md` (glossario con fonti), `log_fasi.md`, `domande_aperte.md`, `pulizia.md`, `relazione_stile.tex`; `docs/archivio/` conserva `backup_b_c.md` e `note_anomaly_detection.md`.
 - `src/` — package Python separato per responsabilità:
-  - `src/esperimento/` — dominio scientifico: `dataset.py`, `impostazioni.py`, `spiegazione.py`, `elusione.py`, `rilevatori/` (`comuni.py`, `rilevatore_01_base.py`, `rilevatore_02_char_distribution.py`, `progressione.py`, `enumerazione.py`, `rilevatore_03_hybrid.py`, `rilevatore_04_isolation_forest.py`), `valutazione/`, `attacchi/`, `traffico/`;
-  - `src/admin/` — supporto amministrativo e report: `formattazione.py`, `scarica_dati.py`, `compila_relazione.py`, `conteggio.py`, `sweep_parametri.py`, `strumenti/`;
-  - `src/comandi/` — entrypoint CLI sottili: `scarica_dati.py`, `valuta.py`, `elusione.py`, `sweep_parametri.py`, `compila_relazione.py`, `conteggio.py`, `spiega.py`.
+  - `src/esperimento/` — dominio scientifico: dataset, formattazione condivisa, rilevatori, traffico, attacchi, valutazione con gli entrypoint CLI (`valutazione/esecuzione.py`, `valutazione/elusione.py`, `valutazione/sweep_parametri.py`, `valutazione/spiega.py`);
+  - `src/admin/` — supporto amministrativo e report: `scarica_dati.py`, `compila_relazione.py`, `conteggio.py`, `strumenti/`.
 - `scripts/` — orchestrazione bash: `00_prepara.sh`, `01_genera_traffico.sh`, `02_attacchi.sh`, `03_pubblica.sh`, `04_rigenera.sh`, `lib.sh`; `scripts/attacco/` contiene `ffuf.sh`, `gobuster.sh`, `nikto.sh`, `sqlmap.sh`.
 - `deploy/` — `Dockerfile`, `Dockerfile.attacker`, `Dockerfile.consegna`, `Dockerfile.grafici`, `docker-compose.yml`, `nginx/`.
 - `config/` — `config/config.env` (infrastruttura, percorsi, consegna) e `config/config.esperimento.env` (durate, seed, traffico e campagna).
@@ -109,7 +108,7 @@ questa pipeline e lo stesso formato di metriche.
 ### 5. Valutazione e spiegazione
 
 ```bash
-python3 -m src.comandi.valuta
+python3 -m src.esperimento.valutazione.esecuzione
 ```
 
 Il comando addestra su `train`, calibra su `cal` e valuta una sola volta su `test` con
@@ -121,7 +120,7 @@ docker run --rm --network none --platform linux/amd64 \
   --user "$(id -u):$(id -g)" \
   -e MPLCONFIGDIR=/tmp/mpl -e HOME=/tmp \
   -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
-  python3 -m src.comandi.valuta
+  python3 -m src.esperimento.valutazione.esecuzione
 ```
 
 Esegue rilevatori e valutazione sui dati in `data/`/`results/` e genera:
@@ -145,7 +144,7 @@ tra falsi incidenti è espresso come «un falso incidente ogni N minuti» (`ness
 non ce ne sono); accanto al recall sono indicati i mancati rilevamenti
 (`mancati/totale` episodi senza allarmi sugli attacchi). I rilevatori in `src/` non leggono i registri d'attacco: il matching
 per episodio vive solo nella valutazione; la spiegazione degli allarmi è in
-`src/esperimento/spiegazione.py`.
+`src/esperimento/rilevatori/spiegazione.py`.
 
 Per spiegare un singolo allarme senza esportare frasi per tutti (ricalcolando gli
 allarmi della run con lo stesso punto operativo della calibrazione, senza leggere il
@@ -153,13 +152,13 @@ registro attacchi e senza scrivere file):
 
 ```bash
 # Elenco degli allarmi di una run per un rilevatore (indice deterministico)
-python3 -m src.comandi.spiega --run test --rilevatore 01_base --elenco
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 01_base --elenco
 
 # Spiega l'allarme in posizione 3 nell'ordine dell'elenco
-python3 -m src.comandi.spiega --run test --rilevatore 02_char_distribution --indice 3
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 02_char_distribution --indice 3
 
 # Oppure seleziona un allarme per request_id (solo rilevatori a richiesta)
-python3 -m src.comandi.spiega --run test --rilevatore 01_base --request-id <request_id>
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 01_base --request-id <request_id>
 ```
 
 Stampa timestamp UTC, IP, richiesta (o finestra per i rilevatori a finestra), segnale
@@ -169,7 +168,7 @@ rilevatori, inclusi quelli a finestra.
 ### 5b. Elusione offline
 
 ```bash
-python3 -m src.comandi.elusione
+python3 -m src.esperimento.valutazione.elusione
 ```
 
 Rigioca i log pubblicati di `test` senza nuove run Docker: rotazione degli IP
@@ -188,7 +187,7 @@ Lo sweep richiede `matplotlib` (incluso in `requirements.txt`, quindi presente i
 # dentro l'immagine di valutazione (include matplotlib)
 docker run --rm --network none --platform linux/amd64 \
   -v "$PWD:/progetto" -w /progetto cyberai-valutazione:local \
-  python3 -m src.comandi.sweep_parametri
+  python3 -m src.esperimento.valutazione.sweep_parametri
 
 # oppure immagine grafici dedicata (valori da config/config.env)
 source config/config.env
@@ -196,13 +195,13 @@ docker build --platform linux/amd64 -f deploy/Dockerfile.grafici \
   --build-arg BASE_IMAGE="$VALUTAZIONE_IMAGE" \
   --build-arg MATPLOTLIB_VERSION="$MATPLOTLIB_VERSION" -t "$GRAFICI_IMAGE" .
 docker run --rm --network none --platform linux/amd64 \
-  -v "$PWD:/progetto" -w /progetto "$GRAFICI_IMAGE" python3 -m src.comandi.sweep_parametri
+  -v "$PWD:/progetto" -w /progetto "$GRAFICI_IMAGE" python3 -m src.esperimento.valutazione.sweep_parametri
 docker rmi "$GRAFICI_IMAGE"
 ```
 
 Genera `sweep_<tentativo>_<parametro>.csv` e `.png` in `results/` per ogni `SWEEP_*`.
 Queste figure opzionali sono distinte da `results/confronto_punti_operativi.pdf`, generato
-sempre da `python3 -m src.comandi.valuta`.
+sempre da `python3 -m src.esperimento.valutazione.esecuzione`.
 
 ### 7. Test e stile
 
@@ -219,15 +218,15 @@ per la verifica di integrità. `ruff` non è una dipendenza runtime.
 Dalla radice del repository, per ricompilare `docs/relazione.md` usando tabelle e figure già presenti in `results/`:
 
 ```bash
-python3 -m src.comandi.compila_relazione && \
+python3 -m src.admin.compila_relazione && \
 pandoc results/relazione_compilata.md -o results/relazione.pdf \
   --pdf-engine=xelatex -V lang=it -V papersize=a4 -V geometry:margin=2cm \
   --include-in-header=docs/relazione_stile.tex --toc --number-sections
 ```
 
 Se vanno rigenerati anche tabelle, grafico ed esempi, eseguire prima
-`python3 -m src.comandi.valuta` (sull'host richiede `matplotlib`, altrimenti usare il
-comando Docker del §5). `python3 -m src.comandi.conteggio` verifica il limite di 4000
+`python3 -m src.esperimento.valutazione.esecuzione` (sull'host richiede `matplotlib`, altrimenti usare il
+comando Docker del §5). `python3 -m src.admin.conteggio` verifica il limite di 4000
 parole (esclusi Appendice/esempi e Riferimenti): finché supera `MAX_REPORT_WORDS` termina
 con errore, ma il PDF è già stato creato.
 
@@ -241,7 +240,7 @@ Il download dei dati usa solo HTTPS diretto verso GitHub Release, senza `gh` né
 autenticazione:
 
 ```bash
-python3 -m src.comandi.scarica_dati
+python3 -m src.admin.scarica_dati
 ```
 
 `src/admin/scarica_dati.py` scarica gli 8 asset delle 3 run e verifica `dati.sha256` (errore se manca un file o cambia un byte). Per rigenerare tutto:

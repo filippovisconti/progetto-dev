@@ -1,17 +1,13 @@
 # `src.admin` — utilità dell'host e strumenti di supporto
 
-Contiene l'implementazione di comandi che girano **sull'host** (fuori dai
-container di traffico/attacco): compilazione della relazione, conteggio parole,
-formattazione condivisa, download del dataset, sweep dei parametri e strumenti
-di verifica dell'infrastruttura. Gli entrypoint rivolti all'utente sono in
-`src/comandi/`; questo package resta importabile e testabile.
+Contiene i comandi che girano **sull'host** (fuori dai container di
+traffico/attacco): download del dataset, compilazione della relazione,
+conteggio parole e strumenti di verifica dell'infrastruttura. Ogni comando è
+un modulo eseguibile direttamente con `python3 -m`.
 
-Implementazioni richiamate da `src.comandi`:
-
-- `src/admin/scarica_dati.py` → `python3 -m src.comandi.scarica_dati`
-- `src/admin/conteggio.py` → `python3 -m src.comandi.conteggio`
-- `src/admin/sweep_parametri.py` → `python3 -m src.comandi.sweep_parametri`
-- `src/admin/compila_relazione.py` → `python3 -m src.comandi.compila_relazione`
+- `src/admin/scarica_dati.py` → `python3 -m src.admin.scarica_dati`
+- `src/admin/conteggio.py` → `python3 -m src.admin.conteggio`
+- `src/admin/compila_relazione.py` → `python3 -m src.admin.compila_relazione`
 
 ---
 
@@ -40,7 +36,7 @@ Uso tipico: dopo `valuta` / `elusione` / `sweep_parametri`, prima di
 `conteggio` e della conversione PDF in `scripts/04_rigenera.sh`.
 
 ```bash
-python3 -m src.comandi.compila_relazione
+python3 -m src.admin.compila_relazione
 ```
 
 ---
@@ -50,7 +46,7 @@ python3 -m src.comandi.compila_relazione
 Controlla il limite di parole della relazione compilata.
 
 - Legge `results/relazione_compilata.md` (oppure il percorso passato come primo
-  argomento: `python3 -m src.comandi.conteggio <file>`).
+  argomento: `python3 -m src.admin.conteggio <file>`).
 - Rimuove i commenti HTML (`<!-- ... -->`) e taglia tutto ciò che segue il primo
   titolo di sezione `Appendice`/`Appendici` o `Riferimenti`.
 - Conta le parole con `wc -w`; stampa `parole/limite` dove il limite è
@@ -58,23 +54,6 @@ Controlla il limite di parole della relazione compilata.
   `src/esperimento/impostazioni.py`).
 - Se il limite è superato stampa `ERRORE: ...` su stderr e restituisce exit
   code 1; altrimenti 0.
-
----
-
-## `formattazione.py`
-
-Formattazione condivisa di tutti i valori mostrati in tabelle, criteri ed
-esempi (`valutazione/tabelle.py`, `spiegazione.py`, CLI `spiega`). I formatter
-cambiano solo la resa per il lettore, non i numeri.
-
-- `formatta_metrica(valore)`: metriche, tassi, punteggi e soglie a 2 decimali
-  (`METRIC_DECIMAL_PLACES = 2`); `None` → `—`, booleani → `sì`/`no`.
-- `formatta_probabilita(valore)`: p-value, probabilità e parametri di smoothing a
-  4 decimali (`PROBABILITY_DECIMAL_PLACES = 4`), con `«<0.0001»` per i valori
-  sotto `PROBABILITY_DISPLAY_FLOOR = 10^-4` (compreso lo zero esatto di un
-  bootstrap finito, che non significa probabilità nulla).
-- Le costanti di formattazione stanno qui: un'unica definizione per tutto il
-  progetto.
 
 ---
 
@@ -104,35 +83,6 @@ autenticazione: usa URL HTTPS diretti
   segnaposto, scarica in una directory temporanea, verifica le impronte e copia
   i file solo se il nome è previsto dai pattern; stampa
   `OK    dataset verificato e distribuito in ...`.
-
----
-
-## `sweep_parametri.py`
-
-Sweep di **un parametro alla volta** su `train`/`cal`/`test` fissi, per mostrare
-come variano le metriche al variare di una soglia o di un iperparametro.
-
-- Coppie modulo/parametro in `COPPIE_SWEEP`:
-  - `rilevatore_01_base` → `BASE_MAD_K` (griglia `SWEEP_BASE_MAD_K`);
-  - `rilevatore_02_char_distribution` →
-    `CHAR_DISTRIBUTION_SMOOTHING_ALPHA` (griglia
-    `SWEEP_CHAR_DISTRIBUTION_SMOOTHING_ALPHA`).
-- `parse_griglia(raw)` divide una griglia CSV di `config/config.env` in valori
-  testo senza riconvertirli.
-- `main()` carica una sola volta `train`, `cal` e le run di test, poi chiama
-  `esegui_sweep`; per ogni valore fa una copia superficiale della config,
-  cambia solo il parametro e riusa gli stessi eventi.
-- Per ogni valore chiama `modulo.rileva(train, cal, eventi_test, config)` e
-  `compatibilita.valuta(..., dettagli=True)`; aggrega falsi allarmi su ore
-  normali (`falsi/ora`) e episodi rilevati su totale (`recall`).
-- Scrive in `RESULTS_DIR` un CSV e un PNG per coppia, con nome
-  `sweep_<modulo>_<parametro>.csv` e `.png`; il grafico richiede `matplotlib`.
-- Input: dati delle run + `config/config.env`; output:
-  `results/sweep_*.csv`, `results/sweep_*.png`.
-
-```bash
-python3 -m src.comandi.sweep_parametri
-```
 
 ---
 

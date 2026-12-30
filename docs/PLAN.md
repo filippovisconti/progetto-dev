@@ -234,31 +234,24 @@ progetto/
 │   ├── esperimento/
 │   │   ├── dataset.py         pipeline log, finestre e feature
 │   │   ├── impostazioni.py    default Python dei moduli
-│   │   ├── spiegazione.py     spiegazioni leggibili degli allarmi
-│   │   ├── elusione.py        estensione sperimentale di elusione
+│   │   ├── formattazione.py   formato numerico e helper LaTeX condivisi
 │   │   ├── rilevatori/
 │   │   │   ├── comuni.py      Allarme, calibrazione, p-value, tasso deviante
 │   │   │   ├── rilevatore_01_base.py  01_base: lunghezza URI con mediana/MAD
 │   │   │   ├── rilevatore_02_char_distribution.py  02_char_distribution: distribuzione dei caratteri per parametro
 │   │   │   ├── progressione.py componente a finestra del flusso
 │   │   │   ├── enumerazione.py componente a finestra di path/template
-│   │   │   └── rilevatore_03_hybrid.py  03_hybrid: quattro componenti, soglie per componente e unione OR
-│   │   ├── valutazione/       caricamento, incidenti, metriche, bootstrap, tabelle
+│   │   │   ├── rilevatore_03_hybrid.py  03_hybrid: quattro componenti, soglie per componente e unione OR
+│   │   │   ├── rilevatore_04_isolation_forest.py  04_isolation_forest: Isolation Forest su finestre
+│   │   │   └── spiegazione.py spiegazioni leggibili degli allarmi
+│   │   ├── valutazione/       caricamento, incidenti, metriche, bootstrap, tabelle, esempi, elusione, sweep, CLI
 │   │   ├── attacchi/          campagna, varianti, challenge, strumenti CLI
 │   │   └── traffico/          profili Locust e traffico normale
 │   ├── admin/
-│   │   ├── formattazione.py   formato numerico condiviso
 │   │   ├── scarica_dati.py    download e verifica impronte
 │   │   ├── compila_relazione.py compilazione dei marcatori
 │   │   ├── conteggio.py       limite parole della relazione
-│   │   ├── sweep_parametri.py sweep opzionale dei parametri
 │   │   └── strumenti/         readiness, manifest, verifica log, confronto Nginx
-│   └── comandi/
-│       ├── scarica_dati.py    CLI download e verifica dati
-│       ├── valuta.py          CLI valutazione D28/D22
-│       ├── sweep_parametri.py CLI sweep e figure
-│       ├── compila_relazione.py CLI compilazione relazione
-│       └── conteggio.py       CLI conteggio parole
 ├── tests/                     suite unittest
 ├── data/                      dataset generati (non versionati)
 └── results/                   tabelle, esempi, figure e PDF (non versionati)
@@ -449,7 +442,7 @@ CMD ["python", "/opt/campagna/campagna.py"]
 
 **Controllo.** Ogni tentativo produce le stesse metriche nella stessa forma. Le soglie non cambiano dopo aver visto il test.
 
-**Estensione grafici (approvata).** `src/admin/sweep_parametri.py` (CLI `python3 -m src.comandi.sweep_parametri`) varia un parametro alla volta (griglie `SWEEP_*` in `src/esperimento/impostazioni.py`) su `train`/`val`/`test` fissi e scrive in `results/` un CSV e un PNG per coppia modulo/parametro, con falsi allarmi/ora e recall per episodio. `matplotlib==3.11.2` entra nei requirements; il tag temporaneo `cyberai-grafici:local` serve solo a non disturbare la run in corso e va rimosso a lavoro finito. Il nucleo di `src/esperimento/valutazione/metriche.py` (metriche D22) è anticipato dalla Fase 6 per evitare di duplicare il calcolo: la tabella di confronto resta della Fase 6.
+**Estensione grafici.** `src/esperimento/valutazione/sweep_parametri.py` (CLI `python3 -m src.esperimento.valutazione.sweep_parametri`) varia un parametro alla volta (griglie `SWEEP_*` in `src/esperimento/impostazioni.py`) su `train`/`val`/`test` fissi e scrive in `results/` un CSV e un PNG per coppia modulo/parametro, con falsi allarmi/ora e recall per episodio. `matplotlib==3.11.2` entra nei requirements; il tag temporaneo `cyberai-grafici:local` serve solo a non disturbare la run in corso e va rimosso a lavoro finito. Il nucleo di `src/esperimento/valutazione/metriche.py` (metriche D22) è anticipato dalla Fase 6 per evitare di duplicare il calcolo: la tabella di confronto resta della Fase 6.
 
 **Sequenza e progressione del flusso (componente di 03_hybrid).** Dal training si apprendono gli endpoint d'ingresso (path visti esclusivamente come primo evento di un IP) e i path interni; la sessione esce dalla fase d'ingresso al primo path interno distinto (`PROGRESSIONE_MIN_INTERIOR=1`). Lo stato si azzera dopo un'inattività più lunga di `PROGRESSIONE_SESSION_GAP_SEC` (300 s) e lo score è il tempo della striscia d'ingresso corrente, con soglia calibrata su validazione. La finestra temporale aggrega richieste dello stesso IP. La spiegazione completa è in `docs/relazione.md`.
 
@@ -476,7 +469,7 @@ Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella 
 
 **Compiti.**
 
-- T6.1 `src/esperimento/valutazione/` produce `results/tabella_valutazione.md` e `results/tabella_confronto.md` tramite `python3 -m src.comandi.valuta`.
+- T6.1 `src/esperimento/valutazione/` produce `results/tabella_valutazione.md` e `results/tabella_confronto.md` tramite `python3 -m src.esperimento.valutazione.esecuzione`.
 
 - T6.2 La matrice di confronto per tipo di attacco usa la categoria OWASP del registro.
 
@@ -494,7 +487,7 @@ Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella 
 
 **Compiti.**
 
-- T7.1 `src/esperimento/spiegazione.py` produce, per ogni allarme: timestamp, IP, richiesta, feature che hanno contribuito, valore osservato contro il percentile del normale, una frase in italiano semplice.
+- T7.1 `src/esperimento/rilevatori/spiegazione.py` produce, per ogni allarme: timestamp, IP, richiesta, feature che hanno contribuito, valore osservato contro il percentile del normale, una frase in italiano semplice.
 
 - T7.2 Esempi salvati in `results/allarmi_esempi.md`, con almeno un allarme per tipo di attacco trovato e due falsi allarmi.
 
@@ -506,7 +499,7 @@ Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella 
 
 **Compiti.**
 
-- T7b.1 `src/esperimento/elusione.py` rigioca il log di validazione (solo normale) e a ogni passo inietta un numero crescente di richieste d'attacco con URI lungo (`ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi), senza nuove run Docker (D23).
+- T7b.1 `src/esperimento/valutazione/elusione.py` rigioca il log di validazione (solo normale) e a ogni passo inietta un numero crescente di richieste d'attacco con URI lungo (`ELUSIONE_STEP_MULTIPLIER` per `ELUSIONE_DRIFT_STEPS` passi), senza nuove run Docker (D23).
 
 - T7b.2 Confronto tra soglia basata sulla media e soglia basata sulla mediana sulla statistica di 01_base (lunghezza URI), ricalcolate su finestra scorrevole: la media si sposta, la mediana no.
 
@@ -582,7 +575,7 @@ Il file `deploy/Dockerfile.consegna` è l'artefatto inviato al docente via email
 
 - T9.1 `docs/relazione.md` con marcatori del tipo `<!-- TABELLA: results/tabella_valutazione.md -->`.
 
-- T9.2 `src/admin/compila_relazione.py` (CLI `python3 -m src.comandi.compila_relazione`) sostituisce i marcatori e scrive `results/relazione_compilata.md`.
+- T9.2 `src/admin/compila_relazione.py` (CLI `python3 -m src.admin.compila_relazione`) sostituisce i marcatori e scrive `results/relazione_compilata.md`.
 
 - T9.3 Comando per il PDF:
 
@@ -594,7 +587,7 @@ Il file `deploy/Dockerfile.consegna` è l'artefatto inviato al docente via email
 
 - T9.4 Struttura: domanda di fondo; ambiente; traffico e attacchi; rilevatori; valutazione; spiegazione degli allarmi; limiti; riproducibilità; elusione solo se l'estensione facoltativa è inclusa. Appendici e riferimenti alla fine.
 
-- T9.5 Conteggio parole: massimo 4.000, escluse appendici e riferimenti. Il comando `python3 -m src.comandi.conteggio` lo verifica e segnala se si supera.
+- T9.5 Conteggio parole: massimo 4.000, escluse appendici e riferimenti. Il comando `python3 -m src.admin.conteggio` lo verifica e segnala se si supera.
 
 **Controllo.** PDF generato dal comando. Nessun numero è scritto a mano. Il conteggio parole è sotto il limite.
 

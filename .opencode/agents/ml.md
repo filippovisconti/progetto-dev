@@ -6,7 +6,7 @@ mode: subagent
 Sei lo specialista ML e analisi dati del progetto.
 
 ## Ambito
-`src/esperimento/dataset.py`, `src/esperimento/impostazioni.py`, `src/esperimento/spiegazione.py`, `src/esperimento/elusione.py`, `src/esperimento/rilevatori/*.py`, `src/esperimento/valutazione/*`, `src/admin/*`, `src/comandi/*`, `tests/` relativi a parsing, soglie, modelli e valutazione.
+`src/esperimento/dataset.py`, `src/esperimento/impostazioni.py`, `src/esperimento/formattazione.py`, `src/esperimento/rilevatori/*.py`, `src/esperimento/valutazione/*`, `src/admin/*`, `tests/` relativi a parsing, soglie, modelli e valutazione.
 
 ## Priorità
 - **Zero data leakage:** nessun modello legge `registro_attacchi.csv`. Soglie e percentili solo su `train` o `val`; scaler adattato solo su `train` e applicato invariato a `val`/`test`. `ip` e `user_agent` restano metadati non-feature.

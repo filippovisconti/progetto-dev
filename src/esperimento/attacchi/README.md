@@ -39,7 +39,7 @@ non usano né `User-Agent` né i registri (D27).
 - `episodi.py` — esecuzione HTTP degli episodi, storia benigna
   (`_benign_history`), UA e categoria dell'episodio, sink del registro richieste.
 - `strumenti.py` — wrapper degli strumenti CLI, budget temporali, stima del costo
-  di un episodio (`_required_for_episode`), riduzione dev (`_dev_subset`).
+  di un episodio (`_required_for_episode`).
 - `intercettore.py` — proxy HTTP locale (`Intercettore`) che normalizza
   `User-Agent`/`X-Forwarded-For`, registra le richieste e inoltra solo verso
   l'origin di `TARGET_URL`.
@@ -58,7 +58,7 @@ non usano né `User-Agent` né i registri (D27).
   degli episodi HTTP.
 - `generatori.py` — helper deterministici per RNG, path noti, payload di login e
   reset password.
-- `generalizzazione.py` — episodi `gobuster` della run di conferma.
+- `generalizzazione.py` — episodi `gobuster`.
 
 ### `challenges_lib/`
 
@@ -85,9 +85,14 @@ non usano né `User-Agent` né i registri (D27).
 
 `scripts/01_genera_traffico.sh test` esegue Locust e, dopo
 `ATTACK_START_DELAY_<profilo>` secondi da `start_run_utc`, lancia in parallelo
-`scripts/02_attacchi.sh test`. Solo la run `test` ha una campagna: `resolve_run`
-in `scripts/lib.sh` imposta `ATTACK_MODE=completa` per `RUNS_TEST` e vuoto per le
-altre run; `02_attacchi.sh` rifiuta le run senza modalità.
+`scripts/02_attacchi.sh test`. Solo il gruppo `TEST` ha una campagna: `resolve_run`
+in `scripts/lib.sh` imposta `RUN_GROUP` e `02_attacchi.sh` rifiuta le run di altri
+gruppi.
+
+Se la campagna finisce in orario, `01_genera_traffico.sh` ferma Locust con
+`SIGINT` a `DURATION_SEC` da `start_run_utc`; se sfora, Locust continua il
+traffico normale finché la campagna non termina, con `--run-time` massima
+`DURATION_SEC + RITARDO_MASSIMO_SEC` (1h di tolleranza).
 
 `02_attacchi.sh`:
 
@@ -99,8 +104,8 @@ altre run; `02_attacchi.sh` rifiuta le run senza modalità.
    `manifest_traffico scadenza` (`ATTACK_END_MARGIN_PROD=120`,
    `ATTACK_END_MARGIN_DEV=10`);
 3. esegue un container one-off `attacker` con:
-   `RUN_NAME`, `RUN_PROFILE`, `RUN_SEED`, `SEED_ATTACK`, `ATTACK_MODE`,
-   `ATTACK_DEADLINE_UTC` e `IP_POOL_PATH=/work/results/ip_pool_<run>.json`
+   `RUN_NAME`, `RUN_SEED`, `SEED_ATTACK`, `ATTACK_DEADLINE_UTC` e
+   `IP_POOL_PATH=/work/results/ip_pool_<run>.json`
    (volume `locust_results` montato in sola lettura su `/work/results`);
 4. anche se la campagna fallisce copia da `/work/out/` in `data/` i due registri
    (`ATTACK_LOG_PATTERN=registro_attacchi_<run>.csv`,
@@ -117,8 +122,6 @@ L'entrypoint dell'immagine è `tini -- python /opt/campagna/campagna.py`. I wrap
 | variabile | valore in config | significato |
 | --- | --- | --- |
 | `RUN_NAME` | — | run richiesta |
-| `ATTACK_MODE` | da script | `matrice`, `challenge`, `generalizzazione`, `completa` |
-| `RUN_PROFILE` | `prod` | profilo, validato in `prod`/`dev` |
 | `SEED_ATTACK` | `404` (test: `515` via `SEED_ATTACK_TEST`) | seed della campagna |
 | `ATTACK_DEADLINE_UTC` | da manifest | fine massima della campagna (UTC con `Z`) |
 | `TARGET_URL` | `http://nginx:8080` | unico bersaglio ammesso |
@@ -216,7 +219,7 @@ dal wrapper e dall'intercettore; `challenges.py` lancia le challenge.
 
 ## 4. Generazione degli episodi
 
-### Matrice (`ATTACK_MODE=matrice`)
+### Matrice
 
 `varianti.episodi_matriz()` genera:
 
@@ -274,7 +277,7 @@ Per gli episodi HTTP `varianti_lib/variazioni.py::_variazioni()` genera una copp
 sequenza è delegata allo strumento. Le variazioni preservano la natura malevola
 ma cambiano forma, per non ripetere identica la stessa richiesta.
 
-### Challenge Juice Shop (`ATTACK_MODE=challenge`)
+### Challenge Juice Shop
 
 `varianti.episodi_challenge()` genera le **24 challenge** server-side, una sola
 volta, da `challenges_lib/gruppi.py::GROUPS` (4 gruppi × 6), ordinate con
@@ -326,7 +329,7 @@ sono deterministici per IP (`challenger-<suffix>-<ip>@example.com`, password
 `Challenge-Passw0rd!`), così ripetizioni e run successive riusano gli stessi
 account (201 alla prima, 400/409 poi).
 
-### Generalizzazione (`ATTACK_MODE=generalizzazione`)
+### Generalizzazione (`gobuster`)
 
 `varianti.episodi_generalizzazione()` genera `GENERALIZZAZIONE_EPISODI` (72)
 episodi `gobuster`, con ID `"<run>-gobuster-<index:02d>"`, famiglia
@@ -339,37 +342,10 @@ matrice (1000 voci contro 67).
 
 ---
 
-## 5. Modalità, pianificazione e fasi
+## 5. Pianificazione della run `test`
 
-### `matrice`
-
-`piano.main()` costruisce gli episodi, calcola il costo massimo per episodio con
-`_required_for_episode()` (storia benigna + pause + budget dello strumento) e
-verifica che la finestra disponibile basti:
-
-- se il piano completo entra, ripete **cicli pieni** fino alla deadline, con
-  nuovi ID e nuovo seed per ogni ciclo (`repeat_cycles`), controllando prima di
-  ogni episodio `_assert_episode_fits()` (se non entra, la campagna si ferma
-  pulita senza avviarlo);
-- se la finestra non basta e il profilo è **dev**, sceglie un sottoinsieme
-  esplicito `_dev_subset`: ordina per difficoltà (facile → media → difficile →
-  challenge), poi per costo, e prende quanti più episodi entrano; stampa
-  `DEVIZIONE dev`; in dev non ripete i cicli;
-- se il profilo è **prod** e la finestra non basta, solleva `RuntimeError`.
-
-### `challenge` e `generalizzazione`
-
-Gli episodi vengono distribuiti nella finestra con `_challenge_schedule()`:
-riserva il costo massimo di un episodio, usa l'88% del tempo utile
-(`span = usable * 0.88`), divide la finestra in slot uguali e per ogni episodio
-sceglie un offset casuale deterministico in `[0, 0.55 * slot]`; prima di ogni
-episodio `_wait_until()` dorme fino al target. Anche qui se un episodio non entra
-nella finestra residua si ferma.
-
-### `completa` (run finale `test`)
-
-`_complete_schedule()` divide la finestra in `FASI_CAMPAGNA` (4) fasi
-consecutive:
+La campagna ha un'unica modalità completa: `_complete_schedule()` divide la finestra
+in `FASI_CAMPAGNA` (4) fasi consecutive:
 
 1. partiziona i 72 episodi `gobuster` e le 24 challenge in 4 blocchi contigui
    (`_partition_episodes`) e alterna i due elenchi per fase
@@ -386,7 +362,11 @@ consecutive:
 
 In tutte le modalità la campagna si ferma prima di `ATTACK_DEADLINE_UTC`; la
 finestra è già `planned_end_utc - ATTACK_END_MARGIN_<profilo>`, quindi ogni riga
-del registro cade dentro la finestra del test.
+del registro cade dentro la finestra del test. `_run_complete()` e
+`_run_episode()` usano però per il tempo residuo `_deadline_esecuzione()`, cioè
+la deadline più un'ora di tolleranza (`RITARDO_MASSIMO_SEC`): un episodio parte
+finché il suo costo stimato entra nel tempo residuo entro quell'ora, così piccoli
+ritardi non scartano episodi pianificati.
 
 ---
 
@@ -556,7 +536,8 @@ contenuto accumulato fino all'ultimo checkpoint è comunque scritto da
 - **Deadline:** la finestra utile è
   `[start_run_utc + ATTACK_START_DELAY_<profilo>, planned_end_utc - ATTACK_END_MARGIN_<profilo>]`;
   nessun episodio viene avviato se il suo costo stimato non entra nel tempo
-  residuo.
+  residuo, calcolato però sino a un'ora oltre la deadline
+  (`RITARDO_MASSIMO_SEC`).
 - **Riproducibilità degli output:** il registro attacchi elenca una riga per
   episodio; il registro richieste elenca una riga per ogni richiesta d'attacco
   (proxy, HTTP, challenge) con timestamp UTC e `User-Agent` dell'episodio.

@@ -2,7 +2,8 @@
 
 Dominio scientifico dell'esperimento: traffico normale, campagna di attacco,
 rilevatori di anomalia, valutazione a incidenti e spiegazione degli allarmi. Il
-package è una libreria senza CLI propria: gli entrypoint sono in `src/comandi/`.
+package contiene anche i moduli CLI eseguibili direttamente (`valutazione/esecuzione.py`,
+`valutazione/elusione.py`, `valutazione/sweep_parametri.py`, `valutazione/spiega.py`).
 
 ## Mappa del dominio
 
@@ -10,12 +11,11 @@ package è una libreria senza CLI propria: gli entrypoint sono in `src/comandi/`
 | --- | --- | --- |
 | `dataset.py` | Unica pipeline di caricamento delle run: configurazione, parsing/sanificazione del log Nginx, deduplica, warmup, manifest, finestre. | questo file |
 | `impostazioni.py` | Default dei parametri Python (soglie, percentili, bootstrap, sweep, elusione), sovrascrivibili da `config/config.env`. | questo file |
-| `rilevatori/` | I quattro rilevatori della matrice: `01_base`, `02_char_distribution`, `03_hybrid`, `04_isolation_forest`, più helper comuni (`comuni.py`). | [rilevatori/README.md](rilevatori/README.md) |
+| `formattazione.py` | Formattazione condivisa di metriche, probabilità e celle LaTeX usata da tabelle, criteri ed esempi. | questo file |
+| `rilevatori/` | I quattro rilevatori della matrice: `01_base`, `02_char_distribution`, `03_hybrid`, `04_isolation_forest`, più helper comuni (`comuni.py`) e spiegazione (`spiegazione.py`). | [rilevatori/README.md](rilevatori/README.md) |
 | `traffico/` | Generazione del traffico normale con Locust: profili, identità simulata, IP dal pool unico. | [traffico/README.md](traffico/README.md) |
 | `attacchi/` | Campagna D25–D30: matrice 36 episodi, 24 challenge, varianti, gobuster, registri. | [attacchi/README.md](attacchi/README.md) |
-| `valutazione/` | Protocollo D28: registri, incidenti, punto operativo, metriche, bootstrap, tabelle, esempi, grafici, `spiega`. | [valutazione/README.md](valutazione/README.md) |
-| `spiegazione.py` | Trasforma un allarme in campi leggibili e frase in italiano; seleziona e scrive gli esempi. | questo file |
-| `elusione.py` | Esperimento offline di robustezza: rotazione IP e diluizione temporale. | questo file |
+| `valutazione/` | Protocollo D28: registri, incidenti, punto operativo, metriche, bootstrap, tabelle, esempi, grafici, `spiega`, `elusione`, `sweep_parametri`. | [valutazione/README.md](valutazione/README.md) |
 
 ---
 
@@ -79,10 +79,10 @@ in [valutazione/README.md](valutazione/README.md).
 
 ### 5. Spiegazione ed elusione
 
-`spiegazione.py` rende leggibili gli allarmi (usato da `valuta` per
-`allarmi_esempi.md` e dalla CLI `spiega` per un singolo allarme).
-`elusione.py` rifà la valutazione su test trasformato (IP ruotati, timestamp
-diluiti) con i modelli e le soglie congelati.
+`rilevatori/spiegazione.py` rende leggibili gli allarmi; `valutazione/esempi.py`
+seleziona e scrive gli esempi per `allarmi_esempi.md` e la CLI `spiega` spiega un
+singolo allarme. `valutazione/elusione.py` rifà la valutazione su test
+trasformato (IP ruotati, timestamp diluiti) con i modelli e le soglie congelati.
 
 ---
 
@@ -199,9 +199,9 @@ calibrazione non vengono mai stimate su `test`: `cal` decide il punto operativo,
 
 ---
 
-## `spiegazione.py` — dal punteggio alla frase
+## `rilevatori/spiegazione.py` — dal punteggio alla frase
 
-Modulo senza CLI (lo usano `valutazione/esempi.py` e `valutazione/spiega.py`).
+Modulo importabile (lo usano `valutazione/esempi.py` e `valutazione/spiega.py`).
 Non legge i registri attacchi: rende leggibile un `Allarme` già prodotto.
 
 - Etichette italiane per le feature (`_ETICHETTE`), con `_confronta` che dice se
@@ -219,14 +219,14 @@ Non legge i registri attacchi: rende leggibile un `Allarme` già prodotto.
   (`N_TOP_SCORE = 3`) con spareggio deterministico.
 - `scrivi_esempi_allarmi` scrive `results/allarmi_esempi.md` con sezioni per tipo
   di attacco, top score, falsi allarmi e tipi senza allarmi.
-- Le cifre passano da `src/admin/formattazione.py`: metriche a 2 decimali,
+- Le cifre passano da `src/esperimento/formattazione.py`: metriche a 2 decimali,
   probabilità a 4 decimali con `<0.0001` sotto la precisione di visualizzazione.
 
 ---
 
-## `elusione.py` — robustezza offline
+## `valutazione/elusione.py` — robustezza offline
 
-Entrypoint: `python3 -m src.comandi.elusione` (`elusione.main()`). Esegue
+Entrypoint: `python3 -m src.esperimento.valutazione.elusione` (`elusione.main()`). Esegue
 un'esperimento **offline** sul test già caricato, riusando i modelli e le soglie
 calibrati su `train`/`cal` (`prepara_train_cal`, `prepara_rilevatore`,
 `punteggi_test`, `soglie_punto`) e scrivendo `results/elusione.md`.
@@ -265,7 +265,7 @@ per componente. Le soglie non vengono ricalibrate sul test eluso.
   `RILEVATORI_MATRICE`; niente `set` iterati in cicli critici.
 - **UTC e newline**: timestamp solo UTC; output con `newline="\n"`.
 - **Arrotondamento**: punteggi e soglie secondo `SCORE_DECIMAL_PLACES` nei
-  rilevatori; la resa delle tabelle è in `src/admin/formattazione.py`.
+  rilevatori; la resa delle tabelle è in `src/esperimento/formattazione.py`.
 
 ---
 
@@ -282,27 +282,27 @@ bash scripts/01_genera_traffico.sh test
 bash scripts/02_attacchi.sh test    # usato dalla modalità completa
 
 # Valutazione D28 completa (tabelle, criteri, esempi, grafico, elusione a parte)
-python3 -m src.comandi.valuta
+python3 -m src.esperimento.valutazione.esecuzione
 
 # Elusione offline
-python3 -m src.comandi.elusione
+python3 -m src.esperimento.valutazione.elusione
 
 # Spiegazione di un singolo allarme
-python3 -m src.comandi.spiega --run test --rilevatore 01_base --indice 2
-python3 -m src.comandi.spiega --run test --rilevatore 03_hybrid --elenco
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 01_base --indice 2
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 03_hybrid --elenco
 
 # Sweep parametri (CSV+PNG per parametro; richiede matplotlib)
-python3 -m src.comandi.sweep_parametri
+python3 -m src.esperimento.valutazione.sweep_parametri
 
 # Pacchetto di consegna e relazione
-python3 -m src.comandi.scarica_dati
-python3 -m src.comandi.compila_relazione
-python3 -m src.comandi.conteggio
+python3 -m src.admin.scarica_dati
+python3 -m src.admin.compila_relazione
+python3 -m src.admin.conteggio
 ```
 
 I comandi e i file prodotti sono riassunti anche in
-[`src/comandi/README.md`](../comandi/README.md); i moduli di supporto sono in
-[`src/admin/README.md`](../admin/README.md).
+[`src/admin/README.md`](../admin/README.md) e
+[`src/esperimento/valutazione/README.md`](valutazione/README.md).
 
 ## Test
 

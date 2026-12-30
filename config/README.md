@@ -94,7 +94,7 @@ equivalenti:
 
 - `RUNS_TRAIN`, `RUNS_CAL`, `RUNS_TEST`: elenchi di run ammesse (uno per
   gruppo). `resolve_run()` rifiuta run non elencate; solo il gruppo `TEST`
-  attiva la campagna (`ATTACK_MODE=completa`).
+  attiva la campagna.
 - `DATA_DIR=data`, `RESULTS_DIR=results`: directory di output.
 - `CHECKSUM_FILE=dati.sha256`: impronte degli asset pubblicati.
 - `LOG_FILE_PATTERN`, `MANIFEST_FILE_PATTERN`, `ATTACK_LOG_PATTERN`,

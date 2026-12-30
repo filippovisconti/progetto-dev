@@ -300,10 +300,12 @@ Lo script host `scripts/01_genera_traffico.sh <train|cal|test>`:
 4. lancia il container Locust `--profile traffic` con:
    `-f /mnt/locust/locustfile.py`, `--host <TARGET_URL>`, `--headless`,
    `--users <USERS>`, `--spawn-rate 2` (costante locale dello script),
-   `--run-time <RUN_DURATION>`, `--csv /results/<run>`. Le variabili
+   `--run-time` (in `TEST` durata massima più un'ora di tolleranza, chiusa con
+   `SIGINT` dallo script alla fine della run o della campagna; negli altri casi
+   `<RUN_DURATION>`), `--csv /results/<run>`. Le variabili
    `RUN_NAME` e `RUN_PROFILE` vengono passate esplicitamente al container;
-5. se la run prevede una campagna (`ATTACK_MODE` non vuoto, oggi solo `test` con
-   `completa`), attende `ATTACK_START_DELAY_<profilo>` secondi da `start_run_utc`
+5. se il gruppo della run è `TEST`, attende `ATTACK_START_DELAY_<profilo>`
+   secondi da `start_run_utc`
    tramite `manifest_traffico attendi`, poi lancia in parallelo
    `scripts/02_attacchi.sh <run>` e termina entrambi i processi se uno dei due
    fallisce;

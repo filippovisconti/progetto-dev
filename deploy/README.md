@@ -71,7 +71,7 @@ docker build --platform linux/amd64 \
   `matplotlib==${MATPLOTLIB_VERSION}`.
 - Si costruisce sulla base dell'immagine di valutazione passando `BASE_IMAGE` e
   `MATPLOTLIB_VERSION` da `config/config.env`, con tag `GRAFICI_IMAGE`. Serve
-  per eseguire `src.comandi.sweep_parametri` in un container senza installare
+  per eseguire `src.esperimento.valutazione.sweep_parametri` in un container senza installare
   matplotlib sull'host.
 
 ### `Dockerfile.consegna` (consegna)

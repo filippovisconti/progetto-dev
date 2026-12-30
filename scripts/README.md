@@ -39,13 +39,13 @@ includere le figure. Vedi `scripts/04_rigenera.sh`.
 
 Le run ammesse sono quelle elencate in `RUNS_TRAIN`, `RUNS_CAL`, `RUNS_TEST` di
 `config/config.env` (di norma `train`, `cal`, `test`). `resolve_run()` in
-`lib.sh` assegna `RUN`, `RUN_GROUP` (`TRAIN`, `CAL` o `TEST`) e `ATTACK_MODE`:
+`lib.sh` assegna `RUN` e `RUN_GROUP` (`TRAIN`, `CAL` o `TEST`):
 
-| Gruppo | `ATTACK_MODE` | Comportamento |
-| --- | --- | --- |
-| `TRAIN` | vuoto | Solo traffico Locust; nessuna campagna di attacco. |
-| `CAL` | vuoto | Solo traffico Locust; nessuna campagna di attacco. |
-| `TEST` | `completa` | Traffico Locust più campagna di attacco in parallelo. |
+| Gruppo | Comportamento |
+| --- | --- |
+| `TRAIN` | Solo traffico Locust; nessuna campagna di attacco. |
+| `CAL` | Solo traffico Locust; nessuna campagna di attacco. |
+| `TEST` | Traffico Locust più campagna di attacco in parallelo. |
 
 La durata viene scelta come `RUN_DURATION_DEV` se `RUN_PROFILE=dev`, altrimenti
 `RUN_DURATION_<RUN_GROUP>`; un `RUN_DURATION` passato da shell ha la precedenza.
@@ -93,7 +93,7 @@ Flusso:
 1. Risolve profilo (`RUN_PROFILE` da shell o `config/config.esperimento.env`) e
    run; calcola durata in secondi con
    `python3 -m src.admin.strumenti.manifest_traffico durata`, seed e utenti.
-2. Se `ATTACK_MODE` non è vuoto, legge `ATTACK_START_DELAY_*` e
+2. Se il gruppo è `TEST`, legge `ATTACK_START_DELAY_*` e
    `ATTACK_END_MARGIN_*` e si ferma se ritardo + margine non lasciano finestra
    alla campagna. Verifica anche che `02_attacchi.sh` esista.
 3. Installa un trap `EXIT INT TERM`: a ogni uscita (anche su errore) termina i
@@ -109,11 +109,17 @@ Flusso:
 6. Lancia Locust con `--headless`, `--users`, `--spawn-rate` (costante locale
    `LOCUST_SPAWN_RATE=2`), `--run-time` e `--csv /results/<run>`, passando
    `RUN_NAME`, `RUN_PROFILE` e gli argomenti da script (non dal `command` di
-   Compose).
+   Compose). Senza campagna `--run-time` è la durata della run; in `TEST` è il
+   tetto `DURATION_SEC + ATTACK_GRACE_SEC` (3600s, come `RITARDO_MASSIMO_SEC`
+   della campagna) e il container ha nome univoco
+   `cyberai-lab-locust-run-<run>-<pid>`.
 7. Se c'è una campagna, esegue Locust in background, attende
    `start_run_utc + ATTACK_START_DELAY_*` leggendo il manifest, avvia
    `02_attacchi.sh <run>` e attende i due processi in parallelo: il primo errore
-   termina l'altro.
+   termina l'altro. Se la campagna finisce con successo, invia `SIGINT` a Locust
+   (uscita ordinata con CSV) a `DURATION_SEC` da `start_run_utc`: subito se è
+   già trascorsa, altrimenti alla fine del timer; se la campagna sfora, Locust
+   continua il traffico normale fino alla sua fine.
 8. A fine corsa `finalizza` aggiunge `end_run_utc` al manifest e copia
    `NGINX_ACCESS_LOG` in `data/<run>_nginx.log`.
 
@@ -134,16 +140,15 @@ bash scripts/02_attacchi.sh <test>
 ```
 
 Lancia la campagna di attacco verso `nginx` nella rete interna. Accetta solo run
-con `ATTACK_MODE` non vuoto (oggi `RUNS_TEST`), altrimenti esce con codice 2.
-Richiede che esista già il manifest `results/run_<run>.json`; in caso contrario
+del gruppo `TEST`, altrimenti esce con codice 2. Richiede che esista già il manifest `results/run_<run>.json`; in caso contrario
 esce con errore. Accetta `RUN_PROFILE` dalla shell, altrimenti usa
 `config/config.esperimento.env`.
 
 Calcola la deadline come `planned_end_utc - ATTACK_END_MARGIN_*` con
 `manifest_traffico scadenza`, poi avvia il container `attacker` tramite
 `docker compose ... --profile attack run -T --no-deps --name <temporaneo>`
-passando via ambiente `ATTACK_DEADLINE_UTC`, `RUN_PROFILE`, `RUN_NAME`,
-`RUN_SEED`/`SEED_ATTACK` (`SEED_ATTACK_<RUN>`), `ATTACK_MODE` e
+passando via ambiente `ATTACK_DEADLINE_UTC`, `RUN_NAME`,
+`RUN_SEED`/`SEED_ATTACK` (`SEED_ATTACK_<RUN>`) e
 `IP_POOL_PATH` (il pool `ip_pool_<run>.json` scritto da Locust nel volume
 condiviso). A fine campagna copia da `/work/out` a `data/`
 `registro_attacchi_<run>.csv` e `registro_richieste_<run>.csv` anche se la
@@ -184,17 +189,17 @@ Non genera traffico: nessuno stack Docker, nessun Locust, nessun attacker.
 Accetta `--figures` (esegue anche lo sweep e genera le figure) e `-h/--help`;
 qualsiasi altra opzione esce con codice 2. Esegue in sequenza:
 
-1. `python3 -m src.comandi.scarica_dati`: scarica gli asset della release da
+1. `python3 -m src.admin.scarica_dati`: scarica gli asset della release da
    URL HTTPS e verifica le impronte di `dati.sha256`.
-2. `python3 -m src.comandi.valuta`: addestramento, valutazione e spiegazione.
-3. `python3 -m src.comandi.elusione`: esperimento offline di elusione
+2. `python3 -m src.esperimento.valutazione.esecuzione`: addestramento, valutazione e spiegazione.
+3. `python3 -m src.esperimento.valutazione.elusione`: esperimento offline di elusione
    (`results/elusione.md`).
-4. Se `--figures`: `python3 -m src.comandi.sweep_parametri`.
-5. `python3 -m src.comandi.compila_relazione`: compila
+4. Se `--figures`: `python3 -m src.esperimento.valutazione.sweep_parametri`.
+5. `python3 -m src.admin.compila_relazione`: compila
    `results/relazione_compilata.md`.
 6. Genera `results/relazione.pdf` con `pandoc` e `--pdf-engine=xelatex` usando
    `docs/relazione_stile.tex`, indice e numerazione delle sezioni.
-7. `python3 -m src.comandi.conteggio`: controllo informativo sul limite di
+7. `python3 -m src.admin.conteggio`: controllo informativo sul limite di
    parole, non bloccante (se fallisce stampa un avviso e prosegue).
 
 ### `lib.sh`
@@ -210,8 +215,8 @@ Helper condivisi, da sorgare con `. scripts/lib.sh`:
   codice 2 se il valore non è valido.
 - `expand_run_pattern` / `run_pattern_file`: sostituiscono `<run>` nei pattern
   letti dalla configurazione per la run corrente.
-- `resolve_run <run>`: valida la run contro `RUNS_*` e imposta `RUN`,
-  `RUN_GROUP` e `ATTACK_MODE`.
+- `resolve_run <run>`: valida la run contro `RUNS_*` e imposta `RUN` e
+  `RUN_GROUP`.
 
 ## `attacco/`
 

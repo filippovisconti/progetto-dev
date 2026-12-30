@@ -36,11 +36,14 @@ data/registro_richieste_<run>.csv ──┴─> caricamento.carica_contesto
 | `intervalli.py` | Intervalli di confidenza esatti: Garwood per tassi Poisson, Clopper-Pearson per proporzioni. |
 | `bootstrap.py` | Bootstrap appaiato a cluster per ciclo degli episodi difficili e verifica dei criteri D28 (`hard`, `easy`, `medium`). |
 | `compatibilita.py` | Metriche storiche D22 senza prefissi IP, usate da sweep e tabelle; helper di lettura e di spiegabilità. |
-| `esecuzione.py` | Orchestrazione completa della valutazione e entrypoint CLI (`python3 -m src.comandi.valuta`). |
-| `tabelle.py` | Scrittura delle tabelle Markdown in `results/` e didascalie LaTeX. |
+| `esecuzione.py` | Orchestrazione completa della valutazione e entrypoint CLI (`python3 -m src.esperimento.valutazione.esecuzione`). |
+| `tabelle_valutazione.py` | Tabelle di valutazione, precisione, criteri e bootstrap in `results/`. |
+| `tabelle_confronto.py` | Confronti per difficoltà, famiglie, challenge, `gobuster`, figura e didascalie LaTeX. |
 | `esempi.py` | Selezione degli allarmi rappresentativi e scrittura di `results/allarmi_esempi.md`. |
 | `grafici.py` | Grafico vettoriale `results/confronto_punti_operativi.pdf` (matplotlib, opzionale). |
-| `spiega.py` | CLI `python3 -m src.comandi.spiega`: spiega un singolo allarme di una run. |
+| `spiega.py` | CLI `python3 -m src.esperimento.valutazione.spiega`: spiega un singolo allarme di una run. |
+| `elusione.py` | Esperimento offline di rotazione IP e diluizione temporale (`results/elusione.md`). |
+| `sweep_parametri.py` | Sweep di un parametro alla volta su `train`/`cal`/`test`. |
 
 ---
 
@@ -248,7 +251,7 @@ viene scelta a posteriori.
    criteri D28.
 4. `scrivi_tabelle_valutazione` scrive le tabelle principali; poi
    `scrivi_criteri_accettazione`, `scrivi_bootstrap_appaiato`,
-   `scrivi_tabelle_confronto`, `scrivi_esempi_allarmi`.
+   `scrivi_tabelle_confronto`, `genera_esempi_allarmi`.
 5. `main()` invoca anche `disegna_confronto_punti_operativi` (se matplotlib è
    disponibile) e stampa i criteri e `tabella_valutazione`.
 
@@ -295,12 +298,12 @@ la metrica ufficiale resta quella a incidenti di `metriche.py`.
 | `confronto_punti_operativi.pdf` | Grafico delle prestazioni al punto operativo per difficoltà (matplotlib). |
 | `allarmi_esempi.md` | Esempi spiegati: un allarme per tipo di attacco, fino a due falsi allarmi, elenco dei tipi senza allarmi. |
 
-I nomi e i percorsi dei file sono quelli scritti da `tabelle.py`,
-`esempi.py`, `grafici.py` ed `esecuzione.py` in `RESULTS_DIR`.
+I nomi e i percorsi dei file sono quelli scritti da `tabelle_valutazione.py`,
+`tabelle_confronto.py`, `esempi.py`, `grafici.py` ed `esecuzione.py` in `RESULTS_DIR`.
 
 ### Formattazione
 
-Tabelle, criteri ed esempi usano `src/admin/formattazione.py`:
+Tabelle, criteri ed esempi usano `src/esperimento/formattazione.py`:
 
 - metriche, tassi, punteggi e soglie: 2 decimali (`formatta_metrica`);
 - p-value, probabilità e parametri di smoothing: 4 decimali con `<0.0001` sotto la
@@ -316,10 +319,10 @@ rilevatori della matrice le serie di recall per difficoltà e salva
 chiamata viene saltata da `esecuzione.main()` con un messaggio, mentre la
 didascalia di `confronto_figura.md` viene comunque scritta.
 
-### Esempi (`esempi.py` e `spiegazione.py`)
+### Esempi (`esempi.py` e `rilevatori/spiegazione.py`)
 
-`scrivi_esempi_allarmi(risultati, test_contexts, cfg, base)` raccoglie gli allarmi
-di test e li passa a `spiegazione.seleziona_esempi`:
+`genera_esempi_allarmi(risultati, test_contexts, cfg, base)` raccoglie gli allarmi
+di test e seleziona gli esempi con `seleziona_esempi`:
 - un allarme per ogni tipo di attacco presente;
 - i primi due falsi allarmi (`N_FALSI_ESEMPI = 2`);
 - i tipi di attacco senza alcun allarme (dichiarati esplicitamente).
@@ -332,7 +335,7 @@ confronto col riferimento normale e frase in italiano. Il file è scritto in
 
 ## 10. Spiegazione di un singolo allarme (`spiega.py`)
 
-Entrypoint: `python3 -m src.comandi.spiega` (delega a `spiega.main()`).
+Entrypoint: `python3 -m src.esperimento.valutazione.spiega`.
 
 - Ricarica gli eventi della run e ricalcola gli allarmi con lo stesso stato e
   punto operativo della valutazione; **non legge il registro attacchi**
@@ -344,7 +347,7 @@ Entrypoint: `python3 -m src.comandi.spiega` (delega a `spiega.main()`).
 - Stampa la spiegazione del singolo allarme con campi tempo, IP, richiesta,
   feature, riferimento e frase.
 
-Vedi anche `src/esperimento/spiegazione.py` nel README superiore per la logica di
+Vedi anche `src/esperimento/rilevatori/spiegazione.py` nel README superiore per la logica di
 formattazione.
 
 ---
@@ -353,11 +356,11 @@ formattazione.
 
 ```bash
 # Valutazione completa D28 (scrive tabelle, esempi, criteri; grafico se matplotlib)
-python3 -m src.comandi.valuta
+python3 -m src.esperimento.valutazione.esecuzione
 
 # Spiega un singolo allarme di una run
-python3 -m src.comandi.spiega --run test --rilevatore 01_base --indice 2
-python3 -m src.comandi.spiega --run test --rilevatore 03_hybrid --elenco
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 01_base --indice 2
+python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 03_hybrid --elenco
 
 # Solo la verifica dei criteri e bootstrap tramite API
 python3 -c "from src.esperimento.valutazione.esecuzione import esegui_valutazione; \

@@ -190,7 +190,7 @@ Fonti: `docs/PLAN.md` (D28); `src/esperimento/impostazioni.py`.
 
 ### Intervallo «un falso incidente ogni N minuti»
 Lettura umana del tasso di falsi incidenti: se il tasso è $R$ falsi incidenti per ora, l'intervallo medio tra falsi incidenti è $60/R$ minuti. Affianca il tasso in tabella per rendere immediata la frequenza attesa del rumore.
-Fonti: `src/esperimento/valutazione/metriche.py` e `src/esperimento/valutazione/tabelle.py`; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
+Fonti: `src/esperimento/valutazione/metriche.py` e `src/esperimento/valutazione/tabelle_valutazione.py`; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>.
 
 ### Falsi allarmi per 1000 richieste normali
 Numero di allarmi emessi su richieste normali ogni 1000 richieste normali. Normalizza il rumore sul volume di traffico benigno e permette di confrontare rilevatori che decidono a granularità diversa; è distinta dalla precisione a livello di allarme, che rapporta gli allarmi veri al totale degli allarmi.
@@ -344,7 +344,7 @@ Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 1
 
 ### Spiegazione degli allarmi e triage
 La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il rilevatore 02_char_distribution individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
-Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/esperimento/spiegazione.py`.
+Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/esperimento/rilevatori/spiegazione.py`.
 
 ### Audit
 Verifica documentata e ricostruibile che gli eventi e le decisioni di un sistema rispettino regole e criteri dichiarati. Gli esempi di allarme sono prodotti per triage e audit: mostrano la decisione e i valori che l'hanno determinata.
@@ -381,8 +381,8 @@ Parametri di configurazione: durata del riscaldamento iniziale da scartare (in `
 Fonti: `config/config.esperimento.env`; `src/esperimento/impostazioni.py`; `README.md`.
 
 ### Precisione di visualizzazione
-Regola unica condivisa in `src/admin/formattazione.py`: metriche, tassi, punteggi e soglie normali con 2 decimali; p-value, probabilità e smoothing con 4 decimali, oppure `<0.0001` per i valori sotto la precisione di visualizzazione (compreso lo zero esatto di un bootstrap finito). La precisione interna dei punteggi e degli arrotondamenti resta `SCORE_DECIMAL_PLACES` e non cambia con la resa per il lettore.
-Fonti: `src/admin/formattazione.py`; `src/esperimento/impostazioni.py`; NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>.
+Regola unica condivisa in `src/esperimento/formattazione.py`: metriche, tassi, punteggi e soglie normali con 2 decimali; p-value, probabilità e smoothing con 4 decimali, oppure `<0.0001` per i valori sotto la precisione di visualizzazione (compreso lo zero esatto di un bootstrap finito). La precisione interna dei punteggi e degli arrotondamenti resta `SCORE_DECIMAL_PLACES` e non cambia con la resa per il lettore.
+Fonti: `src/esperimento/formattazione.py`; `src/esperimento/impostazioni.py`; NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>.
 
 ### Release, manifest e impronte di integrità
 La release è il pacchetto pubblicato con log, manifest delle run, registri e impronte di integrità dei dati. Un manifest elenca file e parametri di una run; un'impronta (hash) permette di verificare che il contenuto scaricato sia identico a quello pubblicato. La rigenerazione scarica i dati, verifica le impronte e riesegue rilevatori, valutazione, tabelle, spiegazioni e compilazione.
