@@ -129,7 +129,7 @@ def esegui_sweep(
 
 def main() -> None:
     """Carica una sola volta train/cal/test ed esegue tutte le coppie di sweep."""
-    base = Path(__file__).resolve().parents[2]
+    base = Path(__file__).resolve().parents[3]
     config = dataset.load_config(base / "config" / "config.env")
     train = dataset.load_events("train", base).events
     cal = dataset.load_events("cal", base).events

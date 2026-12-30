@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from src.esperimento import elusione
 from src.esperimento.dataset import load_config
 from src.esperimento.rilevatori import enumerazione, progressione
 from src.esperimento.rilevatori import (
@@ -18,6 +17,7 @@ from src.esperimento.rilevatori import (
 )
 from src.esperimento.rilevatori import rilevatore_03_hybrid as hybrid
 from src.esperimento.rilevatori.comuni import calibra_soglia, filtra_candidati
+from src.esperimento.valutazione import elusione
 from src.esperimento.valutazione.dati import (
     COLONNE_ATTACCO,
     COLONNE_RICHIESTE,

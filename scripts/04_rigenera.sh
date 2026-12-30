@@ -29,21 +29,21 @@ cd "$ROOT_DIR"
 RESULTS_DIR="$(read_config RESULTS_DIR)"
 
 printf '==> Download degli asset della release e verifica delle impronte\n'
-python3 -m src.comandi.scarica_dati
+python3 -m src.admin.scarica_dati
 
 printf '==> Valutazione, addestramento e spiegazione degli allarmi\n'
-python3 -m src.comandi.valuta
+python3 -m src.esperimento.valutazione.esecuzione
 
 printf '==> Esperimento offline di elusione\n'
-python3 -m src.comandi.elusione
+python3 -m src.esperimento.valutazione.elusione
 
 if [ "$FIGURES" -eq 1 ]; then
     printf '==> Sweep dei parametri e figure\n'
-    python3 -m src.comandi.sweep_parametri
+    python3 -m src.esperimento.valutazione.sweep_parametri
 fi
 
 printf '==> Compilazione della relazione\n'
-python3 -m src.comandi.compila_relazione
+python3 -m src.admin.compila_relazione
 
 printf '==> Generazione del PDF della relazione\n'
 mkdir -p "$RESULTS_DIR"
@@ -53,7 +53,7 @@ pandoc "$RESULTS_DIR/relazione_compilata.md" -o "$RESULTS_DIR/relazione.pdf" \
 
 printf '==> Verifica del limite di parole della relazione\n'
 # Controllo informativo: non blocca la rigenerazione anche se il limite è superato.
-if ! python3 -m src.comandi.conteggio; then
+if ! python3 -m src.admin.conteggio; then
     printf 'AVVISO: controllo del limite di parole fallito (non bloccante)\n' >&2
 fi
 

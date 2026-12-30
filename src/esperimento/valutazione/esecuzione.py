@@ -27,7 +27,7 @@ from .caricamento import (
 )
 from .compatibilita import spiegabilita
 from .dati import RILEVATORI_MATRICE, ROOT
-from .esempi import scrivi_esempi_allarmi
+from .esempi import genera_esempi_allarmi
 from .grafici import disegna_confronto_punti_operativi
 from .metriche import aggrega_run, metriche_per_tipo, valuta_run
 from .soglie import (
@@ -35,10 +35,10 @@ from .soglie import (
     punto_operativo_regola_fissa,
     scegli_punto_operativo,
 )
-from .tabelle import (
+from .tabelle_confronto import scrivi_tabelle_confronto
+from .tabelle_valutazione import (
     scrivi_bootstrap_appaiato,
     scrivi_criteri_accettazione,
-    scrivi_tabelle_confronto,
     scrivi_tabelle_valutazione,
     stampa_criteri,
 )
@@ -263,7 +263,7 @@ def esegui_valutazione(
     risultati["confronto_gobuster"] = str(confronto_gobuster)
     risultati["confronto_figura"] = str(confronto_figura)
     risultati["allarmi_esempi"] = str(
-        scrivi_esempi_allarmi(risultati, test_contexts, cfg, base)
+        genera_esempi_allarmi(risultati, test_contexts, cfg, base)
     )
     return risultati
 
@@ -288,3 +288,7 @@ def main() -> int:
     print(risultati["confronto_figura"])
     print(risultati["figura_confronto"])
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

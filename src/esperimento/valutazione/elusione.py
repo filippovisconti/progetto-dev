@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from src.esperimento.dataset import lista_run, load_config, parse_utc
+from src.esperimento.formattazione import _tabella_latex
 from src.esperimento.rilevatori.comuni import Allarme, filtra_candidati
 from src.esperimento.valutazione.caricamento import carica_contesto
 from src.esperimento.valutazione.dati import (
@@ -41,7 +42,6 @@ from src.esperimento.valutazione.metriche import (
     metriche_per_tipo,
     valuta_run,
 )
-from src.esperimento.valutazione.tabelle import _tabella_latex
 
 SCENARI = ("baseline", "rotazione_ip", "diluizione_temporale")
 COMPONENTI_REPORT = ("payload", "rate", "progressione", "enumerazione")

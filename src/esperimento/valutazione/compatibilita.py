@@ -55,12 +55,7 @@ def falsi_allarmi_per_ora(
     except ValueError as exc:
         raise ValueError("falsi_allarmi_per_ora: manifest con durata non positiva") from exc
     episodi = carica_registro_attacchi(run, base, config)
-    falsi = sum(
-        1
-        for allarme in allarmi
-        if not any(_allarme_copre_episodio(allarme, episodio) for episodio in episodi)
-    )
-    return falsi / ore
+    return _conta_falsi(allarmi, episodi) / ore
 
 
 def _episodi_matrice(episodi: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -68,18 +63,32 @@ def _episodi_matrice(episodi: list[dict[str, str]]) -> list[dict[str, str]]:
     return [e for e in episodi if tipo_episodio(e) == "matrice"]
 
 
-def recall_per_episodio(
-    allarmi: list[Allarme],
+def _conta_falsi(
+    allarmi: list[Allarme], episodi: list[dict[str, str]]
+) -> int:
+    return sum(
+        1
+        for allarme in allarmi
+        if not any(_allarme_copre_episodio(allarme, episodio) for episodio in episodi)
+    )
+
+
+def _matrice_episodi(
     episodi: list[dict[str, str]],
-    config: dict[str, str],
-    richieste: list[RichiestaAttacco] | None = None,
-) -> float:
-    """Quota di episodi matrice coperti da almeno un allarme."""
+) -> list[dict[str, str]]:
     if not episodi:
         raise ValueError("recall_per_episodio: registro attacchi vuoto")
     matrice = _episodi_matrice(episodi)
     if not matrice:
         raise ValueError("recall_per_episodio: nessun episodio matrice")
+    return matrice
+
+
+def _conta_rilevati(
+    allarmi: list[Allarme],
+    matrice: list[dict[str, str]],
+    richieste: list[RichiestaAttacco] | None = None,
+) -> int:
     richieste_per_ep = _richieste_per_episodio(richieste or [])
     rilevati = 0
     for episodio in matrice:
@@ -91,7 +100,18 @@ def recall_per_episodio(
             for allarme in allarmi
         ):
             rilevati += 1
-    return rilevati / len(matrice)
+    return rilevati
+
+
+def recall_per_episodio(
+    allarmi: list[Allarme],
+    episodi: list[dict[str, str]],
+    config: dict[str, str],
+    richieste: list[RichiestaAttacco] | None = None,
+) -> float:
+    """Quota di episodi matrice coperti da almeno un allarme."""
+    matrice = _matrice_episodi(episodi)
+    return _conta_rilevati(allarmi, matrice, richieste) / len(matrice)
 
 
 def ritardo_medio(
@@ -137,21 +157,9 @@ def _conteggi_valuta(
         ore = ore_normali(manifest, config)
     except ValueError as exc:
         raise ValueError("falsi_allarmi_per_ora: manifest con durata non positiva") from exc
-    falsi = sum(
-        1
-        for allarme in allarmi
-        if not any(_allarme_copre_episodio(allarme, episodio) for episodio in episodi)
-    )
-    if not episodi:
-        raise ValueError("recall_per_episodio: registro attacchi vuoto")
-    matrice = _episodi_matrice(episodi)
-    if not matrice:
-        raise ValueError("recall_per_episodio: nessun episodio matrice")
-    rilevati = sum(
-        1
-        for episodio in matrice
-        if any(_allarme_copre_episodio(allarme, episodio) for allarme in allarmi)
-    )
+    falsi = _conta_falsi(allarmi, episodi)
+    matrice = _matrice_episodi(episodi)
+    rilevati = _conta_rilevati(allarmi, matrice)
     return matrice, falsi, ore, rilevati
 
 

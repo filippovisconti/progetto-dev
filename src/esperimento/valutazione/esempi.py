@@ -1,11 +1,17 @@
 """Scrittura degli esempi di allarmi per la relazione (`allarmi_esempi.md`)."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
-from src.esperimento import spiegazione
+from src.esperimento.formattazione import _LATEX_SPECIALI, _escape_latex
 from src.esperimento.rilevatori.comuni import Allarme, ordina_eventi
+from src.esperimento.rilevatori.spiegazione import (
+    _chiave_allarme,
+    formatta_campo,
+    spiega_allarme,
+)
 
 from .caricamento import (
     ContestoRun,
@@ -13,6 +19,10 @@ from .caricamento import (
     _richieste_per_episodio,
 )
 from .incidenti import _allarme_copre_episodio
+
+NOME_FILE_ESEMPI = "allarmi_esempi.md"
+N_FALSI_ESEMPI = 2
+N_TOP_SCORE = 3
 
 
 def _testo_richiesta_evento(evento: dict[str, Any]) -> str:
@@ -52,7 +62,7 @@ def _testo_richiesta_allarme(
     return f"{prime} — {len(eventi)} richieste nella finestra"
 
 
-def scrivi_esempi_allarmi(
+def genera_esempi_allarmi(
     risultati: dict[str, Any],
     test_contexts: list[ContestoRun],
     config: dict[str, str],
@@ -115,5 +125,276 @@ def scrivi_esempi_allarmi(
                         "rilevatore": nome,
                     }
                 )
-    percorso = base / config["RESULTS_DIR"] / spiegazione.NOME_FILE_ESEMPI
-    return spiegazione.scrivi_esempi_allarmi(percorso, esempi, sorted(tipi))
+    percorso = base / config["RESULTS_DIR"] / NOME_FILE_ESEMPI
+    return scrivi_esempi_allarmi(percorso, esempi, sorted(tipi))
+
+
+def _chiave_esempio(esempio: dict[str, Any]) -> tuple[Any, ...]:
+    allarme: Allarme = esempio["allarme"]
+    return (
+        *_chiave_allarme(allarme),
+        str(esempio.get("rilevatore", "")),
+        str(esempio.get("run", "")),
+    )
+
+
+def seleziona_esempi(
+    esempi: list[dict[str, Any]],
+    tipi_attacco: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Un allarme per tipo attacco, i primi due falsi allarmi, tipi senza allarmi."""
+    ordinati = sorted(esempi, key=_chiave_esempio)
+    per_tipo: dict[str, dict[str, Any]] = {}
+    falsi: list[dict[str, Any]] = []
+    for esempio in ordinati:
+        if esempio.get("attacco"):
+            tipo = str(esempio.get("tipo") or "non classificato")
+            per_tipo.setdefault(tipo, esempio)
+        elif len(falsi) < N_FALSI_ESEMPI:
+            falsi.append(esempio)
+    attacchi = [per_tipo[tipo] for tipo in sorted(per_tipo)]
+    mancanti = sorted(set(tipi_attacco) - set(per_tipo))
+    return attacchi, falsi, mancanti
+
+
+def seleziona_top_score(
+    esempi: list[dict[str, Any]],
+    k: int = N_TOP_SCORE,
+) -> list[dict[str, Any]]:
+    """I k esempi con punteggio più alto, spareggio con la chiave deterministica."""
+    if k <= 0:
+        return []
+    return sorted(
+        esempi,
+        key=lambda esempio: (
+            -float(esempio["allarme"].score),
+            _chiave_esempio(esempio),
+        ),
+    )[:k]
+
+
+def _campi_esempio(esempio: dict[str, Any]) -> dict[str, str]:
+    allarme: Allarme = esempio["allarme"]
+    campi = spiega_allarme(allarme, str(esempio.get("richiesta", "")) or None)
+    componente = allarme.features.get("componente")
+    if isinstance(componente, str) and componente:
+        dominante = formatta_campo("componente", componente)
+    else:
+        dominante = "non applicabile (rilevatore non composito)"
+    return {
+        "Rilevatore": str(esempio.get("rilevatore", allarme.tentativo)),
+        "Run": str(esempio.get("run", "")),
+        "Timestamp UTC": str(campi["timestamp_utc"]),
+        "IP": str(campi["ip"]),
+        "Richiesta": str(campi["richiesta"]),
+        "Componente dominante": dominante,
+        "Punteggio": str(campi["punteggio"]),
+        "Feature che hanno contribuito": str(campi["feature"]),
+        "Valori di riferimento": str(campi["riferimento_normale"]),
+        "Spiegazione": str(campi["frase"]),
+    }
+
+
+_CAMPI_COPPIE = frozenset(
+    {
+        "Feature che hanno contribuito",
+        "Valori di riferimento",
+    }
+)
+_CAMPI_PERCORSI = frozenset({"Richiesta", "Spiegazione"})
+_PERCORSO_RE = re.compile(r"(?<![\w/])(/[^\s,;«»)]+)")
+_CARATTERI_SPEZZABILI = frozenset("/?&=%-_.,;")
+
+
+def _testo_tt_spezzabile(testo: str) -> str:
+    """Testo monospace LaTeX con punti di a capo ammessi nei percorsi lunghi."""
+    pezzi: list[str] = []
+    for carattere in testo.replace("\r", " ").replace("\n", " "):
+        pezzi.append(_LATEX_SPECIALI.get(carattere, carattere))
+        if carattere in _CARATTERI_SPEZZABILI:
+            pezzi.append(r"\allowbreak{}")
+    return r"\texttt{" + "".join(pezzi) + "}"
+
+
+def _evidenzia_percorsi(testo: str) -> str:
+    """Avvolge in monospace i percorsi riconosciuti, proteggendo il resto."""
+    pezzi: list[str] = []
+    ultimo = 0
+    for match in _PERCORSO_RE.finditer(testo):
+        pezzi.append(_escape_latex(testo[ultimo : match.start()]))
+        pezzi.append(_testo_tt_spezzabile(match.group(0)))
+        ultimo = match.end()
+    pezzi.append(_escape_latex(testo[ultimo:]))
+    return "".join(pezzi)
+
+
+def _formatta_coppie_latex(testo: str) -> str:
+    """Avvolge in monospace ogni coppia chiave=valore separata da «; »."""
+    return "; ".join(
+        rf"\texttt{{{_escape_latex(parte)}}}" for parte in testo.split("; ")
+    )
+
+
+def _tronca_richiesta(testo: str) -> str:
+    """Limita a 140 + [...] + ultimi 5 solo le richieste GET; gli altri metodi restano interi."""
+    if not testo.startswith("GET ") or len(testo) <= 150:
+        return testo
+    return testo[:140] + "[...]" + testo[-5:]
+
+
+def _tabella_esempio(titolo: str, esempio: dict[str, Any]) -> list[str]:
+    campi = _campi_esempio(esempio)
+
+    def etichetta(nome: str) -> str:
+        return rf"\textbf{{{_escape_latex(nome)}}}"
+
+    def valore(nome: str) -> str:
+        if nome in _CAMPI_COPPIE:
+            return _formatta_coppie_latex(campi[nome])
+        if nome in _CAMPI_PERCORSI:
+            testo = campi[nome]
+            if nome == "Richiesta":
+                testo = _tronca_richiesta(testo)
+            return _evidenzia_percorsi(testo)
+        testo = _escape_latex(campi[nome])
+        if nome in {"Rilevatore", "Run"}:
+            return rf"\texttt{{{testo}}}"
+        return testo
+
+    def cella_larga(nome: str) -> str:
+        return (
+            r"\multicolumn{3}{>{\raggedright\arraybackslash}"
+            r"p{\dimexpr 0.59\linewidth+4\tabcolsep\relax}}{" + valore(nome) + "}"
+        )
+
+    colonne = (
+        r"@{}>{\raggedright\arraybackslash}p{0.14\linewidth} "
+        r">{\raggedright\arraybackslash}p{0.17\linewidth} "
+        r">{\raggedright\arraybackslash}p{0.25\linewidth} "
+        r">{\raggedright\arraybackslash}p{0.17\linewidth} "
+        r">{\raggedright\arraybackslash}p{0.17\linewidth}@{}"
+    )
+    return [
+        "```{=latex}",
+        r"\needspace{0.47\textheight}",
+        "```",
+        "",
+        f"### {titolo}",
+        "",
+        "```{=latex}",
+        r"\noindent\begingroup\small\renewcommand{\arraystretch}{1.2}%",
+        rf"\begin{{tabular}}{{{colonne}}}",
+        r"\hline",
+        (
+            r"\multirow{2}{*}{\textbf{Identità}} & "
+            f"{etichetta('Rilevatore')} & {valore('Rilevatore')} & "
+            f"{etichetta('Run')} & {valore('Run')} \\\\"
+        ),
+        r"\cline{2-5}",
+        (
+            f" & {etichetta('Timestamp UTC')} & {valore('Timestamp UTC')} & "
+            f"{etichetta('IP')} & {valore('IP')} \\\\"
+        ),
+        r"\hline",
+        (
+            r"\multirow{3}{*}{\textbf{Segnalazione}} & "
+            f"{etichetta('Richiesta')} & {cella_larga('Richiesta')} \\\\"
+        ),
+        r"\cline{2-5}",
+        (
+            f" & {etichetta('Componente dominante')} & "
+            f"{cella_larga('Componente dominante')} \\\\"
+        ),
+        r"\cline{2-5}",
+        f" & {etichetta('Punteggio')} & {cella_larga('Punteggio')} \\\\",
+        r"\hline",
+        (
+            r"\multirow{3}{*}{\textbf{Motivazione}} & "
+            f"{etichetta('Feature che hanno contribuito')} & "
+            f"{cella_larga('Feature che hanno contribuito')} \\\\"
+        ),
+        r"\cline{2-5}",
+        (
+            f" & {etichetta('Valori di riferimento')} & "
+            f"{cella_larga('Valori di riferimento')} \\\\"
+        ),
+        r"\cline{2-5}",
+        f" & {etichetta('Spiegazione')} & {cella_larga('Spiegazione')} \\\\",
+        r"\hline",
+        r"\end{tabular}",
+        r"\endgroup\par",
+        "```",
+        "",
+    ]
+
+
+def scrivi_esempi_allarmi(
+    percorso: Path,
+    esempi: list[dict[str, Any]],
+    tipi_attacco: list[str],
+) -> Path:
+    """Scrive il file Markdown degli esempi di allarmi spiegati."""
+    attacchi, falsi, mancanti = seleziona_esempi(esempi, tipi_attacco)
+    righe = [
+        "```{=latex}",
+        r"\begingroup\small",
+        "```",
+        "",
+        "# Esempi di allarmi con spiegazione",
+        "",
+        # Testo storico mantenuto per lasciare byte-identico allarmi_esempi.md.
+        "Generato da `src/esperimento/spiegazione.py` a partire dagli esiti reali della valutazione.",
+        (
+            "Ogni voce riporta timestamp, IP, richiesta, feature che hanno contribuito, "
+            "confronto con i valori normali e una frase di spiegazione."
+        ),
+        "",
+        "## Allarmi per tipo di attacco",
+        "",
+    ]
+    if attacchi:
+        for esempio in attacchi:
+            tipo = str(esempio.get("tipo") or "non classificato")
+            righe.extend(_tabella_esempio(f"Tipo `{tipo}`", esempio))
+    else:
+        righe.extend(["Nessun allarme classificato come attacco nei test.", ""])
+
+    righe.extend([f"## Allarmi con punteggio più alto (top {N_TOP_SCORE})", ""])
+    top_score = seleziona_top_score(esempi)
+    if top_score:
+        for indice, esempio in enumerate(top_score, start=1):
+            righe.extend(
+                _tabella_esempio(f"Allarme con punteggio più alto {indice}", esempio)
+            )
+    else:
+        righe.extend(["Nessun allarme disponibile.", ""])
+
+    righe.extend(["## Falsi allarmi", ""])
+    if falsi:
+        for indice, esempio in enumerate(falsi, start=1):
+            righe.extend(_tabella_esempio(f"Falso allarme {indice}", esempio))
+        if len(falsi) < N_FALSI_ESEMPI:
+            righe.append(
+                f"Trovati {len(falsi)} falsi allarmi su {N_FALSI_ESEMPI} richiesti."
+            )
+            righe.append("")
+    else:
+        righe.extend(["Nessun falso allarme nei test.", ""])
+
+    righe.extend(["## Tipi di attacco senza allarmi", ""])
+    if not tipi_attacco:
+        righe.extend(["Nessun tipo di attacco dichiarato nei test.", ""])
+    elif mancanti:
+        for tipo in mancanti:
+            righe.append(f"- `{tipo}`: nessun allarme nei test.")
+        righe.append("")
+    else:
+        righe.append(
+            "Tutti i tipi di attacco presenti nei test hanno almeno un allarme."
+        )
+        righe.append("")
+
+    righe.extend(["```{=latex}", r"\endgroup", "```", ""])
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    percorso.write_text("\n".join(righe), encoding="utf-8")
+    return percorso

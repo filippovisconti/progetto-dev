@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src.admin.formattazione import formatta_metrica, formatta_probabilita
 from src.esperimento.dataset import load_config
+from src.esperimento.formattazione import formatta_metrica, formatta_probabilita
 from src.esperimento.rilevatori import rilevatore_03_hybrid as hybrid
 from src.esperimento.rilevatori.comuni import Allarme, arrotonda_score
 from src.esperimento.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
@@ -49,7 +49,7 @@ from src.esperimento.valutazione.soglie import (
     punto_operativo_regola_fissa,
     scegli_punto_operativo,
 )
-from src.esperimento.valutazione.tabelle import (
+from src.esperimento.valutazione.tabelle_valutazione import (
     _formatta_soglie,
     _leggi_falsi_incidenti,
     _righe_discussione,
@@ -602,7 +602,7 @@ class TestTipiEpisodio(unittest.TestCase):
         self.assertEqual(tipo_episodio({}), "matrice")
 
     def test_spiegazione_04_senza_riferimenti_non_crasha(self) -> None:
-        from src.esperimento import spiegazione
+        from src.esperimento.rilevatori import spiegazione
         from src.esperimento.rilevatori.comuni import Allarme
 
         allarme = Allarme(

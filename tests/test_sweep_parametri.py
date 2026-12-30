@@ -13,10 +13,10 @@ from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from src.admin import sweep_parametri as sweep
 from src.esperimento.dataset import parse_duration
 from src.esperimento.rilevatori import rilevatore_01_base as base
 from src.esperimento.rilevatori.comuni import Allarme
+from src.esperimento.valutazione import sweep_parametri as sweep
 from src.esperimento.valutazione.compatibilita import (
     carica_registro,
     falsi_allarmi_per_ora,

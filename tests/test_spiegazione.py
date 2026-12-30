@@ -12,10 +12,15 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from src.esperimento import spiegazione
+from src.esperimento.formattazione import _escape_latex
+from src.esperimento.rilevatori import spiegazione
 from src.esperimento.rilevatori.comuni import Allarme
+from src.esperimento.valutazione import esempi as esempi_mod
 from src.esperimento.valutazione.dati import ContestoRun
-from src.esperimento.valutazione.esempi import scrivi_esempi_allarmi
+from src.esperimento.valutazione.esempi import (
+    genera_esempi_allarmi,
+    scrivi_esempi_allarmi,
+)
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 CONFIG: dict[str, str] = {
@@ -310,7 +315,7 @@ class SpiegazioneTest(unittest.TestCase):
             },
         ]
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = spiegazione.scrivi_esempi_allarmi(
+            percorso = scrivi_esempi_allarmi(
                 Path(tmp) / "allarmi_esempi.md", esempi, ["sqli", "xss", "csrf"]
             )
             testo = percorso.read_text(encoding="utf-8")
@@ -351,7 +356,7 @@ class SpiegazioneTest(unittest.TestCase):
 
     def test_capitolo_esempi_in_corpo_piu_piccolo_e_ripristino(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = spiegazione.scrivi_esempi_allarmi(
+            percorso = scrivi_esempi_allarmi(
                 Path(tmp) / "allarmi_esempi.md", [], []
             )
             testo = percorso.read_text(encoding="utf-8")
@@ -362,28 +367,28 @@ class SpiegazioneTest(unittest.TestCase):
 
     def test_escape_latex_tabella_falsi_allarmi(self) -> None:
         self.assertEqual(
-            spiegazione._escape_latex("GET /a_b?q=100%&x={1}|~^#"),
+            _escape_latex("GET /a_b?q=100%&x={1}|~^#"),
             r"GET /a\_b?q=100\%\&x=\{1\}\textbar{}\textasciitilde{}"
             r"\textasciicircum{}\#",
         )
 
     def test_tronca_richiesta_a_150_caratteri_solo_get(self) -> None:
         corta = "GET /breve"
-        self.assertEqual(spiegazione._tronca_richiesta(corta), corta)
+        self.assertEqual(esempi_mod._tronca_richiesta(corta), corta)
         lunga_get = "GET /" + "a" * 200 + "FINE5"
-        troncata = spiegazione._tronca_richiesta(lunga_get)
+        troncata = esempi_mod._tronca_richiesta(lunga_get)
         self.assertEqual(len(troncata), 150)
         self.assertEqual(troncata[:140], lunga_get[:140])
         self.assertEqual(troncata[140:145], "[...]")
         self.assertEqual(troncata[-5:], "FINE5")
-        self.assertEqual(spiegazione._tronca_richiesta("x" * 150), "x" * 150)
+        self.assertEqual(esempi_mod._tronca_richiesta("x" * 150), "x" * 150)
         for metodo in ("POST", "PUT", "DELETE", "PATCH"):
             lunga = f"{metodo} /" + "a" * 200 + "FINE5"
-            self.assertEqual(spiegazione._tronca_richiesta(lunga), lunga)
-        self.assertEqual(spiegazione._tronca_richiesta("GET /" + "a" * 144), "GET /" + "a" * 144)
+            self.assertEqual(esempi_mod._tronca_richiesta(lunga), lunga)
+        self.assertEqual(esempi_mod._tronca_richiesta("GET /" + "a" * 144), "GET /" + "a" * 144)
 
     def test_monospace_percorsi_e_coppie_chiave_valore(self) -> None:
-        formattato = spiegazione._evidenzia_percorsi("GET /a_b?x=1&y=2 e «/c/d»")
+        formattato = esempi_mod._evidenzia_percorsi("GET /a_b?x=1&y=2 e «/c/d»")
         self.assertEqual(formattato.count(r"\texttt{"), 2)
         self.assertIn(
             r"\texttt{/\allowbreak{}a\_\allowbreak{}b?\allowbreak{}x="
@@ -394,7 +399,7 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertIn("GET ", formattato)
         self.assertIn(" e «", formattato)
         self.assertEqual(
-            spiegazione._formatta_coppie_latex("alfa_smoothing=0.0010; metodo=val ore"),
+            esempi_mod._formatta_coppie_latex("alfa_smoothing=0.0010; metodo=val ore"),
             r"\texttt{alfa\_smoothing=0.0010}; \texttt{metodo=val ore}",
         )
 
@@ -412,10 +417,10 @@ class SpiegazioneTest(unittest.TestCase):
             for indice, allarme_caso in enumerate(attacchi)
         ]
         with tempfile.TemporaryDirectory() as tmp:
-            primo = spiegazione.scrivi_esempi_allarmi(
+            primo = scrivi_esempi_allarmi(
                 Path(tmp) / "a.md", esempi, ["sqli"]
             )
-            secondo = spiegazione.scrivi_esempi_allarmi(
+            secondo = scrivi_esempi_allarmi(
                 Path(tmp) / "b.md", list(reversed(esempi)), ["sqli"]
             )
             self.assertEqual(
@@ -432,7 +437,7 @@ class SpiegazioneTest(unittest.TestCase):
         ):
             for allarme_caso in esempi_per_rilevatore():
                 spiegazione.spiega_allarme(allarme_caso, "GET /x")
-            spiegazione.scrivi_esempi_allarmi(
+            scrivi_esempi_allarmi(
                 Path(tmp) / "esempi.md",
                 [
                     {
@@ -510,7 +515,7 @@ class SpiegazioneTest(unittest.TestCase):
             }
         }
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = scrivi_esempi_allarmi(risultati, [contesto], CONFIG, Path(tmp))
+            percorso = genera_esempi_allarmi(risultati, [contesto], CONFIG, Path(tmp))
             self.assertEqual(
                 percorso,
                 Path(tmp) / "results" / "allarmi_esempi.md",
@@ -692,11 +697,11 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
             }
             for sec, score in ((10, 1.0), (20, 5.0), (30, 5.0), (40, 3.0))
         ]
-        top = spiegazione.seleziona_top_score(esempi)
+        top = esempi_mod.seleziona_top_score(esempi)
         self.assertEqual([e["allarme"].score for e in top], [5.0, 5.0, 3.0])
-        self.assertEqual(top, spiegazione.seleziona_top_score(list(reversed(esempi))))
-        self.assertEqual(spiegazione.seleziona_top_score(esempi, k=0), [])
-        self.assertEqual(spiegazione.N_TOP_SCORE, 3)
+        self.assertEqual(top, esempi_mod.seleziona_top_score(list(reversed(esempi))))
+        self.assertEqual(esempi_mod.seleziona_top_score(esempi, k=0), [])
+        self.assertEqual(esempi_mod.N_TOP_SCORE, 3)
 
     def test_file_esempi_contiene_sezione_top_score_e_componente(self) -> None:
         attacchi = esempi_per_rilevatore()
@@ -749,11 +754,11 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
             }
         )
         intestazione = (
-            f"## Allarmi con punteggio più alto (top {spiegazione.N_TOP_SCORE})"
+            f"## Allarmi con punteggio più alto (top {esempi_mod.N_TOP_SCORE})"
         )
         with tempfile.TemporaryDirectory() as tmp:
             percorso = Path(tmp) / "allarmi_esempi.md"
-            spiegazione.scrivi_esempi_allarmi(percorso, esempi, ["sqli"])
+            scrivi_esempi_allarmi(percorso, esempi, ["sqli"])
             testo = percorso.read_text(encoding="utf-8")
         self.assertIn(intestazione, testo)
         sezione = testo.split(intestazione, 1)[1].split("\n## ", 1)[0]

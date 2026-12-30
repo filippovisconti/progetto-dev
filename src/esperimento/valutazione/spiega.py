@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from src.esperimento import spiegazione
+from src.esperimento.rilevatori import spiegazione
 from src.esperimento.rilevatori.comuni import Allarme, filtra_candidati, ordina_eventi
 
 from .caricamento import _base, _config, carica_contesto
@@ -99,7 +99,7 @@ def formatta_allarme(
     posizione: int,
     totale: int,
 ) -> str:
-    """Testo leggibile di un singolo allarme, prodotto con `src/esperimento/spiegazione.py`."""
+    """Testo leggibile di un singolo allarme, prodotto con `src/esperimento/rilevatori/spiegazione.py`."""
     per_id, per_ip = _eventi_indicizzati(eventi)
     richiesta = _testo_richiesta_allarme(allarme, per_id, per_ip)
     campi = spiegazione.spiega_allarme(allarme, richiesta)
@@ -155,7 +155,7 @@ def esegui(
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="python3 -m src.comandi.spiega",
+        prog="python3 -m src.esperimento.valutazione.spiega",
         description="Spiega un singolo allarme di una run (senza esportare tutti gli allarmi).",
     )
     parser.add_argument(
@@ -195,3 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(testo)
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

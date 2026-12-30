@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.esperimento.valutazione import grafici, tabelle
+from src.esperimento.valutazione import grafici, tabelle_confronto
 
 
 def _metriche_finite() -> dict[str, dict[str, object]]:
@@ -67,7 +67,7 @@ class GraficiTest(unittest.TestCase):
             grafici._serie_metriche({"metriche_test": metriche})
 
     def test_didascalia_segue_i_rilevatori_disegnati(self) -> None:
-        testo = tabelle._didascalia_figura({"metriche_test": _metriche_finite()})
+        testo = tabelle_confronto._didascalia_figura({"metriche_test": _metriche_finite()})
         self.assertIn(
             "rilevatori 01_base, 02_char_distribution, 03_hybrid e "
             "04_isolation_forest;",
