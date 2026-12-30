@@ -23,13 +23,13 @@ L'esperimento gira in un laboratorio isolato su reti Docker interne, senza acces
 
 Gli utenti virtuali di Locust navigano il negozio con pause ed errori. Utenti e attaccanti condividono lo stesso pool di IP e ogni IP d'attacco ha una storia benigna precedente: `ip` e `user_agent`, dunque, non bastano ad identificare l'attaccante e sono esclusi dalle feature.
 
-Gli attacchi appartengono a quattro famiglie (injection; accesso e insecure direct object reference, IDOR; autenticazione; scanning e rate abuse) e a tre livelli di difficoltà, che formano la matrice di attacco. Gli episodi sono generati in modo deterministico con `ffuf`, Nikto, sqlmap e script Python. La difficoltà crescente cerca di avvicinare gli attacchi al traffico normale per struttura, contenuto e ritmo. Sono presenti inoltre 24 challenge, cioè attacchi sulle vulnerabilità note dello Shop tratte dalla documentazione di OWASP Juice Shop, e 72 episodi `gobuster`.
+Gli attacchi appartengono a quattro famiglie (injection; accesso e insecure direct object reference, IDOR; autenticazione; scanning e rate abuse) e a tre livelli di difficoltà, che formano la matrice di attacco. Gli episodi sono generati in modo deterministico con `ffuf`, Nikto, sqlmap e script Python. La difficoltà crescente cerca di avvicinare gli attacchi al traffico normale per struttura, contenuto e ritmo. Sono presenti inoltre 24 challenge, cioè attacchi sulle vulnerabilità note dello Shop tratte dalla documentazione di OWASP Juice Shop, e fino a 72 episodi `gobuster`.
 
 La generazione del traffico è fatta a monte della consegna e consiste in tre run distinte:
 
 - `train`, durata 4 ore: contiene solo traffico normale e serve ad addestrare i quattro rilevatori, fornendo le stime di mediana e dispersione, le distribuzioni dei caratteri, i modelli di progressione e tasso e le caratteristiche delle finestre.
 - `cal`, durata 3 ore: contiene solo traffico normale; riceve i modelli addestrati e serve a determinare le soglie dei rilevatori, senza partecipare all'addestramento.
-- `test`, durata 8 ore: è la run finale unica e contiene traffico normale insieme agli attacchi (matrice completa, 24 challenge OWASP e 72 episodi `gobuster`) distribuiti in quattro fasi consecutive da 2 ore. Modelli e soglie sono già congelati e questa run serve esclusivamente a misurarne le prestazioni.
+- `test`, durata 8 ore: è la run finale unica e contiene traffico normale insieme agli attacchi (matrice di attacco, 24 challenge OWASP e fino a 72 episodi `gobuster`) distribuiti in quattro fasi consecutive da 2 ore. Modelli e soglie sono già congelati e questa run serve esclusivamente a misurarne le prestazioni.
 
 Le tre run sono disgiunte: il registro degli attacchi non esiste in `train` e `cal` ed è letto solo durante la valutazione di `test`, così nessuna informazione sugli attacchi entra nell'addestramento o nella calibrazione.
 
@@ -97,7 +97,11 @@ Il bootstrap appaiato per ciclo quantifica l'incertezza del vantaggio; un interv
 
 <!-- TABELLA: results/elusione.md -->
 
-!! MANCA UNA INTERPRETAZIONE DEI RISULTATI !!
+## Interpretazione dei risultati
+
+I criteri di accettazione sono soddisfatti: `03_hybrid` ottiene il recall più alto e supera il migliore concorrente sugli episodi difficili, mentre su facili e medi non peggiora. Il vantaggio su difficile è confermato dal bootstrap, con intervallo interamente positivo. `02_char_distribution` e `04_isolation_forest` seguono con lo stesso recall complessivo, ma il secondo non spiega gli allarmi e sulle challenge non rileva alcun episodio. `01_base` riconosce pochi episodi, pur ottenendo un recall alto su `gobuster`, e produce molti falsi incidenti.
+
+Il punto debole di `03_hybrid` resta la famiglia scanning-rate, dove si concentrano tutti i mancati rilevamenti e il livello facile ha il recall più basso; fuori da questa famiglia il rilevatore copre quasi tutti gli episodi. Sulle challenge condivide il risultato con `02_char_distribution`, mentre `04_isolation_forest` resta inefficace. Nell'elusione offline la rotazione degli IP riduce il recall dei componenti a finestra, mentre il componente payload di `03_hybrid` e `02_char_distribution` restano invariati, come atteso per i segnali per richiesta. I falsi allarmi restano elevati per i rilevatori a finestra, soprattutto per `04_isolation_forest` e `03_hybrid`: il contenimento dei falsi incidenti è il principale limite operativo.
 
 ## Limiti
 
