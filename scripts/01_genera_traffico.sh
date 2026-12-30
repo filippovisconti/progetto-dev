@@ -39,6 +39,11 @@ READINESS_TIMEOUT_SEC=180
 READINESS_POLL_SEC=2
 LOCUST_SPAWN_RATE=2
 SPAWN_RATE="$LOCUST_SPAWN_RATE"
+# Tolleranza oltre la durata prevista della campagna (stesso valore di
+# RITARDO_MASSIMO_SEC in src/esperimento/attacchi/campagna_lib/piano.py):
+# in TEST Locust può restare attivo fino a DURATION_SEC + ATTACK_GRACE_SEC.
+ATTACK_GRACE_SEC=3600
+LOCUST_CONTAINER="cyberai-lab-locust-run-${RUN}-$$"
 TARGET_URL="$(read_config TARGET_URL)"
 ACCESS_LOG="$(read_config NGINX_ACCESS_LOG)"
 DATA_DIR="$(read_config DATA_DIR)"
@@ -49,7 +54,7 @@ ATTACK_SCRIPT="$SCRIPT_DIR/02_attacchi.sh"
 
 ATTACK_DELAY=""
 ATTACK_MARGIN=""
-if [ -n "$ATTACK_MODE" ]; then
+if [ "$RUN_GROUP" = "TEST" ]; then
     ATTACK_DELAY="$(read_config "ATTACK_START_DELAY_$PROFILE_SUFFIX")"
     ATTACK_MARGIN="$(read_config "ATTACK_END_MARGIN_$PROFILE_SUFFIX")"
     if [ "$((ATTACK_DELAY + ATTACK_MARGIN))" -ge "$DURATION_SEC" ]; then
@@ -61,6 +66,14 @@ if [ -n "$ATTACK_MODE" ]; then
         printf 'ERRORE: %s non trovato.\n' "$ATTACK_SCRIPT" >&2
         exit 1
     fi
+fi
+
+# In TEST la --run-time è solo il tetto massimo; a DURATION_SEC (o alla fine
+# della campagna) ferma Locust wait_parallel_run con SIGINT.
+if [ "$RUN_GROUP" = "TEST" ]; then
+    LOCUST_RUN_TIME="$((DURATION_SEC + ATTACK_GRACE_SEC))s"
+else
+    LOCUST_RUN_TIME="$RUN_DURATION"
 fi
 
 STACK_STARTED=0
@@ -109,6 +122,18 @@ sleep_until_attack() {
     python3 -m "$MANIFEST_TOOL" attendi "$MANIFEST" "$ATTACK_DELAY"
 }
 
+# Attende start_run_utc + DURATION_SEC: chiude Locust in orario se la campagna
+# è finita prima della durata prevista.
+sleep_until_run_end() {
+    python3 -m "$MANIFEST_TOOL" attendi "$MANIFEST" "$DURATION_SEC"
+}
+
+# SIGINT chiude Locust in modo ordinato: scrive i CSV ed esce con 0.
+stop_locust() {
+    printf '[01_genera_traffico] Chiusura ordinata di Locust...\n'
+    docker kill --signal=INT "$LOCUST_CONTAINER" >/dev/null 2>&1 || true
+}
+
 printf '[01_genera_traffico] Run %s — profilo %s, durata %s (%ss), seed %s, utenti %s, spawn-rate %s.\n' \
     "$RUN" "$RUN_PROFILE" "$RUN_DURATION" "$DURATION_SEC" "$SEED" "$USERS" "$SPAWN_RATE"
 
@@ -139,7 +164,7 @@ LOCUST_ARGS=(
     --headless
     --users "$USERS"
     --spawn-rate "$SPAWN_RATE"
-    --run-time "$RUN_DURATION"
+    --run-time "$LOCUST_RUN_TIME"
     --csv "/results/$RUN"
     # Gli errori di richiesta (504/timeout) restano nel report Locust: la
     # politica del progetto non li filtra e non devono far fallire lo script.
@@ -149,6 +174,7 @@ LOCUST_ARGS=(
 # Gli override passano dallo script, non dal command di docker-compose.yml.
 run_locust() {
     docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" --profile traffic run -T --rm --no-deps \
+        --name "$LOCUST_CONTAINER" \
         -e RUN_NAME="$RUN" -e RUN_PROFILE="$RUN_PROFILE" \
         locust "${LOCUST_ARGS[@]}"
 }
@@ -171,15 +197,23 @@ wait_for_attack_window() {
 }
 
 # Attende Locust e la campagna in parallelo; il primo errore termina l'altro processo.
+# Se la campagna finisce con successo, ferma Locust (SIGINT) a DURATION_SEC da
+# start_run_utc: subito se è già trascorsa, altrimenti alla fine del timer.
 wait_parallel_run() {
     local locust_done=0
     local attack_done=0
+    local stop_timer_pid=""
     LOCUST_STATUS=0
     ATTACK_STATUS=0
     while [ "$locust_done" -eq 0 ] || [ "$attack_done" -eq 0 ]; do
         if [ "$locust_done" -eq 0 ] && ! kill -0 "$LOCUST_PID" 2>/dev/null; then
             wait "$LOCUST_PID" || LOCUST_STATUS=$?
             locust_done=1
+            if [ -n "$stop_timer_pid" ]; then
+                kill "$stop_timer_pid" 2>/dev/null || true
+                wait "$stop_timer_pid" 2>/dev/null || true
+                stop_timer_pid=""
+            fi
             if [ "$LOCUST_STATUS" -ne 0 ] && [ "$attack_done" -eq 0 ]; then
                 kill "$ATTACK_PID" 2>/dev/null || true
             fi
@@ -187,8 +221,20 @@ wait_parallel_run() {
         if [ "$attack_done" -eq 0 ] && ! kill -0 "$ATTACK_PID" 2>/dev/null; then
             wait "$ATTACK_PID" || ATTACK_STATUS=$?
             attack_done=1
-            if [ "$ATTACK_STATUS" -ne 0 ] && [ "$locust_done" -eq 0 ]; then
-                kill "$LOCUST_PID" 2>/dev/null || true
+            if [ "$ATTACK_STATUS" -ne 0 ]; then
+                if [ "$locust_done" -eq 0 ]; then
+                    kill "$LOCUST_PID" 2>/dev/null || true
+                fi
+            elif [ "$locust_done" -eq 0 ]; then
+                sleep_until_run_end &
+                stop_timer_pid=$!
+            fi
+        fi
+        if [ -n "$stop_timer_pid" ] && ! kill -0 "$stop_timer_pid" 2>/dev/null; then
+            wait "$stop_timer_pid"
+            stop_timer_pid=""
+            if [ "$locust_done" -eq 0 ]; then
+                stop_locust
             fi
         fi
         if [ "$locust_done" -eq 0 ] || [ "$attack_done" -eq 0 ]; then
@@ -197,8 +243,8 @@ wait_parallel_run() {
     done
 }
 
-if [ -n "$ATTACK_MODE" ]; then
-    printf '[01_genera_traffico] Campagna in parallelo (%s): attesa di %ss da start_run_utc...\n' "$ATTACK_MODE" "$ATTACK_DELAY"
+if [ "$RUN_GROUP" = "TEST" ]; then
+    printf '[01_genera_traffico] Campagna in parallelo: attesa di %ss da start_run_utc...\n' "$ATTACK_DELAY"
     run_locust &
     LOCUST_PID=$!
     if ! wait_for_attack_window; then
@@ -211,7 +257,7 @@ if [ -n "$ATTACK_MODE" ]; then
         fi
         exit 1
     fi
-    RUN_PROFILE="$RUN_PROFILE" bash "$ATTACK_SCRIPT" "$RUN" &
+    bash "$ATTACK_SCRIPT" "$RUN" &
     ATTACK_PID=$!
     wait_parallel_run
     if [ "$LOCUST_STATUS" -ne 0 ] || [ "$ATTACK_STATUS" -ne 0 ]; then
