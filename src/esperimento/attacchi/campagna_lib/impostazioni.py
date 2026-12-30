@@ -123,8 +123,6 @@ class ConfigurazioneCampagna:
     """Parametri validati della campagna letti da config.env/ambiente."""
 
     run: str
-    mode: str
-    profile: str
     seed: int
     deadline: datetime
     base_url: str
@@ -142,15 +140,6 @@ class ConfigurazioneCampagna:
 def carica_configurazione() -> ConfigurazioneCampagna:
     """Legge e valida i parametri della campagna nell'ordine storico di config.env."""
     run = _env("RUN_NAME")
-    mode = _env("ATTACK_MODE")
-    if mode not in ("matrice", "challenge", "generalizzazione", "completa"):
-        raise RuntimeError(
-            f"ATTACK_MODE non valido {mode!r} "
-            "(ammessi: matrice, challenge, generalizzazione, completa)"
-        )
-    profile = _env("RUN_PROFILE")
-    if profile not in ("prod", "dev"):
-        raise RuntimeError(f"RUN_PROFILE non valido {profile!r} (ammessi: prod, dev)")
     seed = _env_int("SEED_ATTACK")
     deadline = _parse_deadline(_env("ATTACK_DEADLINE_UTC"))
     base_url = _env("TARGET_URL").rstrip("/")
@@ -177,8 +166,6 @@ def carica_configurazione() -> ConfigurazioneCampagna:
         raise RuntimeError(f"FASI_CAMPAGNA deve essere >= 1: {fasi_campagna}")
     return ConfigurazioneCampagna(
         run=run,
-        mode=mode,
-        profile=profile,
         seed=seed,
         deadline=deadline,
         base_url=base_url,

@@ -69,8 +69,7 @@ run_pattern_file() {
     expand_run_pattern "$pattern" "$RUN"
 }
 
-# resolve_run <run>: valida la run contro RUNS_* e imposta RUN, RUN_GROUP e ATTACK_MODE
-# (completa per RUNS_TEST, vuoto per le run senza campagna).
+# resolve_run <run>: valida la run contro RUNS_* e imposta RUN e RUN_GROUP.
 resolve_run() {
     local run="$1" key list
     case "$run" in
@@ -85,10 +84,6 @@ resolve_run() {
             *",$run,"*)
                 RUN="$run"
                 RUN_GROUP="$key"
-                case "$key" in
-                    TEST) ATTACK_MODE=completa ;;
-                    *) ATTACK_MODE="" ;;
-                esac
                 return 0
                 ;;
         esac

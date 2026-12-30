@@ -18,10 +18,10 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-# RUN_PROFILE può arrivare dalla shell (come in 01_genera_traffico.sh), altrimenti da config/config.esperimento.env.
+# resolve_profile imposta PROFILE_SUFFIX, usato per il margine di fine attacco.
 resolve_profile
 resolve_run "$1"
-if [ -z "$ATTACK_MODE" ]; then
+if [ "$RUN_GROUP" != "TEST" ]; then
     printf 'ERRORE: la run "%s" non prevede una campagna di attacco.\n' "$RUN" >&2
     exit 2
 fi
@@ -46,19 +46,17 @@ fi
 # Deadline = planned_end_utc - margine, calcolata in Python (nessun `date -d`, portabile GNU/BSD).
 DEADLINE_UTC="$(python3 -m src.admin.strumenti.manifest_traffico scadenza "$MANIFEST" "$ATTACK_MARGIN")"
 
-printf '[02_attacchi] Campagna %s (%s) verso nginx, deadline %s (profilo %s, margine %ss).\n' \
-    "$RUN" "$ATTACK_MODE" "$DEADLINE_UTC" "$RUN_PROFILE" "$ATTACK_MARGIN"
+printf '[02_attacchi] Campagna %s verso nginx, deadline %s (margine %ss).\n' \
+    "$RUN" "$DEADLINE_UTC" "$ATTACK_MARGIN"
 
 CONTAINER_NAME="attacker-campaign-$$"
 ATTACK_STATUS=0
 docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" --env-file "$CONFIG_FILE" --profile attack run -T --no-deps \
     --name "$CONTAINER_NAME" \
     -e "ATTACK_DEADLINE_UTC=$DEADLINE_UTC" \
-    -e "RUN_PROFILE=$RUN_PROFILE" \
     -e "RUN_NAME=$RUN" \
     -e "RUN_SEED=$ATTACK_SEED" \
     -e "SEED_ATTACK=$ATTACK_SEED" \
-    -e "ATTACK_MODE=$ATTACK_MODE" \
     -e "IP_POOL_PATH=$IP_POOL_PATH" \
     attacker || ATTACK_STATUS=$?
 

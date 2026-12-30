@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Controllo di uscita della campagna D25–D30 e delle challenge.
 
-Verifica la matrice 36 episodi, le 24 challenge, i due registri con colonne
-esatte, UA univoci, IP del pool unico, storia benigna, riduzione dev e
-finestra insufficiente. Nessuna richiesta reale: rete, clock e pause sono
+Verifica la modalità completa (fasi, 24 challenge, gobuster, cicli matrice),
+i due registri con colonne esatte, UA univoci, IP del pool unico, storia
+benigna e checkpoint. Nessuna richiesta reale: rete, clock e pause sono
 sostituiti da mock.
 """
 
@@ -24,7 +24,6 @@ import tempfile
 import types
 import unittest
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -353,121 +352,6 @@ class CampagnaTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _run(
-        self,
-        *,
-        mode: str,
-        run: str,
-        seed: int,
-        profile: str = "prod",
-        seconds: int = 10000,
-        tmp: Path,
-        pool_path: Path | None = None,
-        extra_env: dict[str, str] | None = None,
-    ) -> tuple[_Clock, list[tuple[Any, ...]]]:
-        clock = _Clock()
-        env = dict(self.config)
-        env.update({
-            "RUN_NAME": run,
-            "RUN_PROFILE": profile,
-            "RUN_SEED": str(seed),
-            "SEED_ATTACK": str(seed),
-            "ATTACK_MODE": mode,
-            "ATTACK_DEADLINE_UTC": impostazioni._stamp(
-                clock.now + timedelta(seconds=seconds)
-            ),
-            "ATTACK_OUT_DIR": str(tmp),
-        })
-        if extra_env:
-            env.update(extra_env)
-        if pool_path is not None:
-            env["IP_POOL_PATH"] = str(pool_path)
-        else:
-            env.pop("IP_POOL_PATH", None)
-        benign_calls: list[tuple[Any, ...]] = []
-        with mock.patch.dict(os.environ, env, clear=True):
-            piano.main(
-                utc_now=clock,
-                benign_history=lambda *a, **k: benign_calls.append(a),
-                execute=lambda *a, **k: None,
-                sleep=clock.sleep,
-            )
-        return clock, benign_calls
-
-    def test_matrice_prod_completa(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            pool = _pool_file(tmp, "test1", self.active)
-            _clock, benign_calls = self._run(
-                mode="matrice", run="test1", seed=411, tmp=tmp, pool_path=pool
-            )
-            attack = _csv_rows(tmp / "registro_attacchi_test1.csv")
-            requests_rows = _csv_rows(tmp / "registro_richieste_test1.csv")
-            with (tmp / "registro_richieste_test1.csv").open(
-                encoding="utf-8", newline=""
-            ) as handle:
-                requests_header = next(csv.reader(handle))
-        self.assertGreater(len(attack), 36)
-        self.assertTrue(any(row["id_episodio"].endswith("-c2") for row in attack))
-        self.assertEqual(len({row["id_episodio"] for row in attack}), len(attack))
-        self.assertEqual(list(attack[0]), ATTACK_COLUMNS)
-        self.assertEqual(requests_header, REQUEST_COLUMNS)
-        # Esecuzione finta senza richieste reali: nessuna riga sintetica.
-        self.assertEqual(requests_rows, [])
-        self.assertGreaterEqual(len(benign_calls), 24)
-        uas = {row["user_agent"] for row in attack}
-        self.assertEqual(len(uas), len(attack))
-        for row in attack:
-            self.assertEqual(
-                row["user_agent"], f"cyberai-attack/test1/{row['id_episodio']}"
-            )
-            self.assertIn(row["categoria_owasp"], ALLOWED_CATEGORIES)
-            self.assertEqual(urlsplit(row["bersaglio"]).netloc, "nginx:8080")
-            start = parse_utc(row["inizio_utc"])
-            end = parse_utc(row["fine_utc"])
-            self.assertLessEqual(start, end)
-            if row["difficolta"] == "difficile":
-                self.assertIn(row["ip_attaccante"], self.active)
-            else:
-                self.assertNotIn(row["ip_attaccante"], self.active)
-            # Tutti gli IP restano nel CIDR unico D26.
-            self.assertTrue(row["ip_attaccante"].startswith("10.55."))
-        self.assertEqual({c[2] for c in benign_calls}, {
-            row["ip_attaccante"] for row in attack if row["difficolta"] != "difficile"
-        })
-
-    def test_cicli_si_fermano_prima_della_deadline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            pool = _pool_file(tmp, "test1", self.active)
-            clock = _Clock()
-            deadline = clock.now + timedelta(seconds=3400)
-            env = dict(self.config)
-            env.update({
-                "RUN_NAME": "test1",
-                "RUN_PROFILE": "prod",
-                "RUN_SEED": "411",
-                "SEED_ATTACK": "411",
-                "ATTACK_MODE": "matrice",
-                "ATTACK_DEADLINE_UTC": impostazioni._stamp(deadline),
-                "ATTACK_OUT_DIR": str(tmp),
-                "IP_POOL_PATH": str(pool),
-            })
-            with mock.patch.dict(os.environ, env, clear=True):
-                piano.main(
-                    utc_now=clock,
-                    benign_history=lambda *a, **k: None,
-                    execute=lambda *a, **k: None,
-                )
-            rows = _csv_rows(tmp / "registro_attacchi_test1.csv")
-        self.assertGreater(len(rows), 36)
-        self.assertTrue(any(row["id_episodio"].endswith("-c2") for row in rows))
-        self.assertEqual(
-            len({row["id_episodio"] for row in rows}), len(rows)
-        )
-        for row in rows:
-            self.assertLessEqual(parse_utc(row["fine_utc"]), deadline)
-
     def test_http_episode_varia_richieste_e_registro(self) -> None:
         episode = next(
             e
@@ -520,180 +404,6 @@ class CampagnaTest(unittest.TestCase):
             self.assertEqual(url, f"{base_url}{path}")
             self.assertEqual(payload, expected_payload)
         self.assertEqual(len({row[3] for row in rows}), episode.richieste)
-
-    def test_challenge_24_una_volta(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            pool = _pool_file(tmp, "challenge", self.active)
-            self._run(
-                mode="challenge", run="challenge", seed=414, tmp=tmp, pool_path=pool
-            )
-            attack = _csv_rows(tmp / "registro_attacchi_challenge.csv")
-            requests_rows = _csv_rows(tmp / "registro_richieste_challenge.csv")
-        self.assertEqual(len(attack), 24)
-        self.assertEqual(len({row["id_episodio"] for row in attack}), 24)
-        self.assertTrue(all(row["difficolta"] == "challenge" for row in attack))
-        self.assertTrue(all(row["famiglia"] in challenges.GROUPS for row in attack))
-        self.assertTrue(all(row["ip_attaccante"] in self.active for row in attack))
-        # Nessuna richiesta prodotta/registrata: il registro resta senza righe finte.
-        self.assertEqual(requests_rows, [])
-        starts = [parse_utc(row["inizio_utc"]) for row in attack]
-        ends = [parse_utc(row["fine_utc"]) for row in attack]
-        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC) + timedelta(seconds=10000)
-        self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
-        # Distribuzione nella finestra utile: niente 24 challenge concentrate in pochi secondi.
-        self.assertGreater((max(starts) - min(starts)).total_seconds(), 5000)
-        gaps = {
-            round((after - before).total_seconds(), 1)
-            for before, after in pairwise(starts)
-        }
-        self.assertGreater(len(gaps), 3)
-
-    def test_challenge_scheduling_deterministico(self) -> None:
-        runs: list[list[tuple[str, ...]]] = []
-        for _ in range(2):
-            with tempfile.TemporaryDirectory() as tmp_name:
-                tmp = Path(tmp_name)
-                pool = _pool_file(tmp, "challenge", self.active)
-                self._run(
-                    mode="challenge",
-                    run="challenge",
-                    seed=414,
-                    tmp=tmp,
-                    pool_path=pool,
-                    seconds=900,
-                )
-                rows = _csv_rows(tmp / "registro_attacchi_challenge.csv")
-            runs.append([
-                (
-                    row["id_episodio"],
-                    row["inizio_utc"],
-                    row["fine_utc"],
-                    row["bersaglio"],
-                )
-                for row in rows
-            ])
-        self.assertEqual(runs[0], runs[1])
-        starts = [parse_utc(row[1]) for row in runs[0]]
-        ends = [parse_utc(row[2]) for row in runs[0]]
-        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC) + timedelta(seconds=900)
-        self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
-        self.assertGreater((max(starts) - min(starts)).total_seconds(), 500)
-
-    def test_generalizzazione_18_episodi_senza_cicli(self) -> None:
-        expected = int(self.config["GENERALIZZAZIONE_EPISODI"])
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            pool = _pool_file(tmp, "conferma", self.active)
-            self._run(
-                mode="generalizzazione",
-                run="conferma",
-                seed=411,
-                tmp=tmp,
-                pool_path=pool,
-            )
-            rows = _csv_rows(tmp / "registro_attacchi_conferma.csv")
-        self.assertEqual(len(rows), expected)
-        ids = [row["id_episodio"] for row in rows]
-        self.assertEqual(len(set(ids)), expected)
-        self.assertTrue(all(i.startswith("conferma-gobuster-") for i in ids))
-        self.assertTrue(all(row["strumento"] == "gobuster" for row in rows))
-        self.assertTrue(all(row["tipo_attacco"] == "scanning-gobuster" for row in rows))
-        self.assertTrue(all(row["categoria_owasp"].startswith("A02:") for row in rows))
-        starts = [parse_utc(row["inizio_utc"]) for row in rows]
-        ends = [parse_utc(row["fine_utc"]) for row in rows]
-        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC) + timedelta(seconds=10000)
-        self.assertTrue(all(start <= end <= deadline for start, end in zip(starts, ends)))
-        self.assertGreater((max(starts) - min(starts)).total_seconds(), 500)
-
-    def test_generalizzazione_dev_riduce_e_avvia(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            pool = _pool_file(tmp, "conferma", self.active)
-            _, benign = self._run(
-                mode="generalizzazione",
-                run="conferma",
-                seed=411,
-                profile="dev",
-                seconds=260,
-                tmp=tmp,
-                pool_path=pool,
-            )
-            rows = _csv_rows(tmp / "registro_attacchi_conferma.csv")
-        self.assertGreater(len(rows), 0)
-        self.assertLess(len(rows), int(self.config["GENERALIZZAZIONE_EPISODI"]))
-        self.assertEqual(len(benign), len(rows))
-
-    def test_mode_generalizzazione_valido_e_invalido(self) -> None:
-        env = dict(self.config)
-        env.update({
-            "RUN_NAME": "conferma",
-            "RUN_PROFILE": "prod",
-            "ATTACK_MODE": "generalizzazione",
-            "SEED_ATTACK": "411",
-            "ATTACK_DEADLINE_UTC": impostazioni._stamp(
-                datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
-            ),
-        })
-        with mock.patch.dict(os.environ, env, clear=True):
-            self.assertEqual(
-                impostazioni.carica_configurazione().mode, "generalizzazione"
-            )
-        env["ATTACK_MODE"] = "sconosciuto"
-        with mock.patch.dict(os.environ, env, clear=True), \
-                self.assertRaises(RuntimeError) as raised:
-            impostazioni.carica_configurazione()
-        self.assertIn("generalizzazione", str(raised.exception))
-
-    def test_dev_riduce_esplicitamente(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            clock = _Clock()
-            env = dict(self.config)
-            env.update({
-                "RUN_NAME": "test1",
-                "RUN_PROFILE": "dev",
-                "SEED_ATTACK": "411",
-                "ATTACK_MODE": "matrice",
-                "ATTACK_DEADLINE_UTC": impostazioni._stamp(
-                    clock.now + timedelta(seconds=260)
-                ),
-                "ATTACK_OUT_DIR": str(tmp),
-            })
-            stderr = io.StringIO()
-            with mock.patch.dict(os.environ, env, clear=True), \
-                    contextlib.redirect_stderr(stderr):
-                piano.main(
-                    utc_now=clock,
-                    benign_history=lambda *a, **k: None,
-                    execute=lambda *a, **k: None,
-                )
-            rows = _csv_rows(tmp / "registro_attacchi_test1.csv")
-        self.assertLess(len(rows), 36)
-        self.assertGreater(len(rows), 0)
-        self.assertIn("DEVIZIONE dev", stderr.getvalue())
-
-    def test_prod_finestra_insufficiente(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
-            clock = _Clock()
-            env = dict(self.config)
-            env.update({
-                "RUN_NAME": "test1",
-                "RUN_PROFILE": "prod",
-                "SEED_ATTACK": "411",
-                "ATTACK_MODE": "matrice",
-                "ATTACK_DEADLINE_UTC": impostazioni._stamp(
-                    clock.now + timedelta(seconds=200)
-                ),
-                "ATTACK_OUT_DIR": str(tmp),
-            })
-            with mock.patch.dict(os.environ, env, clear=True), \
-                    self.assertRaises(RuntimeError) as raised:
-                piano.main(utc_now=clock)
-            self.assertIn("richiesti", str(raised.exception))
-            self.assertIn("disponibili", str(raised.exception))
-            self.assertFalse((tmp / "registro_attacchi_test1.csv").exists())
 
     def test_wrapper_forza_ua_e_challenge_singola(self) -> None:
         episode = next(
@@ -892,10 +602,8 @@ class CampagnaTest(unittest.TestCase):
             env = dict(self.config)
             env.update({
                 "RUN_NAME": "test",
-                "RUN_PROFILE": "prod",
                 "RUN_SEED": "707",
                 "SEED_ATTACK": "515",
-                "ATTACK_MODE": "completa",
                 "GENERALIZZAZIONE_EPISODI": "72",
                 "ATTACK_DEADLINE_UTC": impostazioni._stamp(deadline),
                 "ATTACK_OUT_DIR": str(tmp),
@@ -981,13 +689,37 @@ class CampagnaTest(unittest.TestCase):
                 )
         self.assertGreaterEqual(write_mock.call_count, 4)
 
+    def test_tolleranza_di_un_ora_oltre_la_deadline(self) -> None:
+        deadline = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
+        env = dict(self.config)
+        env.update({
+            "RUN_NAME": "test",
+            "SEED_ATTACK": "515",
+            "ATTACK_DEADLINE_UTC": impostazioni._stamp(deadline),
+        })
+        with mock.patch.dict(os.environ, env, clear=True):
+            config = impostazioni.carica_configurazione()
+            episode = varianti.episodi_generalizzazione("test", 515)[0]
+        # A 5 minuti oltre la deadline il tempo rispetto alla deadline è negativo,
+        # ma entro l'ora di tolleranza l'episodio viene accettato.
+        entro = deadline + timedelta(minutes=5)
+        self.assertLess((config.deadline - entro).total_seconds(), 0)
+        remaining = (piano._deadline_esecuzione(config) - entro).total_seconds()
+        self.assertTrue(piano._assert_episode_fits(episode, remaining, config))
+        # Oltre un'ora di ritardo l'episodio viene invece rifiutato.
+        oltre = deadline + timedelta(
+            seconds=piano.RITARDO_MASSIMO_SEC
+            + piano._episode_cost(episode, config)
+            + 1
+        )
+        remaining = (piano._deadline_esecuzione(config) - oltre).total_seconds()
+        self.assertFalse(piano._assert_episode_fits(episode, remaining, config))
+
     def test_fasi_campagna_configurabile_e_validata(self) -> None:
         env = dict(self.config)
         env.pop("FASI_CAMPAGNA", None)
         env.update({
             "RUN_NAME": "test",
-            "RUN_PROFILE": "prod",
-            "ATTACK_MODE": "completa",
             "SEED_ATTACK": "515",
             "ATTACK_DEADLINE_UTC": impostazioni._stamp(
                 datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
@@ -995,7 +727,6 @@ class CampagnaTest(unittest.TestCase):
         })
         with mock.patch.dict(os.environ, env, clear=True):
             config = impostazioni.carica_configurazione()
-        self.assertEqual(config.mode, "completa")
         self.assertEqual(config.fasi_campagna, 4)
         env["FASI_CAMPAGNA"] = "2"
         with mock.patch.dict(os.environ, env, clear=True):

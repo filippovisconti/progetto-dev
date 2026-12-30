@@ -1,4 +1,4 @@
-"""Wrapper degli strumenti di attacco, budget temporali e subset dev."""
+"""Wrapper degli strumenti di attacco e budget temporali."""
 
 from __future__ import annotations
 
@@ -198,40 +198,3 @@ def _required_seconds(
         )
         for episode in episodes
     )
-
-
-def _dev_subset(
-    episodes: Sequence[varianti.Episodio],
-    available: float,
-    required_by_episode: Sequence[float],
-) -> list[varianti.Episodio]:
-    """Riduzione esplicita per run brevi dev: privilegia copertura dei tier facili."""
-    rank = {"facile": 0, "media": 1, "difficile": 2, "challenge": 3}
-    indexed = sorted(
-        range(len(episodes)),
-        key=lambda i: (
-            rank.get(episodes[i].difficolta, 9),
-            required_by_episode[i],
-            i,
-        ),
-    )
-    chosen: set[int] = set()
-    used = 0.0
-    for index in indexed:
-        cost = required_by_episode[index]
-        if used + cost <= available:
-            chosen.add(index)
-            used += cost
-    selected = [episodes[i] for i in sorted(chosen)]
-    if not selected:
-        raise RuntimeError(
-            f"finestra insufficiente anche per un episodio dev: "
-            f"minimo {min(required_by_episode):.0f}s, disponibili {available:.0f}s"
-        )
-    print(
-        f"[campagna] DEVIZIONE dev: finestra breve, selezionati "
-        f"{len(selected)}/{len(episodes)} episodi (richiesti {used:.0f}s, "
-        f"disponibili {available:.0f}s)",
-        file=sys.stderr,
-    )
-    return selected

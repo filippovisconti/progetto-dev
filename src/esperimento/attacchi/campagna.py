@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """Campagna di attacco D25–D30 dal container `attacker`.
 
-Quattro modalità, scelte da `ATTACK_MODE`:
-- `matrice`: 4 famiglie × 3 difficoltà × 3 episodi = 36 episodi per ciclo,
-  con leve D25 (path noto/nuovo, payload evidente/codificato, burst/moderato/
-  low-and-slow, storia benigna o IP Locust condiviso).
-- `challenge`: le 24 challenge Juice Shop.
-- `generalizzazione`: i 72 episodi gobuster della wordlist generale.
-- `completa` (run finale `test`): 4 fasi consecutive con 72 gobuster,
-  24 challenge e cicli pieni della matrice fino alla deadline.
+Unica modalità (run finale `test`): 4 fasi consecutive con 72 gobuster,
+24 challenge e cicli pieni della matrice fino alla deadline (leve D25:
+path noto/nuovo, payload evidente/codificato, burst/moderato/low-and-slow,
+storia benigna o IP Locust condiviso).
 
 Ogni richiesta punta esclusivamente a `TARGET_URL` sulla rete interna e invia
 `X-Forwarded-For` e l'UA univoco dell'episodio `cyberai-attack/<run>/<id>`.

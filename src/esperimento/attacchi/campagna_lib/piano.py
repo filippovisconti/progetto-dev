@@ -33,10 +33,13 @@ from .registri import (
     _write_request_log,
 )
 from .strumenti import (
-    _dev_subset,
     _episode_tool_budget,
     _required_for_episode,
 )
+
+# La campagna può sforare la deadline fino a un'ora per non scartare episodi
+# già pianificati a causa di ritardi contenuti.
+RITARDO_MASSIMO_SEC = 3600.0
 
 
 def _scan_paths() -> tuple[str, ...]:
@@ -73,19 +76,6 @@ def _matrice_episodi(
     )
 
 
-def _build_episodes(
-    config: ConfigurazioneCampagna,
-    cycle: int = 1,
-) -> list[varianti.Episodio]:
-    """Costruisce gli episodi matrice, challenge o generalizzazione."""
-
-    if config.mode == "matrice":
-        return _matrice_episodi(config, cycle)
-    if config.mode == "generalizzazione":
-        return varianti.episodi_generalizzazione(config.run, config.seed)
-    return varianti.episodi_challenge(config.run, config.seed)
-
-
 def _episode_cost(episode: varianti.Episodio, config: ConfigurazioneCampagna) -> float:
     """Tetto temporale deterministico del singolo episodio."""
     return _required_for_episode(
@@ -96,26 +86,6 @@ def _episode_cost(episode: varianti.Episodio, config: ConfigurazioneCampagna) ->
         locust_wait_max=config.locust_wait_max,
         challenge_timeout=config.challenge_timeout,
     )
-
-
-def _plan_episodes(
-    episodes: Sequence[varianti.Episodio],
-    available: float,
-    config: ConfigurazioneCampagna,
-) -> list[varianti.Episodio]:
-    """Verifica la finestra e applica la riduzione esplicita del profilo dev."""
-    planned = list(episodes)
-    costs = [_episode_cost(episode, config) for episode in planned]
-    required = sum(costs)
-    if available >= required:
-        return planned
-    if config.profile != "dev":
-        raise RuntimeError(
-            f"finestra insufficiente per {len(planned)} episodi ({config.mode}): "
-            f"richiesti {required:.0f}s, disponibili {available:.0f}s "
-            f"(ATTACK_DEADLINE_UTC={_stamp(config.deadline)})"
-        )
-    return _dev_subset(planned, available, costs)
 
 
 def _timeout_arg(
@@ -130,12 +100,17 @@ def _timeout_arg(
     return max(0.1, min(remaining, tool_budget))
 
 
+def _deadline_esecuzione(config: ConfigurazioneCampagna) -> datetime:
+    """Deadline di esecuzione con la tolleranza di un'ora oltre la deadline."""
+    return config.deadline + timedelta(seconds=RITARDO_MASSIMO_SEC)
+
+
 def _assert_episode_fits(
     episode: varianti.Episodio,
     remaining: float,
     config: ConfigurazioneCampagna,
 ) -> bool:
-    """True se l'episodio entra nella finestra residua (stop pulito altrimenti)."""
+    """True se l'episodio entra nel tempo residuo entro la tolleranza."""
     return remaining >= _episode_cost(episode, config)
 
 
@@ -150,7 +125,7 @@ def _run_episode(
     execute: Callable[..., None],
 ) -> tuple[datetime, datetime, str, str]:
     """Esegue un episodio del piano con storia benigna e ne restituisce gli estremi."""
-    remaining = (config.deadline - utc_now()).total_seconds()
+    remaining = (_deadline_esecuzione(config) - utc_now()).total_seconds()
     rng = random.Random(f"{config.seed}:pause:{episode.id_episodio}")
     if episode.history:
         benign_history(
@@ -166,30 +141,6 @@ def _run_episode(
     timeout_arg = _timeout_arg(episode, remaining, config)
     execute(episode, url, ip, timeout_arg, user_agent, request_rows, rng)
     return start, utc_now(), url, user_agent
-
-
-def _challenge_schedule(
-    episodes: Sequence[varianti.Episodio],
-    start: datetime,
-    config: ConfigurazioneCampagna,
-) -> list[datetime]:
-    """Distribuisce gli episodi challenge/generalizzazione nella finestra con pause seedate."""
-    if not episodes:
-        return []
-    max_cost = max(_episode_cost(episode, config) for episode in episodes)
-    usable = (config.deadline - start).total_seconds() - max_cost
-    if usable <= 0:
-        return [start for _ in episodes]
-    # Lasciamo ~12% della finestra come margine per jitter e tempi reali,
-    # cosi l'ultimo episodio resta prima di planned_end_utc - margine.
-    span = usable * 0.88
-    slot = span / len(episodes)
-    rng = random.Random(f"{config.seed}:challenge-schedule")
-    targets: list[datetime] = []
-    for index in range(len(episodes)):
-        offset = index * slot + rng.uniform(0.0, slot * 0.55)
-        targets.append(start + timedelta(seconds=offset))
-    return targets
 
 
 def _wait_until(
@@ -316,7 +267,7 @@ def _run_complete(
             for episode, target in phase:
                 _, ip = next(assigned_iter)
                 _wait_until(target, utc_now, sleep)
-                remaining = (config.deadline - utc_now()).total_seconds()
+                remaining = (_deadline_esecuzione(config) - utc_now()).total_seconds()
                 if not _assert_episode_fits(episode, remaining, config):
                     stopped = True
                     break
@@ -376,78 +327,12 @@ def main(
     if sleep is None:
         sleep = time.sleep
     config = carica_configurazione()
-    if config.mode == "completa":
-        _run_complete(
-            config,
-            utc_now=utc_now,
-            benign_history=benign_history,
-            execute=execute,
-            sleep=sleep,
-        )
-        return
-    episodes = _build_episodes(config, 1)
-    available = (config.deadline - utc_now()).total_seconds()
-    planned = _plan_episodes(episodes, available, config)
-    # In challenge e generalizzazione le prove vanno distribuite nella finestra
-    # utile, non concentrate in pochi secondi; la matrice mantiene i suoi cicli pieni.
-    scheduled_targets: list[datetime] = []
-    if config.mode in ("challenge", "generalizzazione"):
-        scheduled_targets = _challenge_schedule(planned, utc_now(), config)
-    # D15: in matrice si ripetono cicli pieni fino ad ATTACK_DEADLINE_UTC (già
-    # planned_end_utc - ATTACK_END_MARGIN_*), con nuovi ID e seed per ciclo.
-    # Una riduzione esplicita dev resta un subset singolo, non un ciclo pieno.
-    repeat_cycles = config.mode == "matrice" and len(planned) == len(episodes)
-    network, hosts = _ip_pool_cidr()
-    needs_locust = any(episode.shared_ip for episode in planned)
-    active_locust_ips = _load_locust_ips(config.run, network) if needs_locust else []
-    out_dir = Path(os.environ.get("ATTACK_OUT_DIR", "/work/out"))
-    attack_log, request_log = _open_logs(out_dir, config.run)
-    request_rows: list[tuple[str, str, str, str, str]] = []
-    cycle_episodes = planned
-    cycle = 1
-    with _write_attack_log(attack_log) as (writer, handle):
-        while True:
-            plan = _assign_ips(
-                cycle_episodes, config.seed, network, hosts, active_locust_ips
-            )
-            stopped = False
-            for index, (episode, ip) in enumerate(plan):
-                if scheduled_targets:
-                    _wait_until(scheduled_targets[index], utc_now, sleep)
-                remaining = (config.deadline - utc_now()).total_seconds()
-                if not _assert_episode_fits(episode, remaining, config):
-                    stopped = True
-                    break
-                start, end, url, user_agent = _run_episode(
-                    episode,
-                    ip,
-                    config,
-                    request_rows,
-                    utc_now=utc_now,
-                    benign_history=benign_history,
-                    execute=execute,
-                )
-                writer.writerow(
-                    _attack_row(
-                        episode,
-                        ip,
-                        start,
-                        end,
-                        url,
-                        user_agent,
-                        _category_for(episode),
-                    )
-                )
-                handle.flush()
-            if stopped or not repeat_cycles:
-                break
-            cycle += 1
-            cycle_episodes = _build_episodes(config, cycle)
-    _write_request_log(request_log, request_rows)
-    print(f"[campagna] registro scritto: {attack_log}", file=sys.stderr)
-    print(
-        f"[campagna] registro richieste scritto: {request_log}",
-        file=sys.stderr,
+    _run_complete(
+        config,
+        utc_now=utc_now,
+        benign_history=benign_history,
+        execute=execute,
+        sleep=sleep,
     )
 
 
