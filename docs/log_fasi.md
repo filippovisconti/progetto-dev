@@ -25,9 +25,9 @@ Stato sintetico del progetto. Le decisioni chiuse sono in `docs/PLAN.md`; al 202
 
 ## Stato attuale (2026-12-30)
 
-- **Dati ufficiali finali:** run disgiunte `train` (4h, solo normale), `cal` (3h, solo normale) e `test` (8h, traffico normale e campagna in 4 fasi). `test` ha prodotto 237 episodi su 240 pianificati (142/144 matrice, 24/24 challenge, 71/72 `gobuster`): gli ultimi episodi della fase 4 sono stati saltati dalla verifica sulla deadline. Deviazione accettata per non scartare la run; `04_isolation_forest` incluso come quarto rilevatore.
+- **Dati ufficiali finali:** run disgiunte `train` (4h, solo normale), `cal` (3h, solo normale) e `test` (8h, traffico normale e campagna in 4 fasi). `test` ha prodotto 237 episodi su 240 pianificati (142/144 matrice, 24/24 challenge, 71/72 `gobuster`): gli ultimi episodi della fase 4 sono stati saltati dalla verifica sulla deadline. Due controlli di `tests/test_traffico.py` non passano su questi dati (71/72 `gobuster` e 5xx 2,3% > 1%); valutazione e relazione sono comunque generate su questi dati, decisione se ripetere la run rimandata all'utente. `04_isolation_forest` incluso come quarto rilevatore.
 - **Valutazione:** tabelle di valutazione, precisione, criteri (tutti soddisfatti), bootstrap, confronti per difficoltà/famiglie/challenge/`gobuster`, figura e `elusione.md` rigenerati dalla run `test`; avvisi di coerenza registro gestiti senza bloccare la valutazione.
-- **Controlli:** test mirati nel container superati, `ruff` pulito; conteggio della relazione entro il limite di 4000 parole.
+- **Controlli:** test mirati nel container superati, `ruff` pulito; suite completa 224 passati, 1 saltato, 2 falliti su 227 per i due controlli dei dati finali sopra; conteggio della relazione entro il limite di 4000 parole.
 - **Relazione:** `docs/relazione.md` aggiornata con l'interpretazione dei risultati, `results/relazione_compilata.md` e `results/relazione.pdf` rigenerati.
 - **Refactoring approvato:** in corso nel working tree e lasciato non committato per revisione.
 - **Pendenti:** pubblicazione release e verifica end-to-end di `Dockerfile.consegna`/clone pulito (segnaposto `GITHUB_REPO`, `REPO_URL`, `DELIVERY_TAG`); Fase 4 (nuova repo, release, consegna) in attesa di conferma esplicita.
