@@ -31,6 +31,21 @@ SEARCH_TERMS = (
     "cherry",
     "coconut",
     "ginger",
+    "guava",
+    "peach",
+    "watermelon",
+    "cranberry",
+    "pomegranate",
+    "litchi",
+    "papaya",
+    "avocado",
+    "smoothie",
+    "protein shake",
+    "iced coffee",
+    "espresso",
+    "vanilla",
+    "honey",
+    "almond milk",
 )
 # Ricerche senza risultati ma con testo plausibile: l'utente distratto sbaglia i termini.
 GIBBERISH_TERMS = (
@@ -48,6 +63,17 @@ GIBBERISH_TERMS = (
     "rasberry",
     "pinapple",
     "bluebery",
+    "guva",
+    "peahc",
+    "watermellon",
+    "cranbery",
+    "smoothy",
+    "espressoo",
+    "vanila",
+    "almondmilk",
+    "pomegrante",
+    "lizchi",
+    "avacado",
 )
 # Risorse pubbliche statiche e pagine sicure che un browser apre di routine.
 STATIC_PATHS = (

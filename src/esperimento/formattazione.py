@@ -11,6 +11,7 @@ Regola unica di visualizzazione:
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 METRIC_DECIMAL_PLACES = 2
@@ -27,6 +28,8 @@ def formatta_metrica(valore: Any) -> str:
     if isinstance(valore, int):
         return str(valore)
     if isinstance(valore, float):
+        if math.isinf(valore):
+            return "disabilitato"
         return f"{valore:.{METRIC_DECIMAL_PLACES}f}"
     return str(valore)
 

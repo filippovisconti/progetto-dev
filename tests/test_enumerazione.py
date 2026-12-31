@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 from datetime import UTC, datetime, timedelta
 
+from src.esperimento.formattazione import formatta_metrica
 from src.esperimento.rilevatori import enumerazione
 from src.esperimento.rilevatori.comuni import Allarme
 from src.esperimento.valutazione.dati import ContestoRun
@@ -25,17 +26,21 @@ def evento(
     *,
     request_id: str | None = None,
     status: int = 200,
+    query_pairs: list[tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     return {
         "timestamp_utc": BASE + timedelta(seconds=secondi),
         "ip": ip,
         "path": path,
         "request_id": request_id or f"{ip}-{secondi}-{path}",
+        "query_pairs": query_pairs or [],
         "status": status,
     }
 
 
-def allarme_enumerazione(score: float, ip: str = "10.0.0.1") -> Allarme:
+def allarme_enumerazione(
+    score: float, ip: str = "10.0.0.1", componente: str = "enumerazione"
+) -> Allarme:
     fine = BASE + timedelta(seconds=60)
     return Allarme(
         tentativo="03_hybrid",
@@ -44,7 +49,7 @@ def allarme_enumerazione(score: float, ip: str = "10.0.0.1") -> Allarme:
         ip=ip,
         request_id="",
         score=score,
-        features={"componente": "enumerazione"},
+        features={"componente": componente},
         valori_normali={},
         finestra_start=fine - timedelta(seconds=60),
         finestra_end=fine,
@@ -95,6 +100,41 @@ class EnumerazioneTest(unittest.TestCase):
         self.assertEqual(voce["template_sconosciuti"], 1)
         self.assertEqual(voce["punteggio"], 4.0)
         self.assertEqual(voce["path_esempio"], "/rest/basket/1")
+
+    def test_valori_distinti_parametro_query_numerici_normalizzati(self) -> None:
+        train = [evento(0, "/rest/products/search", query_pairs=[("q", "admin")])]
+        template_train = enumerazione.impara_template(train)
+        events = [
+            evento(0, "/rest/products/search", query_pairs=[("q", "admin")]),
+            evento(1, "/rest/products/search", query_pairs=[("q", "test")]),
+            evento(2, "/rest/products/search", query_pairs=[("q", "999")]),
+            evento(3, "/rest/products/search", query_pairs=[("q", "1000")]),
+        ]
+        voce = enumerazione.punteggi_finestra(events, template_train, CONFIG)[
+            (BASE + timedelta(seconds=60), "10.0.0.1")
+        ]
+        # 1 template + 3 valori distinti (admin, test, {n}): 999 e 1000 collassano.
+        self.assertEqual(voce["valori_distinti_parametro"], 3)
+        self.assertEqual(voce["parametro_piu_enumerato"], "/rest/products/search?q")
+        self.assertEqual(voce["template_sconosciuti"], 0)
+        self.assertEqual(voce["punteggio"], 4.0)
+
+    def test_componente_senza_positivi_su_cal_disabilitato(self) -> None:
+        contesto = ContestoRun(
+            run="cal", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
+        )
+        cal = [
+            allarme_enumerazione(0.0, componente="enumerazione"),
+            allarme_enumerazione(0.0, componente="rate"),
+        ]
+        punto = scegli_punto_operativo(cal, contesto, CONFIG)
+        self.assertEqual(
+            punto["soglie"],
+            {"enumerazione": float("inf"), "rate": float("inf")},
+        )
+        test = [allarme_enumerazione(0.5, componente="rate")]
+        self.assertEqual(filtra_candidati(test, punto["soglie"]), [])
+        self.assertEqual(formatta_metrica(float("inf")), "disabilitato")
 
     def test_un_solo_id_e_401_non_allarmano(self) -> None:
         train = [evento(0, "/rest/basket/1")]

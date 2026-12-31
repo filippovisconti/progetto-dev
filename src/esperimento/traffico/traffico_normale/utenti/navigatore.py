@@ -20,14 +20,17 @@ class NavigatorUser(BaseUser):
 
     @task(2)
     def view_home(self) -> None:
-        self._send("GET", "/")
+        self._current_product_id = None
+        self._page_get("/")
 
     @task(3)
     def list_products(self) -> None:
-        self._send("GET", "/api/Products")
+        self._current_product_id = None
+        self._page_get("/api/Products", name="GET /api/Products")
 
     @task(4)
     def search_products(self) -> None:
+        self._current_product_id = None
         self._search()
 
     @task(4)
@@ -35,31 +38,56 @@ class NavigatorUser(BaseUser):
         product_id = self._pick_product_id()
         if product_id is None:
             return
-        self._send(
-            "GET",
+        self._current_product_id = product_id
+        self._page_get(
             f"/api/Products/{product_id}",
             name="GET /api/Products/:id",
         )
 
     @task(2)
     def view_product_reviews(self) -> None:
-        product_id = self._pick_product_id()
-        if product_id is None:
+        # Le recensioni seguono il dettaglio dello stesso prodotto.
+        if self._current_product_id is None:
+            self.view_product()
+        if self._current_product_id is None:
             return
-        self._send(
-            "GET",
+        product_id = self._current_product_id
+        self._page_get(
             f"/rest/products/{product_id}/reviews",
             name="GET /rest/products/:id/reviews",
         )
+        self._current_product_id = None
 
     @task(1)
     def view_tags(self) -> None:
-        self._send("GET", "/rest/tags")
+        self._page_get("/rest/tags")
+
+    @task(2)
+    def browse_categories(self) -> None:
+        # Percorso normale tags/categorie -> griglia prodotti.
+        self._current_product_id = None
+        self._page_get("/rest/tags", name="GET /rest/tags")
+        self._brief_pause()
+        self._page_get("/api/Products", name="GET /api/Products")
+
+    @task(2)
+    def product_detail_then_home(self) -> None:
+        # Dettaglio prodotto seguito dal ritorno alla home.
+        product_id = self._pick_product_id()
+        if product_id is None:
+            return
+        self._current_product_id = product_id
+        self._page_get(
+            f"/api/Products/{product_id}",
+            name="GET /api/Products/:id",
+        )
+        self._brief_pause()
+        self._current_product_id = None
+        self._page_get("/")
 
     @task(2)
     def view_static_asset(self) -> None:
-        self._send(
-            "GET",
+        self._page_get(
             self.rng.choice(catalogo.STATIC_PATHS),
             name="GET static asset",
         )

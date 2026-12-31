@@ -9,13 +9,13 @@ per richiesta; progressione, rate ed enumerazione, costanti sulla finestra,
 producono un solo allarme per (finestra, IP). Test non partecipa alla
 calibrazione.
 
-Persistenza del rate (regola pre-registrata): per una finestra attiva il rate
-contribuisce solo se almeno K delle ultime M finestre attive disponibili
-dell'IP (inclusa la corrente) sono a loro volta anomale
-(p_grezzo < alpha = 1 - CHAR_DISTRIBUTION_VAL_PERCENTILE/100); altrimenti il punteggio
-efficace del rate è 0.0, così non supera alcuna soglia non negativa. Solo
-finestre attive, senza zeri sintetici per i gap, e storia sempre causale
-dall'inizio del dataset passato a `punteggi`.
+Persistenza del rate: per una finestra attiva si calcola ancora il flag
+(p_grezzo < alpha = 1 - CHAR_DISTRIBUTION_VAL_PERCENTILE/100 e almeno K delle
+ultime M finestre attive disponibili dell'IP anomale) solo come diagnostica,
+ma il punteggio efficace del rate è il tasso deviante grezzo: azzerarlo quando
+la persistenza è falsa perdeva i primi picchi di una raffica e lasciava
+soglie degenerate a 0 su cal. Solo finestre attive, senza zeri sintetici per i
+gap, e storia sempre causale dall'inizio del dataset passato a `punteggi`.
 """
 
 from __future__ import annotations
@@ -259,7 +259,7 @@ def _candidati_eventi(
         )
         p_rate_grezzo, rate_persistente = p_rate_finestre[chiave]
         tasso = float(voce["rate"])
-        score_rate = tasso if rate_persistente else 0.0
+        score_rate = tasso
         allarmi.append(
             Allarme(
                 tentativo="03_hybrid",
@@ -297,7 +297,7 @@ def _candidati_eventi(
         progressione = valori["progressione"]
         tasso = valori["rate"]
         p_rate_grezzo, rate_persistente = p_rate_finestre[chiave]
-        score_rate = tasso if rate_persistente else 0.0
+        score_rate = tasso
         enum_info = (enumerazione_val or {}).get(
             chiave,
             {
@@ -305,6 +305,8 @@ def _candidati_eventi(
                 "template_piu_enumerato": "",
                 "valori_distinti_template": 0,
                 "template_sconosciuti": 0,
+                "parametro_piu_enumerato": "",
+                "valori_distinti_parametro": 0,
                 "path_esempio": "",
             },
         )
@@ -333,6 +335,12 @@ def _candidati_eventi(
                             enum_info["valori_distinti_template"]
                         ),
                         "template_sconosciuti": int(enum_info["template_sconosciuti"]),
+                        "parametro_piu_enumerato": str(
+                            enum_info["parametro_piu_enumerato"]
+                        ),
+                        "valori_distinti_parametro": int(
+                            enum_info["valori_distinti_parametro"]
+                        ),
                         "path_esempio": str(enum_info["path_esempio"]),
                     }
                 )
@@ -367,7 +375,7 @@ def prepara_punteggi(
     payload_val, stato_char_distribution = (
         rilevatore_02_char_distribution.prepara_punteggi(train, val, config)
     )
-    ingressi, normali = apprendi_flusso(train)
+    ingressi, normali = apprendi_flusso(train, config)
     interni = set(normali) - set(ingressi)
     componenti_val = _componenti_eventi(val, payload_val, interni, config)
     template_enumerazione = enumerazione.impara_template(train)

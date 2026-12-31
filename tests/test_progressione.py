@@ -47,12 +47,23 @@ TRAIN = eventi(
 class TestProgressione(unittest.TestCase):
     """Verifiche sul tempo trascorso in fase d'ingresso e sulla soglia."""
 
-    def test_apprendi_flusso_ingressi_solo_esclusivi(self) -> None:
+    def test_apprendi_flusso_ingressi_per_sessione(self) -> None:
         train = eventi([(0, "A"), (1, "B"), (2, "C")], "10.0.0.1") + eventi(
             [(0, "B"), (1, "C"), (2, "D")], "10.0.0.2"
         )
-        ingressi, normali = progressione.apprendi_flusso(train)
-        self.assertEqual(ingressi, ["A"])
+        ingressi, normali = progressione.apprendi_flusso(train, CONFIG)
+        # Ogni sessione apre sul proprio primo path: A per il primo IP, B per il
+        # secondo, anche se B compare poi come path interno della prima sessione.
+        self.assertEqual(ingressi, ["A", "B"])
+        self.assertEqual(normali, ["A", "B", "C", "D"])
+
+    def test_apprendi_flusso_sessione_dopo_gap(self) -> None:
+        gap = int(CONFIG["PROGRESSIONE_SESSION_GAP_SEC"])
+        train = eventi(
+            [(0, "A"), (1, "B"), (gap + 2, "C"), (gap + 3, "D")], "10.0.0.1"
+        )
+        ingressi, normali = progressione.apprendi_flusso(train, CONFIG)
+        self.assertEqual(ingressi, ["A", "C"])
         self.assertEqual(normali, ["A", "B", "C", "D"])
 
     def test_progressione_sessione_normale_esce(self) -> None:

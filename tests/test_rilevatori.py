@@ -405,7 +405,7 @@ class PersistenzaRateTest(unittest.TestCase):
         # p(rate=10) = 1/101 < 0.02 = 1 - 98/100.
         return {**CONFIG, "CHAR_DISTRIBUTION_VAL_PERCENTILE": "98", **extra}
 
-    def test_raffica_singola_non_supera_persistenza(self) -> None:
+    def test_raffica_singola_punteggia_comunque_col_tasso_grezzo(self) -> None:
         config = self._config()
         voci = [self._voce(0, 0.0), self._voce(1, 0.0), self._voce(2, 10.0)]
         mappa = hybrid._p_rate_effettivi(voci, self._campioni(), config)
@@ -417,7 +417,8 @@ class PersistenzaRateTest(unittest.TestCase):
         allarmi = hybrid._candidati_eventi(voci, self._campioni(), config)
         finestra = [a for a in allarmi if a.timestamp_utc == BASE + timedelta(seconds=119)]
         self.assertEqual(len(finestra), 1)
-        self.assertEqual(finestra[0].features["score_rate"], 0.0)
+        # Il flag diagnostico resta falso, ma il candidato rate non viene azzerato.
+        self.assertEqual(finestra[0].features["score_rate"], 10.0)
         self.assertAlmostEqual(finestra[0].features["p_rate_grezzo"], 1.0 / 101.0)
         self.assertFalse(finestra[0].features["rate_persistente"])
 

@@ -154,6 +154,18 @@ def _stringi_soglie(
     return {**soglie, componente: prossima}
 
 
+def _soglia_senza_positivi(gruppo: list[Allarme], soglia: float) -> float:
+    """Disabilita (soglia infinita) un componente senza punteggi positivi su cal.
+
+    Con soli zeri `_scegli_soglia` adotterebbe 0 senza allarmi attivi su cal;
+    qualunque punteggio positivo che comparisse in test supererebbe poi 0 e
+    diventerebbe un falso incidente non calibrato.
+    """
+    if any(float(allarme.score) > 0 for allarme in gruppo):
+        return float(soglia)
+    return float("inf")
+
+
 def scegli_punto_operativo(
     candidati_cal: list[Allarme],
     contesto_cal: ContestoRun,
@@ -164,7 +176,8 @@ def scegli_punto_operativo(
     Senza `componente` nei candidati (01_base/02_char_distribution) restituisce
     una soglia singola come prima. Con componenti (03_hybrid) ripartisce il
     limite in parti uguali tra i componenti e verifica che l'unione rispetti il
-    limite complessivo.
+    limite complessivo. Un componente senza punteggi positivi su cal resta
+    disabilitato (soglia `inf`) invece di adottare 0.
     """
     if not candidati_cal:
         raise ValueError("scegli_punto_operativo: cal senza candidati")
@@ -172,14 +185,24 @@ def scegli_punto_operativo(
     gap_sec = int(config["INCIDENT_GAP_SEC"])
     gruppi = gruppi_per_componente(candidati_cal)
     if not gruppi:
-        return _scegli_soglia(candidati_cal, contesto_cal, limite, gap_sec)
+        scelto = _scegli_soglia(candidati_cal, contesto_cal, limite, gap_sec)
+        soglia = _soglia_senza_positivi(candidati_cal, scelto["soglia"])
+        if soglia == float("inf"):
+            return {
+                **scelto,
+                "soglia": soglia,
+                "falsi_incidenti_ora_cal": 0.0,
+                "allarmi_cal": 0,
+            }
+        return scelto
 
     limite_componente = limite / len(gruppi)
     soglie = {
-        componente: float(
+        componente: _soglia_senza_positivi(
+            gruppi[componente],
             _scegli_soglia(
                 gruppi[componente], contesto_cal, limite_componente, gap_sec
-            )["soglia"]
+            )["soglia"],
         )
         for componente in sorted(gruppi)
     }

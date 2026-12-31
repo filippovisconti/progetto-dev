@@ -122,6 +122,135 @@ if SESSION_REFRESH_MIN_SEC <= 0 or SESSION_REFRESH_MAX_SEC < SESSION_REFRESH_MIN
         f"{SESSION_REFRESH_MAX_SEC} (richiesti 0 < min <= max)"
     )
 
+# Soglia di progressione (PROGRESSIONE_SESSION_GAP_SEC): una pausa tra
+# sessioni deve superarla per aprire una nuova sessione nel rilevatore. Se
+# esportato dall'ambiente si usa il valore reale; il default 300 resta allineato
+# a PROGRESSIONE_SESSION_GAP_SEC in src/esperimento/impostazioni.py.
+SESSION_GAP_SEC = 300
+_gap_raw = os.environ.get("PROGRESSIONE_SESSION_GAP_SEC", "").strip()
+if _gap_raw:
+    try:
+        SESSION_GAP_SEC = int(_gap_raw)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"PROGRESSIONE_SESSION_GAP_SEC non intero: {_gap_raw!r}"
+        ) from exc
+    if SESSION_GAP_SEC <= 0:
+        raise RuntimeError(
+            f"PROGRESSIONE_SESSION_GAP_SEC deve essere > 0: {SESSION_GAP_SEC}"
+        )
+
+# Ciclo di sessione esplicito: l'utente resta attivo 8-20 minuti, poi dorme
+# 6-15 minuti (sempre > SESSION_GAP_SEC) senza generare richieste. Il carico
+# medio resta realistico (~57% di duty cycle) e riproducibile.
+SESSION_ACTIVE_MIN_SEC = 480.0
+SESSION_ACTIVE_MAX_SEC = 1200.0
+SESSION_PAUSE_MIN_SEC = 360.0
+SESSION_PAUSE_MAX_SEC = 900.0
+# Variazione leggera del ritmo per sessione, oltre al ritmo fisso per utente.
+SESSION_PACE_MIN = 0.85
+SESSION_PACE_MAX = 1.15
+
+# Il duty cycle delle sessioni e le richieste extra delle raffiche abbassano il
+# rate medio complessivo: il fattore accorcia le attese attive (rate attivo più
+# alto) per compensare pause + raffiche e mantenere stimato circa invariato il
+# rate medio complessivo. Stima: le raffiche aggiungono in media (medie
+# richieste - 1) richieste con probabilita REQUEST_BURST_PROB; e'
+# un'approssimazione per eccesso perche solo i GET di pagina/API passano da
+# _page_get (non tutti i task). L'attesa viene moltiplicata per questo fattore,
+# quindi va aumentato per annullare l'extra.
+_SESSION_ACTIVE_MEAN = 0.5 * (SESSION_ACTIVE_MIN_SEC + SESSION_ACTIVE_MAX_SEC)
+_SESSION_PAUSE_MEAN = 0.5 * (SESSION_PAUSE_MIN_SEC + SESSION_PAUSE_MAX_SEC)
+_SESSION_DUTY_FACTOR = _SESSION_ACTIVE_MEAN / (_SESSION_ACTIVE_MEAN + _SESSION_PAUSE_MEAN)
+
+# Eterogeneita per utente (code piu realistiche del solo ritmo uniforme).
+USER_SPEED_SIGMA = 0.22
+USER_SPEED_MIN = 0.70
+USER_SPEED_MAX = 1.50
+
+# Onde di carico globali: periodi di 7 e 23 minuti, transizioni sinusoidali
+# dolci con ampiezze sommate < 1 (fattore sempre positivo, medio ~1).
+LOAD_WAVE_PRIMARY_PERIOD_SEC = 420.0
+LOAD_WAVE_PRIMARY_AMP = 0.15
+LOAD_WAVE_SECONDARY_PERIOD_SEC = 1380.0
+LOAD_WAVE_SECONDARY_AMP = 0.10
+
+# Raffiche di caricamento pagina/API: 2-4 richieste con pausa breve di
+# 0,05-0,25 s tra una e l'altra.
+REQUEST_BURST_PROB = 0.18
+REQUEST_BURST_MIN_REQUESTS = 2
+REQUEST_BURST_MAX_REQUESTS = 4
+REQUEST_BURST_GAP_MIN_SEC = 0.05
+REQUEST_BURST_GAP_MAX_SEC = 0.25
+_BURST_RATE_MULTIPLIER = 1.0 + REQUEST_BURST_PROB * (
+    0.5 * (REQUEST_BURST_MIN_REQUESTS + REQUEST_BURST_MAX_REQUESTS) - 1.0
+)
+LOAD_BALANCE_FACTOR = _SESSION_DUTY_FACTOR * _BURST_RATE_MULTIPLIER
+
+# Tetto ai termini derivati dal catalogo reale: evita query troppo varie
+# che sembrino enumerazione.
+MAX_DERIVED_SEARCH_TERMS = 6
+
+
+def _validate_timing_params() -> None:
+    """Valida i parametri interni di sessione e raffica (min <= max, soglie)."""
+    if not (0 < SESSION_ACTIVE_MIN_SEC <= SESSION_ACTIVE_MAX_SEC):
+        raise RuntimeError(
+            f"durata sessione non valida: {SESSION_ACTIVE_MIN_SEC}..{SESSION_ACTIVE_MAX_SEC}"
+        )
+    if SESSION_PAUSE_MIN_SEC <= SESSION_GAP_SEC:
+        raise RuntimeError(
+            f"pausa sessione minima {SESSION_PAUSE_MIN_SEC}s non supera "
+            f"SESSION_GAP_SEC={SESSION_GAP_SEC}s"
+        )
+    if not (SESSION_PAUSE_MIN_SEC <= SESSION_PAUSE_MAX_SEC):
+        raise RuntimeError(
+            f"pausa sessione non valida: {SESSION_PAUSE_MIN_SEC}..{SESSION_PAUSE_MAX_SEC}"
+        )
+    if not (0 < SESSION_PACE_MIN <= SESSION_PACE_MAX):
+        raise RuntimeError(
+            f"ritmo sessione non valido: {SESSION_PACE_MIN}..{SESSION_PACE_MAX}"
+        )
+    if not (0.0 <= REQUEST_BURST_PROB <= 1.0):
+        raise RuntimeError(f"probabilita raffica non valida: {REQUEST_BURST_PROB}")
+    if not (2 <= REQUEST_BURST_MIN_REQUESTS <= REQUEST_BURST_MAX_REQUESTS):
+        raise RuntimeError(
+            "numero richieste raffica non valido: "
+            f"{REQUEST_BURST_MIN_REQUESTS}..{REQUEST_BURST_MAX_REQUESTS}"
+        )
+    if not (
+        0 <= REQUEST_BURST_GAP_MIN_SEC <= REQUEST_BURST_GAP_MAX_SEC
+    ):
+        raise RuntimeError(
+            "pausa raffica non valida: "
+            f"{REQUEST_BURST_GAP_MIN_SEC}..{REQUEST_BURST_GAP_MAX_SEC}"
+        )
+    if not (0.0 < LOAD_BALANCE_FACTOR <= 1.0):
+        raise RuntimeError(f"fattore di bilanciamento non valido: {LOAD_BALANCE_FACTOR}")
+    if not (0.0 < USER_SPEED_MIN <= USER_SPEED_MAX) or USER_SPEED_SIGMA < 0:
+        raise RuntimeError(
+            "eterogeneita utente non valida: "
+            f"{USER_SPEED_MIN}..{USER_SPEED_MAX}, sigma={USER_SPEED_SIGMA}"
+        )
+    if LOAD_WAVE_PRIMARY_PERIOD_SEC <= 0 or LOAD_WAVE_SECONDARY_PERIOD_SEC <= 0:
+        raise RuntimeError("periodi delle onde di carico non validi")
+    if (
+        LOAD_WAVE_PRIMARY_AMP < 0
+        or LOAD_WAVE_SECONDARY_AMP < 0
+        or LOAD_WAVE_PRIMARY_AMP + LOAD_WAVE_SECONDARY_AMP >= 1.0
+    ):
+        raise RuntimeError(
+            "ampiezze delle onde di carico non valide: "
+            f"{LOAD_WAVE_PRIMARY_AMP}+{LOAD_WAVE_SECONDARY_AMP}"
+        )
+    if not (1 <= MAX_DERIVED_SEARCH_TERMS <= 10):
+        raise RuntimeError(
+            f"tetto termini derivati non valido: {MAX_DERIVED_SEARCH_TERMS}"
+        )
+
+
+_validate_timing_params()
+
 # Generatore di attese: lognormale clippata nei limiti config.env, con burst brevi.
 WAIT_SIGMA = 0.55
 IDLE_SIGMA = 0.40

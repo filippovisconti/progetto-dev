@@ -21,29 +21,52 @@ from src.esperimento.rilevatori.comuni import (
 )
 
 
-def apprendi_flusso(train: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
-    """Impara da train gli ingressi esclusivi e tutti i path normali, ordinati.
+def _gap_sessione(config: dict[str, str]) -> float:
+    """Gap oltre il quale due eventi consecutivi dello stesso IP aprono sessioni."""
+    try:
+        gap_sec = float(
+            config.get(
+                "PROGRESSIONE_SESSION_GAP_SEC",
+                DEFAULTS["PROGRESSIONE_SESSION_GAP_SEC"],
+            )
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "progressione: PROGRESSIONE_SESSION_GAP_SEC non numerico "
+            f"{config.get('PROGRESSIONE_SESSION_GAP_SEC')!r}"
+        ) from exc
+    if gap_sec <= 0:
+        raise ValueError(
+            "progressione: PROGRESSIONE_SESSION_GAP_SEC deve essere positivo "
+            f"({gap_sec!r})"
+        )
+    return gap_sec
 
-    Un path è ingresso solo se in train compare come primo evento di qualche IP
-    e mai dopo un altro path: con molti IP di traffico vario, considerare
-    ingresso ogni primo path assorbirebbe quasi tutti i path normali e terrebbe
-    gli IP in ingresso per minuti. I path visitati anche navigando sono interni.
+
+def apprendi_flusso(
+    train: list[dict[str, Any]], config: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """Impara da train gli ingressi di sessione e tutti i path normali, ordinati.
+
+    Per ogni IP le sessioni si spezzano quando il gap tra eventi consecutivi
+    supera `PROGRESSIONE_SESSION_GAP_SEC`: è ingresso il path che apre almeno
+    una sessione. I path visti poi in altre sessioni restano ingressi, così
+    considerare ingresso ogni primo path non assorbe tutto il traffico vario.
     """
-    primi: set[str] = set()
-    successivi: set[str] = set()
+    gap_sec = _gap_sessione(config)
+    ingressi: set[str] = set()
     normali: set[str] = set()
-    ips_visti: set[str] = set()
-    # Solo train, ordinato: il primo path di ogni IP è candidato ingresso.
+    ultimo_per_ip: dict[str, datetime] = {}
     for evento in ordina_eventi(train):
         ip = str(evento["ip"])
         path = str(evento["path"])
+        timestamp = evento["timestamp_utc"]
         normali.add(path)
-        if ip not in ips_visti:
-            ips_visti.add(ip)
-            primi.add(path)
-        else:
-            successivi.add(path)
-    return sorted(primi - successivi), sorted(normali)
+        ultimo = ultimo_per_ip.get(ip)
+        if ultimo is None or (timestamp - ultimo).total_seconds() > gap_sec:
+            ingressi.add(path)
+        ultimo_per_ip[ip] = timestamp
+    return sorted(ingressi), sorted(normali)
 
 
 def _finestre_con_eventi(
@@ -81,23 +104,7 @@ def punteggi_progressione(
     """
     finestra_sec = int(config["WINDOW_SIZE_SEC"])
     min_interni = int(config["PROGRESSIONE_MIN_INTERIOR"])
-    try:
-        gap_sec = float(
-            config.get(
-                "PROGRESSIONE_SESSION_GAP_SEC",
-                DEFAULTS["PROGRESSIONE_SESSION_GAP_SEC"],
-            )
-        )
-    except ValueError as exc:
-        raise ValueError(
-            "progressione: PROGRESSIONE_SESSION_GAP_SEC non numerico "
-            f"{config.get('PROGRESSIONE_SESSION_GAP_SEC')!r}"
-        ) from exc
-    if gap_sec <= 0:
-        raise ValueError(
-            "progressione: PROGRESSIONE_SESSION_GAP_SEC deve essere positivo "
-            f"({gap_sec!r})"
-        )
+    gap_sec = _gap_sessione(config)
     per_finestra, inizi = _finestre_con_eventi(events, finestra_sec)
 
     # finestre_per_ip non emette finestre vuote: restano fuori e non allarmano.
@@ -174,7 +181,7 @@ def rileva_progressione(
     Il flusso normale visita subito abbastanza path interni; restare su soli
     ingressi per tutta la finestra indica un bot o uno scanner.
     """
-    ingressi, normali = apprendi_flusso(train)
+    ingressi, normali = apprendi_flusso(train, config)
     interni = set(normali) - set(ingressi)
     # Nessun set iterato in output: solo appartenenza e len.
     valori_val = punteggi_progressione(val, interni, config)

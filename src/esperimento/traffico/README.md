@@ -5,11 +5,12 @@ utente pesati. Tutto quello che segue vive in `src/esperimento/traffico/` ed è
 caricato nel container `locust` tramite `locustfile.py`; l'orchestrazione della
 finestra di run resta in `scripts/01_genera_traffico.sh`.
 
-Ogni utente virtuale riceve un **IP simulato fisso per la sessione** dal pool unico
-`IP_POOL_CIDR` e lo invia via `X-Forwarded-For`: Nginx promuove quell'header a
-`$remote_addr`, quindi il log non contiene l'IP della rete Docker ma un IP del pool.
-Lo stesso pool è condiviso con la campagna di attacco (D26); l'IP serve solo come
-chiave di raggruppamento e non è mai una feature dei rilevatori.
+Ogni utente virtuale riceve un **IP simulato fisso per tutta la run del processo
+utente** dal pool unico `IP_POOL_CIDR` e lo invia via `X-Forwarded-For`: Nginx
+promuove quell'header a `$remote_addr`, quindi il log non contiene l'IP della rete
+Docker ma un IP del pool. Lo stesso pool è condiviso con la campagna di attacco
+(D26); l'IP serve solo come chiave di raggruppamento e non è mai una feature dei
+rilevatori.
 
 ---
 
@@ -19,13 +20,15 @@ chiave di raggruppamento e non è mai una feature dei rilevatori.
   Aggiunge la propria directory a `sys.path` e riesporta i tre profili e `BaseUser`.
 - `traffico_normale/impostazioni.py` — legge e valida le variabili d'ambiente
   (caricate nel container da `config/config.env` e `config/config.esperimento.env`),
-  definisce seed, pesi, pool IP, pausa, user-agent e il tempo di fine warmup.
+  definisce seed, pesi, pool IP, pause, user-agent, tempo di fine warmup e le
+  costanti interne validate di sessioni, onde di carico, eterogeneità e raffiche.
 - `traffico_normale/identita.py` — assegna in modo deterministico indice utente e IP
-  di sessione dal pool e scrive atomicamente il pool attivo della run.
+  utente dal pool e scrive atomicamente il pool attivo della run.
 - `traffico_normale/catalogo.py` — termini di ricerca, path statici, pagine
   navigabili, commenti benigni e helper `search_path` / `pick_product_id`.
-- `traffico_normale/utenti/base.py` — `BaseUser`: host, IP, RNG, attese, login,
-  refresh di sessione, richieste interne e rumore condiviso.
+- `traffico_normale/utenti/base.py` — `BaseUser`: host, IP, RNG, sessioni esplicite,
+  onde di carico, attese, login, refresh di sessione, richieste interne, raffiche
+  correlate e rumore condiviso.
 - `traffico_normale/utenti/navigatore.py` — `NavigatorUser`.
 - `traffico_normale/utenti/acquirente.py` — `BuyerUser`.
 - `traffico_normale/utenti/distratto.py` — `DistractedUser`.
@@ -40,7 +43,7 @@ chiave di raggruppamento e non è mai una feature dei rilevatori.
 Tutti i valori condivisi vengono da `config/config.esperimento.env` (e
 `config/config.env` per `TARGET_URL`, `IP_POOL_CIDR`, i pattern dei file). I
 default interni al generatore, non configurabili da config, stanno nelle costanti
-in cima a `traffico_normale/impostazioni.py`.
+validate di `traffico_normale/impostazioni.py`.
 
 ### Seed per run (D29)
 
@@ -83,6 +86,27 @@ In `impostazioni.py`:
 - `BURST_PROB = 0.12`, `BURST_MIN_SEC = 0.15`, `BURST_MAX_SEC = 0.50`:
   probabilità e intervallo breve dei burst.
 - `WAIT_SIGMA = 0.55`: sigma della lognormale usata per le attese ordinarie.
+- `SESSION_GAP_SEC` (default 300, oppure `PROGRESSIONE_SESSION_GAP_SEC` se
+  presente nell'ambiente e intero > 0; allineato al default di
+  `src/esperimento/impostazioni.py`), `SESSION_ACTIVE_MIN_SEC = 480`,
+  `SESSION_ACTIVE_MAX_SEC = 1200`, `SESSION_PAUSE_MIN_SEC = 360`,
+  `SESSION_PAUSE_MAX_SEC = 900`: ciclo di sessione (attiva 8–20 min, pausa
+  6–15 min sempre oltre la soglia di progressione).
+- `SESSION_PACE_MIN = 0.85`, `SESSION_PACE_MAX = 1.15`: variazione leggera del
+  ritmo per sessione; `LOAD_BALANCE_FACTOR` (~0,78) compensa il duty cycle delle
+  pause e la stima delle richieste extra delle raffiche
+  (`duty_cycle * (1 + REQUEST_BURST_PROB * ((min+max)/2 - 1))`) per mantenere
+  circa invariato il carico medio; è una stima per eccesso perché le raffiche
+  scattano solo sui GET passati da `_page_get`.
+- `USER_SPEED_SIGMA = 0.22`, `USER_SPEED_MIN = 0.70`, `USER_SPEED_MAX = 1.50`:
+  eterogeneità stabile per utente (utenti più lenti/veloci, media ~1).
+- `LOAD_WAVE_PRIMARY_PERIOD_SEC = 420`, `LOAD_WAVE_PRIMARY_AMP = 0.15`,
+  `LOAD_WAVE_SECONDARY_PERIOD_SEC = 1380`, `LOAD_WAVE_SECONDARY_AMP = 0.10`:
+  onde di carico dolci (7 e 23 minuti, fattore sempre positivo).
+- `REQUEST_BURST_PROB = 0.18`, `REQUEST_BURST_MIN_REQUESTS = 2`,
+  `REQUEST_BURST_MAX_REQUESTS = 4`, `REQUEST_BURST_GAP_MIN_SEC = 0.05`,
+  `REQUEST_BURST_GAP_MAX_SEC = 0.25`: raffiche di caricamento pagina/API.
+- `MAX_DERIVED_SEARCH_TERMS = 6`: tetto ai termini derivati dal catalogo reale.
 - `NOISE_WEIGHT = 1`: peso della task di rumore condivisa in `BaseUser`.
 - `WEIGHT_NAVIGATORE = 5`, `WEIGHT_ACQUIRENTE = 3`,
   `WEIGHT_DISTRATTO = 2`: pesi relativi dei tre profili Locust.
@@ -117,15 +141,21 @@ In `BaseUser.on_start()` ogni utente fissa i propri dati deterministici:
 - `index` e `ip` da `allocate_user_slot()`;
 - `rng = random.Random(f"{SEED}:{index}")`, indipendente dall'interleaving dei
   greenlet;
-- `pace = rng.uniform(PACE_MIN, PACE_MAX)`;
+- `pace = rng.uniform(PACE_MIN, PACE_MAX)` e `speed` da una lognormale
+  deterministico centrata su ~1 e clippata in `[USER_SPEED_MIN, USER_SPEED_MAX]`;
 - `user_agent = USER_AGENTS[(SEED + index) % len(USER_AGENTS)]`, scritto
   nell'header `User-Agent`;
-- header `X-Forwarded-For = self.ip`, che resta fisso per tutta la sessione;
+- header `X-Forwarded-For = self.ip`, che resta fisso per tutta la run del
+  processo utente, attraverso tutte le sessioni di navigazione;
 - credenziali deterministiche per utente e run:
   `locust.<run>.<seed>.<index>@example.com` e `Locust-<seed>-<index>!`, così non
   ci sono collisioni tra run o utenti;
-- `_refresh_rng = random.Random(f"{SEED}:{index}:refresh")`: stream separato per
-  non perturbare il RNG condiviso con attese e scelte.
+- `_refresh_rng = random.Random(f"{SEED}:{index}:refresh")`, `_session_rng =
+  random.Random(f"{SEED}:{index}:session")` e `_burst_rng =
+  random.Random(f"{SEED}:{index}:burst")`: stream separati per refresh, cicli di
+  sessione e raffiche, così il RNG condiviso con attese e scelte resta stabile;
+- `_start_session()` programma durata attiva, pausa lunga e ritmo della prima
+  sessione e azzera lo stato di flusso (`_current_product_id`).
 
 ---
 
@@ -139,7 +169,8 @@ In `BaseUser.on_start()` ogni utente fissa i propri dati deterministici:
 2. chiama `_login()`; se fallisce, logga un warning, chiama `_register()` e
    riprova `_login()` (fallback per account mancante, riavvio o utente creato
    dopo il warmup);
-3. programma il primo refresh con `_schedule_session_refresh()`.
+3. programma il primo refresh con `_schedule_session_refresh()` e apre la prima
+   sessione di navigazione con `_start_session()`.
 
 `_register()` invia `POST /api/Users` con email, `password` e `passwordRepeat`.
 Con 200/201 segna successo; con 409 o con 400 caratterizzato dal messaggio
@@ -166,10 +197,42 @@ e le loro richieste successive (login, refresh, navigazione) sono traffico
 normale a tutti gli effetti. Le email includono `RUN_NAME` e `SEED`, quindi run
 diverse non riusano gli stessi account.
 
+### Sessioni esplicite e flussi coerenti
+
+`BaseUser` modella sessioni di navigazione separate da pause lunghe: in
+`on_start()` `_start_session()` estrae dal `_session_rng` ritmo (`SESSION_PACE_*`),
+durata attiva (`SESSION_ACTIVE_*`) e pausa (`SESSION_PAUSE_*`) della prima
+sessione, e azzera lo stato di flusso. Quando `time.monotonic()` supera la fine
+della sessione attiva, `wait_time()` restituisce direttamente la pausa pianificata
+(360–900 s, sempre oltre `SESSION_GAP_SEC`): Locust dorme nella greenlet senza
+generare richieste né bloccare il processo.
+
+Alla prima richiesta utile dopo la pausa, `_send()` chiama
+`_resume_session_after_pause()`: chiude la pausa, apre una nuova sessione con
+nuovi ritmo/durata/pausa e invia un ingresso realistico con
+`_send_session_entry()` (home `/`, lista `/api/Products` o ricerca catalogo).
+Token, header `Authorization` e stato del carrello restano coerenti; eventuali
+refresh di login scattano normalmente. Lo stato di flusso `_current_product_id`
+riparte pulito a ogni sessione.
+
+I profili mantengono sequenze coerenti:
+
+- `NavigatorUser`: casa/lista/categorie e ricerca azzerano il contesto prodotto;
+  `view_product` imposta `_current_product_id`; `view_product_reviews` se manca
+  il dettaglio lo esegue prima sullo stesso prodotto e poi invalida il contesto;
+  `product_detail_then_home` chiude dettaglio → home.
+- `BuyerUser`: `view_products`/`search_products` azzerano il contesto;
+  `view_product` lo imposta; `add_to_cart` preferisce il prodotto appena
+  visionato se disponibile e non già nel carrello; `view_basket`, modifica e
+  rimozione operano solo sugli item presenti; `checkout` parte solo con articoli
+  nel carrello.
+
 ### Funnel unico delle richieste
 
 Ogni richiesta passa da `BaseUser._send(method, path, name=None, **kwargs)`:
 
+- se la sessione è in pausa e la pausa è finita, riapre la sessione e invia
+  l'ingresso prima della richiesta vera (protetto da `_resuming_session`);
 - accetta solo path interni che iniziano con `/` e non con `//`, altrimenti
   solleva `ValueError`;
 - per i path non di autenticazione chiama `_maybe_refresh_session()`;
@@ -180,23 +243,50 @@ Ogni richiesta passa da `BaseUser._send(method, path, name=None, **kwargs)`:
 - delega a `self.client.<metodo>` passando eventualmente il `name` per le
   statistiche Locust.
 
+`BaseUser._page_get()` è il wrapper per pagine/API normali: invia la richiesta
+primaria e, con probabilità `REQUEST_BURST_PROB`, una raffica correlata di 2–4
+richieste totali. Le risorse di seguito sono una lista fissa per tipo di path
+(es. prodotto → recensioni dello stesso prodotto, home → `/api/Products`, ricerca
+→ asset statici) e distanziate da una pausa breve `_brief_pause()` via
+`gevent.sleep` (0,05–0,25 s); `_in_burst` evita raffiche annidate.
+
 `BaseUser` carica pigramente la lista prodotti con `_ensure_products()`
-(`GET /api/Products`, una volta per utente) e sceglie un id con
-`_pick_product_id()`, evitando di ripetere l'id appena usato. `_search()` costruisce
-`/rest/products/search?q=<termine>&_=<nonce>` con `catalogo.search_path`: il
-parametro `_` è un cache-buster che varia la query a ogni richiesta.
+(`GET /api/Products`, una volta per utente), ne ricava gli id e fino a
+`MAX_DERIVED_SEARCH_TERMS=6` termini di ricerca dai nomi reali (lowercase,
+ordinati e filtrati dai termini base). `_pick_product_id()` evita di ripetere
+l'id appena usato; `_search()` combina `SEARCH_TERMS` con i termini derivati e
+costruisce `/rest/products/search?q=<termine>&_=<nonce>` con
+`catalogo.search_path`: il parametro `_` è un cache-buster che varia la query a
+ogni richiesta.
 
-### Tempi di attesa
+### Tempi di attesa, onde di carico e raffiche
 
-`BaseUser.wait_time()` usa il `roll = rng.random()`:
+Onde di carico: `load_wave_factor(now)` è una funzione deterministica del tempo
+dal caricamento del modulo (`WAVE_ORIGIN_MONOTONIC`), con fase derivata dal seed,
+due sinusoidi dolci (periodi 420 s e 1380 s, ampiezze 0,15 e 0,10) e fattore
+sempre positivo con media ~1. Un fattore più alto indica più carico, quindi
+attese più corte.
 
-- `roll < IDLE_PROB` (0,08): attesa lognormale **clippata** in `[6,0; 20,0]` s con
+`BaseUser.wait_time()`:
+
+- se la sessione attiva è finita e non c'è già una pausa in corso, imposta e
+  restituisce `_session_pause_planned` (pausa lunga > 300 s);
+- altrimenti calcola `scale = self.pace * self._session_pace * self.speed *
+  LOAD_BALANCE_FACTOR / load_wave_factor(now)`. `LOAD_BALANCE_FACTOR` (~0,78)
+  combina il duty cycle delle sessioni (`durata attiva / ciclo`) con il
+  moltiplicatore stimato delle raffiche
+  (`1 + REQUEST_BURST_PROB * ((min+max)/2 - 1)`): moltiplicando l'attesa si
+  compensano sia le pause sia le richieste extra, restando una stima per eccesso
+  perché le raffiche scattano solo sui GET passati da `_page_get`; `speed` è
+  l'eterogeneità stabile dell'utente e `_session_pace` il ritmo della sessione;
+- con `roll < IDLE_PROB` (0,08) usa una lognormale clippata in `[6,0; 20,0]` s con
   `IDLE_SIGMA=0.40`;
-- altrimenti `roll < IDLE_PROB + BURST_PROB` (0,20): `rng.uniform` in
-  `[0,15 * pace; 0,50 * pace]` s (burst breve);
-- altrimenti: attesa lognormale clippata in
-  `[LOCUST_WAIT_MIN_SEC * pace; LOCUST_WAIT_MAX_SEC * pace]` con
-  `WAIT_SIGMA=0.55` (in config 1–4 s moltiplicati per il ritmo dell'utente).
+- con `roll < IDLE_PROB + BURST_PROB` (0,20) usa `rng.uniform` in `[0,15; 0,50]`
+  s (burst breve di attesa);
+- altrimenti una lognormale clippata in `[LOCUST_WAIT_MIN_SEC;
+  LOCUST_WAIT_MAX_SEC]` con `WAIT_SIGMA=0.55` (in config 1–4 s).
+
+Tutti i rami vengono moltiplicati per `scale`.
 
 La lognormale di `_clipped_lognormal` è centrata sulla media geometrica tra
 minimo e massimo (`mu = 0.5 * (ln(low) + ln(high))`) e viene tagliata
@@ -222,12 +312,17 @@ In Locust il `weight` di classe decide la quota di utenti virtuali; i pesi delle
 
 Utente che sfoglia il catalogo con sessione autenticata (`utenti/navigatore.py`):
 
-- `view_home` (peso 2): `GET /`
-- `list_products` (peso 3): `GET /api/Products`
-- `search_products` (peso 4): ricerca catalogo variata
-- `view_product` (peso 4): `GET /api/Products/:id` con id scelto dal catalogo
-- `view_product_reviews` (peso 2): `GET /rest/products/:id/reviews`
+- `view_home` (peso 2): `GET /`, azzera il contesto prodotto
+- `list_products` (peso 3): `GET /api/Products`, azzera il contesto prodotto
+- `search_products` (peso 4): ricerca catalogo variata, azzera il contesto
+  prodotto
+- `view_product` (peso 4): `GET /api/Products/:id` con id scelto dal catalogo;
+  imposta `_current_product_id`
+- `view_product_reviews` (peso 2): `GET /rest/products/:id/reviews`; se serve
+  esegue prima il dettaglio dello stesso prodotto e poi azzera il contesto
 - `view_tags` (peso 1): `GET /rest/tags`
+- `browse_categories` (peso 2): `GET /rest/tags` → breve pausa → `GET /api/Products`
+- `product_detail_then_home` (peso 2): dettaglio prodotto → breve pausa → `GET /`
 - `view_static_asset` (peso 2): una delle `STATIC_PATHS`
 - `submit_feedback` (peso 1): `POST /api/Feedbacks` con commento benigno di
   `FEEDBACK_COMMENTS` più nonce, rating 3–5 e campi captcha da `GET /rest/captcha/`
@@ -239,14 +334,17 @@ Utente che sfoglia il catalogo con sessione autenticata (`utenti/navigatore.py`)
 Utente autenticato che simula ricerca, carrello e checkout
 (`utenti/acquirente.py`):
 
-- `view_products` (peso 3): `GET /api/Products`
-- `search_products` (peso 3): ricerca catalogo
+- `view_products` (peso 3): `GET /api/Products`, azzera il contesto prodotto
+- `search_products` (peso 3): ricerca catalogo, azzera il contesto prodotto
+- `view_product` (peso 3): `GET /api/Products/:id` con id scelto dal catalogo;
+  imposta `_current_product_id`
 - `view_basket` (peso 2): `GET /rest/basket/:id` con il `bid` del login
-- `add_to_cart` (peso 4): `POST /api/BasketItems`; prima carica
-  `GET /api/Quantitys` (`_load_in_stock`) per filtrare i prodotti con quantità
-  ≥ 1 e `limitPerUser` compatibile con 1 pezzo, evita i ProductId già nel
-  carrello e invia `quantity: 1`. Un 400 "out of stock" (stock esaurito da un
-  altro acquirente tra il controllo e l'aggiunta) è considerato esito normale e
+- `add_to_cart` (peso 4): `POST /api/BasketItems`; preferisce il prodotto appena
+  visionato se disponibile, altrimenti ne sceglie uno tra quelli con quantità
+  ≥ 1 e `limitPerUser` compatibile con 1 pezzo (`GET /api/Quantitys` via
+  `_load_in_stock`), evita i ProductId già nel carrello e invia `quantity: 1`.
+  Un 400 "out of stock" (stock esaurito da un altro acquirente tra il controllo
+  e l'aggiunta) è considerato esito normale e
   invalida la cache
 - `update_basket_item` (peso 2): `PUT /api/BasketItems/:id` con `quantity` 1 o 2;
   200 e 400 sono accettati come successo
@@ -273,12 +371,14 @@ solo i 404 voluti; gli altri 4xx e i 5xx fanno fallire la richiesta.
 
 ### Catalogo (`catalogo.py`)
 
-- `SEARCH_TERMS`: 24 termini di prodotti Juice Shop;
-- `GIBBERISH_TERMS`: 14 termini plausibili ma sbagliati;
+- `SEARCH_TERMS`: 39 termini di prodotti Juice Shop;
+- `GIBBERISH_TERMS`: 25 termini plausibili ma sbagliati;
 - `STATIC_PATHS = ("/favicon.ico", "/robots.txt", "/assets/i18n/en.json")`;
 - `BROWSABLE_PAGES = ("/", "/api/Products", "/rest/tags", *STATIC_PATHS)`;
 - `NOT_FOUND_PATH = "/api/Products/nonexistent"`;
-- `FEEDBACK_COMMENTS`: 6 commenti benigni.
+- `FEEDBACK_COMMENTS`: 6 commenti benigni;
+- termini aggiuntivi (fino a `MAX_DERIVED_SEARCH_TERMS`) derivati a runtime dai
+  nomi dei prodotti restituiti da `/api/Products`.
 
 ---
 
@@ -355,12 +455,13 @@ Da `config/config.env`: `TARGET_URL=http://nginx:8080`, `IP_POOL_CIDR=10.55.0.0/
 
 - **Bersaglio unico:** `TARGET_URL` (`http://nginx:8080`) sulla rete interna;
   nessun path esterno viene mai accettato da `_send`.
-- **IP:** un IP del pool per sessione, fisso e inviato in `X-Forwarded-For`;
-  il pool attivo è condiviso con gli episodi difficili e con le challenge della
-  campagna.
+- **IP:** un IP del pool per utente, fisso per tutta la run del processo utente e
+  inviato in `X-Forwarded-For`; il pool attivo è condiviso con gli episodi
+  difficili e con le challenge della campagna.
 - **Riproducibilità:** seed per run, RNG per utente derivati da `(SEED, index)`,
-  RNG separato per i refresh; l'ordine di assegnazione degli IP è deterministico
-  finché non si supera la capienza del pool.
+  stream separati per refresh, sessioni e raffiche; onde di carico deterministiche
+  con fase dal seed e tempo dal caricamento del modulo; l'ordine di assegnazione
+  degli IP è deterministico finché non si supera la capienza del pool.
 - **Warmup:** i timestamp precedenti a `start_run_utc + WARMUP_DURATION_<profilo>`
   sono esclusi da `dataset.py`; le registrazioni degli account avvengono dentro
   quella finestra (con fallback post-warmup se il login iniziale fallisce).

@@ -67,6 +67,8 @@ _ETICHETTE: dict[str, str] = {
     "template_piu_enumerato": "template più enumerato",
     "valori_distinti_template": "valori distinti sul template",
     "template_sconosciuti": "template mai visti in train",
+    "parametro_piu_enumerato": "parametro più enumerato",
+    "valori_distinti_parametro": "valori distinti sul parametro",
     "path_esempio": "path d'esempio",
     "n_parametri_sconosciuti": "parametri con nome sconosciuto",
     "n_parametri_sconosciuti_max": "massimo parametri sconosciuti normali",

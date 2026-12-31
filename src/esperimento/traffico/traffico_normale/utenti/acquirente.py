@@ -57,18 +57,30 @@ class BuyerUser(BaseUser):
 
     @task(3)
     def view_products(self) -> None:
-        self._send("GET", "/api/Products", name="GET /api/Products")
+        self._current_product_id = None
+        self._page_get("/api/Products", name="GET /api/Products")
 
     @task(3)
     def search_products(self) -> None:
+        self._current_product_id = None
         self._search()
+
+    @task(3)
+    def view_product(self) -> None:
+        product_id = self._pick_product_id()
+        if product_id is None:
+            return
+        self._current_product_id = product_id
+        self._page_get(
+            f"/api/Products/{product_id}",
+            name="GET /api/Products/:id",
+        )
 
     @task(2)
     def view_basket(self) -> None:
         if not self._ensure_authenticated():
             return
-        self._send(
-            "GET",
+        self._page_get(
             f"/rest/basket/{self.basket_id}",
             name="GET /rest/basket/:id",
         )
@@ -80,13 +92,24 @@ class BuyerUser(BaseUser):
         if self.in_stock is None:
             # Lo stock cambia solo al checkout: si rilegge dopo ogni acquisto completato.
             self.in_stock = self._load_in_stock()
-        # Evita ProductId gia nel carrello: Juice Shop risponde 500 se si duplica la coppia.
-        product_id = self._pick_product_id(
-            exclude=self.products_in_basket,
-            allowed=self.in_stock,
-        )
+        # Preferisce il prodotto appena visionato, altrimenti ne sceglie uno
+        # disponibile; evita ProductId gia nel carrello (500 di Juice Shop).
+        product_id: int | None = None
+        current = self._current_product_id
+        if (
+            current is not None
+            and current not in self.products_in_basket
+            and (not self.in_stock or current in self.in_stock)
+        ):
+            product_id = current
+        if product_id is None:
+            product_id = self._pick_product_id(
+                exclude=self.products_in_basket,
+                allowed=self.in_stock,
+            )
         if product_id is None:
             return
+        self._current_product_id = None
         with self._send(
             "POST",
             "/api/BasketItems",
