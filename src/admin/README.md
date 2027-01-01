@@ -43,10 +43,13 @@ python3 -m src.admin.compila_relazione
 
 ## `conteggio.py`
 
-Controlla il limite di parole della relazione compilata.
+Controlla il limite di parole del sorgente `docs/relazione.md` (oppure
+`results/relazione_compilata.md` con `--compilata`).
 
-- Legge `results/relazione_compilata.md` (oppure il percorso passato come primo
-  argomento: `python3 -m src.admin.conteggio <file>`).
+- Legge `docs/relazione.md` e stampa anche il file contato (`file: <percorso>`);
+  con `--compilata` legge `results/relazione_compilata.md` come comportamento
+  storico. Il percorso passato come primo argomento
+  (`python3 -m src.admin.conteggio <file>`) ha precedenza.
 - Rimuove i commenti HTML (`<!-- ... -->`) e taglia tutto ciò che segue il primo
   titolo di sezione `Appendice`/`Appendici` o `Riferimenti`.
 - Conta le parole con `wc -w`; stampa `parole/limite` dove il limite è

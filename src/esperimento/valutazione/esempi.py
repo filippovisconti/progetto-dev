@@ -342,8 +342,17 @@ def scrivi_esempi_allarmi(
         "",
         "# Esempi di allarmi con spiegazione",
         "",
-        # Testo storico mantenuto per lasciare byte-identico allarmi_esempi.md.
         "Generato da `src/esperimento/spiegazione.py` a partire dagli esiti reali della valutazione.",
+        (
+            "Gli esempi sono scelti in modo deterministico: nella sezione per tipo di "
+            "attacco si mostra il primo allarme di ogni tipo presente, nella sezione "
+            f"finale i {N_TOP_SCORE} allarmi con punteggio più alto e fino ai primi "
+            f"{N_FALSI_ESEMPI} falsi allarmi in ordine di rilevamento. La verità di "
+            "riferimento della run (registro attacchi) serve solo a classificare e "
+            "selezionare gli esempi mostrati qui: rilevatori e spiegatori non leggono "
+            "quel registro e la spiegazione confronta le feature dell'allarme con i "
+            "valori di riferimento normali."
+        ),
         (
             "Ogni voce riporta timestamp, IP, richiesta, feature che hanno contribuito, "
             "confronto con i valori normali e una frase di spiegazione."

@@ -70,6 +70,10 @@ def _cella_recall(metriche: dict[str, Any]) -> str:
 
 def _cella_ritardi(metriche: dict[str, Any]) -> str:
     """Media, mediana e p95 del ritardo sui soli episodi rilevati."""
+    if int(metriche.get("episodi_rilevati", 0)) == 0:
+        # Senza episodi rilevati il ritardo medio non esiste: mostrarlo come
+        # 0.00 lo farebbe sembrare un ritardo misurabile.
+        return "n.d."
     return " / ".join(
         formatta_metrica(float(metriche.get(campo, 0.0)))
         for campo in ("ritardo_medio", "ritardo_mediano", "ritardo_p95")
@@ -269,22 +273,22 @@ def scrivi_tabelle_valutazione(
     intestazioni_rilevamento = [
         "rilevatore",
         "soglie adottate",
-        "ore esposte",
+        "ore esposte (h)",
         f"falsi incidenti/ora [IC {livello}]",
-        "falsi incidenti/ora cal",
+        "falsi incidenti/ora in calibrazione",
         f"recall episodi (mancati/totale) [IC {livello}]",
-        "ritardo (s) media/mediana/p95",
+        "ritardo episodi rilevati (s) media/mediana/p95",
     ]
     intestazioni_precisione = [
         "rilevatore",
-        "precision incidenti",
-        "precision allarmi",
-        "falsi allarmi/1000 richieste normali",
-        f"falsi allarmi/ora [IC {livello}]",
+        f"precisione incidenti (veri/totale) [IC {livello}]",
+        "precisione allarmi (veri/allarmi)",
+        "falsi allarmi/1000 richieste normali (falsi/normali)",
+        f"falsi allarmi/ora [IC {livello}] (n=falsi)",
     ]
     righe_rilevamento: list[list[str]] = []
     righe_precisione: list[list[str]] = []
-    for indice, (nome, _modulo, _) in enumerate(RILEVATORI_MATRICE, start=1):
+    for nome, _modulo, _ in RILEVATORI_MATRICE:
         metriche = risultati["metriche_test"][nome]
         punto = risultati["rilevatori"][nome]["punto_operativo"]
         tipo_visualizzato = (
@@ -303,7 +307,7 @@ def scrivi_tabelle_valutazione(
             )
         righe_rilevamento.append(
             [
-                str(indice),
+                nome,
                 descrizione,
                 formatta_metrica(float(metriche["ore"])),
                 _cella_falsi_incidenti(metriche),
@@ -328,7 +332,7 @@ def scrivi_tabelle_valutazione(
         )
         righe_precisione.append(
             [
-                str(indice),
+                nome,
                 (
                     f"{formatta_metrica(float(metriche['precision_incidenti']))} "
                     f"{ic_precision_incidenti} "
@@ -345,10 +349,6 @@ def scrivi_tabelle_valutazione(
                 ),
             ]
         )
-    legenda = ", ".join(
-        f"{indice} = `{nome}`"
-        for indice, (nome, _modulo, _) in enumerate(RILEVATORI_MATRICE, start=1)
-    )
     righe_uscita: list[str] = []
     colonne_rilevamento = (
         r"@{}l>{\raggedright\arraybackslash}p{0.28\linewidth}"
@@ -364,16 +364,21 @@ def scrivi_tabelle_valutazione(
         )
     )
     nota_metodo = (
-        f"IC {livello} esatto (Clopper-Pearson per il recall, Poisson per i tassi); "
-        "il recall è una micro-media sugli episodi. Per 03_hybrid le soglie sono per "
-        "componente: payload = punteggio di 02_char_distribution, progressione = "
-        "secondi in ingresso, rate = punteggio di tasso, enumerazione = punteggio di "
-        "enumerazione. Tra parentesi i conteggi assoluti."
+        "«—» = valore non definito; «n.d.» = non applicabile (nessun episodio "
+        "rilevato, quindi il ritardo non è definito). Falsi incidenti/ora: falsi "
+        f"incidenti per ora di traffico normale, IC {livello} esatto (Poisson) tra "
+        "parentesi quadre e tra parentesi tonde falsi/totale incidenti; la colonna "
+        "«in calibrazione» riporta lo stesso tasso misurato sul set di calibrazione "
+        "(«1 ogni N min» = tempo medio tra falsi incidenti). "
+        "Recall episodi: micro-media sugli episodi (quota 0–1), IC Clopper-Pearson "
+        "e tra parentesi episodi mancati/totale. Ritardo in secondi sui soli episodi "
+        "rilevati. Per 03_hybrid le soglie sono per componente: payload = punteggio "
+        "di 02_char_distribution, progressione = secondi in ingresso, rate = "
+        "punteggio di tasso, enumerazione = punteggio di enumerazione."
     )
     righe_uscita.extend(
         [
             "",
-            f"Rilevatori: {legenda}.",
             nota_metodo,
             "",
             "```{=latex}",
@@ -388,6 +393,13 @@ def scrivi_tabelle_valutazione(
         righe_precisione,
         "Precisione e falsi allarmi dei quattro rilevatori sul test.",
     )
+    nota_precisione = (
+        f"Precisione sugli incidenti = incidenti veri/totale incidenti, con IC "
+        f"{livello} esatto (Clopper-Pearson); precisione sugli allarmi = allarmi "
+        "associati a un incidente vero/totale allarmi. Tra parentesi i conteggi "
+        "assoluti. «—» = valore non definito (denominatore nullo)."
+    )
+    righe_precisione_uscita.extend(["", nota_precisione])
     percorso_precisione.write_text(
         "\n".join(righe_precisione_uscita) + "\n", encoding="utf-8"
     )

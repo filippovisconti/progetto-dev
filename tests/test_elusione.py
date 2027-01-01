@@ -508,28 +508,61 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("Docker", testo_primo)
         self.assertIn(r"\begin{tabulary}{\linewidth}", testo_primo)
         self.assertIn(
-            "Effetto della rotazione degli IP e della diluizione temporale su ",
+            "Recall per rilevatore e componente: originale, rotazione degli IP "
+            "e diluizione temporale, con variazione assoluta.",
             testo_primo,
         )
+        self.assertIn(
+            "Falsi incidenti/ora per rilevatore e componente: originale, "
+            "rotazione degli IP e diluizione temporale, con variazione assoluta.",
+            testo_primo,
+        )
+        self.assertIn("Δ = scenario − originale", testo_primo)
+        self.assertIn("Δ rotazione", testo_primo)
+        self.assertIn("Δ diluizione", testo_primo)
+        self.assertNotIn("baseline", testo_primo.lower())
         for scenario in elusione.SCENARI:
-            self.assertIn(scenario.replace("_", "\\_"), testo_primo)
+            self.assertIn(scenario.split("_")[0], testo_primo)
         for componente in elusione.COMPONENTI_REPORT:
             self.assertIn(componente, testo_primo)
         self.assertIn("03\\_hybrid & payload &", testo_primo)
         self.assertIn("offuscamento", testo_primo)
         self.assertIn("04\\_isolation\\_forest", testo_primo)
-        # 3 scenari x (01_base, 02 payload, 03 complessivo + 4 componenti, 04).
-        self.assertEqual(
-            sum(
-                1
-                for riga in testo_primo.splitlines()
-                if riga.startswith("baseline & ")
-            ),
-            8,
+        # Due tabelle (recall e falsi incidenti/ora) con una riga per
+        # rilevatore/componente; nessuno scenario o componente va perso.
+        righe_attese = (
+            "01\\_base & - &",
+            "02\\_char\\_distribution & payload &",
+            "03\\_hybrid & - &",
+            "03\\_hybrid & payload &",
+            "03\\_hybrid & rate &",
+            "03\\_hybrid & progressione &",
+            "03\\_hybrid & enumerazione &",
+            "04\\_isolation\\_forest & - &",
         )
+        for prefisso in righe_attese:
+            righe = [
+                riga
+                for riga in testo_primo.splitlines()
+                if riga.startswith(prefisso)
+            ]
+            self.assertEqual(len(righe), 2, prefisso)
+            for riga in righe:
+                celle = riga.removesuffix(" \\\\").split(" & ")
+                self.assertEqual(len(celle), 7, riga)
+                for indice in (2, 3, 5):
+                    self.assertTrue(celle[indice], riga)
+                for indice in (4, 6):
+                    self.assertRegex(celle[indice], r"^(?:[+-]\d+\.\d{2}|0\.00)$")
         # Solo i 2 episodi matrice contano nel recall: il challenge resta fuori.
-        self.assertIn("& 2/2 &", testo_primo)
+        self.assertIn("1.00 (2/2)", testo_primo)
         self.assertNotIn("3/3", testo_primo)
+
+    def test_formatta_delta(self) -> None:
+        self.assertEqual(elusione._formatta_delta(0.126), "+0.13")
+        self.assertEqual(elusione._formatta_delta(-0.124), "-0.12")
+        self.assertEqual(elusione._formatta_delta(0.001), "0.00")
+        self.assertEqual(elusione._formatta_delta(-0.004), "0.00")
 
 
 if __name__ == "__main__":

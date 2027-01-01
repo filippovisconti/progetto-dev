@@ -70,6 +70,12 @@ def scrivi_tabelle_confronto(
             "",
             "Table: Confronto rilevatore × difficoltà: recall e falsi allarmi/ora.",
             "",
+            (
+                "Recall per difficoltà = quota di episodi rilevati (da 0 a 1); "
+                "falsi allarmi/ora = falsi allarmi per ora di traffico normale "
+                "(unità: 1/h)."
+            ),
+            "",
             "```{=latex}",
             r"\smallskip",
             "```",
@@ -101,6 +107,8 @@ def scrivi_tabelle_confronto(
         [
             "",
             "Table: Recall per famiglia di attacco.",
+            "",
+            "Recall = quota di episodi rilevati per famiglia (da 0 a 1).",
             "",
             "```{=latex}",
             r"\smallskip",
@@ -153,8 +161,9 @@ def scrivi_tabelle_confronto(
                 "Table: Recall per categoria OWASP sulle challenge.",
                 "",
                 (
-                    f"IC {livello} esatto (Clopper-Pearson) tra parentesi quadre; "
-                    "tra parentesi tonde gli episodi rilevati/totali."
+                    f"Recall = quota di episodi rilevati (da 0 a 1); IC {livello} "
+                    "esatto (Clopper-Pearson) tra parentesi quadre; tra parentesi "
+                    "tonde gli episodi rilevati/totale."
                 ),
                 "",
                 "```{=latex}",
@@ -189,6 +198,16 @@ def scrivi_tabelle_confronto(
         [
             "",
             "Table: Riepilogo degli episodi gobuster nella run di test.",
+            "",
+            (
+                f"Recall = quota di episodi rilevati (da 0 a 1), con IC {livello} "
+                "esatto (Clopper-Pearson) e conteggio rilevati/totale tra parentesi "
+                "tonde; falsi incidenti/ora = falsi incidenti per ora di traffico "
+                "normale, con IC di Poisson e conteggio falsi/totale incidenti tra "
+                "parentesi tonde. Ritardo in secondi sui soli episodi rilevati "
+                "(media/mediana/p95); «n.d.» = non applicabile quando il rilevatore "
+                "non rileva alcun episodio gobuster."
+            ),
             "",
             "```{=latex}",
             r"\smallskip",

@@ -187,7 +187,7 @@ valutazione ed elusione; `config/config.env` (e il sibling
 | `BOOTSTRAP_ALPHA` | `0.05` | livello di confidenza / alpha |
 | `MARGINE_HARD_MIN` | `0.15` | margine minimo del criterio `hard` |
 | `DEGRADO_MAX` | `0.05` | degrado massimo ammesso su `easy`/`medium` |
-| `MAX_REPORT_WORDS` | `4000` | limite parole della relazione compilata |
+| `MAX_REPORT_WORDS` | `4000` | limite parole del sorgente `docs/relazione.md` |
 | `SWEEP_BASE_MAD_K`, `SWEEP_CHAR_DISTRIBUTION_SMOOTHING_ALPHA` | griglie CSV | sweep dei parametri |
 | `ELUSIONE_DRIFT_STEPS`, `ELUSIONE_STEP_MULTIPLIER` | `10`, `1.15` | esperimento di elusione |
 | `ISOLATION_FOREST_VAL_PERCENTILE` | `99.5` | calibrazione del quarto rilevatore |
@@ -235,14 +235,14 @@ Scenari deterministici:
 
 | Scenario | Trasformazione | Cosa vuole mostrare |
 | --- | --- | --- |
-| `baseline` | log e richieste senza modifiche | riferimento |
+| `originale` | log e richieste senza modifiche | riferimento |
 | `rotazione_ip` | ogni richiesta d'attacco riceve un IP sintetico a rotazione deterministica da un pool dedicato (`ELUSIONE_IP_POOL = 8`, fuori dal pool Locust), con ricostruzione di eventi/episodi | i componenti che dipendono dalla storia per IP (rate, progressione, enumerazione) si spezzano; il payload per richiesta resta |
 | `diluizione_temporale` | i timestamp d'attacco di ogni episodio sono stirati di un fattore `ELUSIONE_FATTORE_TEMPORALE = 3` con minimo `ELUSIONE_FINESTRE_DILUIZIONE = 3` finestre, estendendo la fine dell'episodio | rate e componenti a finestra si diluiscono; il payload resta |
 
 Le righe del report sono calcolate con `valuta`/`metriche_per_tipo` e
 `aggrega_run` di `valutazione` (stessa definizione di recall e falsi incidenti),
 con `RILEVATORI_MATRICE` in ordine fisso. Le trasformazioni non usano il registro
-attacchi per addestrare nulla: i modelli restano quelli di baseline. Il report
+attacchi per addestrare nulla: i modelli restano quelli originali. Il report
 scrive una sintesi (`_sintesi_elusione`) e le tabelle per scenario/rilevatore e
 per componente. Le soglie non vengono ricalibrate sul test eluso.
 
@@ -297,7 +297,8 @@ python3 -m src.esperimento.valutazione.sweep_parametri
 # Pacchetto di consegna e relazione
 python3 -m src.admin.scarica_dati
 python3 -m src.admin.compila_relazione
-python3 -m src.admin.conteggio
+python3 -m src.admin.conteggio  # limite su docs/relazione.md
+python3 -m src.admin.conteggio --compilata  # modalità storica: relazione compilata
 ```
 
 I comandi e i file prodotti sono riassunti anche in

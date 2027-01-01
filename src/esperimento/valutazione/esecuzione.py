@@ -30,6 +30,7 @@ from .dati import RILEVATORI_MATRICE, ROOT
 from .esempi import genera_esempi_allarmi
 from .grafici import disegna_confronto_punti_operativi
 from .metriche import aggrega_run, metriche_per_tipo, valuta_run
+from .qualita_run import scrivi_qualita_run
 from .soglie import (
     filtra_candidati,
     punto_operativo_regola_fissa,
@@ -262,6 +263,9 @@ def esegui_valutazione(
     risultati["confronto_challenge"] = str(confronto_challenge)
     risultati["confronto_gobuster"] = str(confronto_gobuster)
     risultati["confronto_figura"] = str(confronto_figura)
+    risultati["qualita_run"] = str(
+        scrivi_qualita_run(test_contexts, cfg, base)
+    )
     risultati["allarmi_esempi"] = str(
         genera_esempi_allarmi(risultati, test_contexts, cfg, base)
     )

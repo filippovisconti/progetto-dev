@@ -39,9 +39,11 @@ data/registro_richieste_<run>.csv ──┴─> caricamento.carica_contesto
 | `esecuzione.py` | Orchestrazione completa della valutazione e entrypoint CLI (`python3 -m src.esperimento.valutazione.esecuzione`). |
 | `tabelle_valutazione.py` | Tabelle di valutazione, precisione, criteri e bootstrap in `results/`. |
 | `tabelle_confronto.py` | Confronti per difficoltà, famiglie, challenge, `gobuster`, figura e didascalie LaTeX. |
+| `qualita_run.py` | Controllo qualità della run `test` in `results/qualita_run.md`: copertura episodi, risposte 5xx/timeout, durata e warmup (informativo, non è un gate). |
 | `esempi.py` | Selezione degli allarmi rappresentativi e scrittura di `results/allarmi_esempi.md`. |
 | `grafici.py` | Grafico vettoriale `results/confronto_punti_operativi.pdf` (matplotlib, opzionale). |
 | `spiega.py` | CLI `python3 -m src.esperimento.valutazione.spiega`: spiega un singolo allarme di una run. |
+| `diagnostica_traffico.py` | CLI informativa `python3 -m src.esperimento.valutazione.diagnostica_traffico`: rappresentatività del traffico normale tra `train`/`cal`/`test`. |
 | `elusione.py` | Esperimento offline di rotazione IP e diluizione temporale (`results/elusione.md`). |
 | `sweep_parametri.py` | Sweep di un parametro alla volta su `train`/`cal`/`test`. |
 
@@ -286,20 +288,22 @@ la metrica ufficiale resta quella a incidenti di `metriche.py`.
 
 | File | Contenuto |
 | --- | --- |
-| `tabella_valutazione.md` | Tabella principale per rilevatore: soglie adottate, ore esposte, falsi incidenti/ora (con IC e valore su `cal`), recall episodi con mancati/totale e IC, ritardo medio/mediano/p95; legenda e nota di metodo sugli IC. |
-| `tabella_precisione.md` | Precisione a livello di incidente (con IC), precisione a livello di allarme, falsi allarmi per 1000 richieste normali, falsi allarmi/ora con IC. |
+| `tabella_valutazione.md` | Tabella principale per rilevatore (nome esplicito): soglie adottate, ore esposte (h), falsi incidenti/ora con IC e conteggio falsi/totale incidenti, tasso in calibrazione, recall episodi con mancati/totale e IC, ritardo medio/mediano/p95 in secondi (`n.d.` senza episodi rilevati) e nota unica di metodo. |
+| `tabella_precisione.md` | Precisione sugli incidenti (con IC e veri/totale), precisione sugli allarmi (veri/allarmi), falsi allarmi/1000 richieste normali (falsi/normali), falsi allarmi/ora con IC e conteggio, con nota di metodo. |
 | `criteri_accettazione.md` | Esito dei criteri `hard`, `easy`, `medium`. |
 | `bootstrap_appaiato.md` | Delta osservato, intervallo bootstrap e p-value per il confronto difficile. |
-| `confronto_difficolta.md` | Confronto per difficoltà degli episodi. |
-| `confronto_famiglie.md` | Recall per famiglia di attacco. |
-| `confronto_challenge.md` | Esiti sulle challenge. |
-| `confronto_gobuster.md` | Riepilogo episodi gobuster. |
+| `confronto_difficolta.md` | Confronto per difficoltà degli episodi, con nota su quota di recall e unità dei falsi allarmi/ora. |
+| `confronto_famiglie.md` | Recall per famiglia di attacco, con nota sulla quota di episodi rilevati. |
+| `confronto_challenge.md` | Esiti sulle challenge, con nota su IC esatto e conteggi rilevati/totale. |
+| `confronto_gobuster.md` | Riepilogo episodi gobuster, con note su IC, conteggi, unità e `n.d.` quando il ritardo non è applicabile. |
 | `confronto_figura.md` | Didascalia e riferimento alla figura vettoriale. |
 | `confronto_punti_operativi.pdf` | Grafico delle prestazioni al punto operativo per difficoltà (matplotlib). |
-| `allarmi_esempi.md` | Esempi spiegati: un allarme per tipo di attacco, fino a due falsi allarmi, elenco dei tipi senza allarmi. |
+| `qualita_run.md` | Copertura di episodi attesi/eseguiti/mancanti per matrice, challenge e gobuster, risposte 5xx/timeout, durata e finestra warmup; non modifica i dati e non è un gate. |
+| `allarmi_esempi.md` | Esempi spiegati: criteri di selezione deterministici e distinzione tra verità di riferimento (solo per selezione/visualizzazione) e spiegatori/rilevatori che non leggono i registri; un allarme per tipo, fino a due falsi allarmi, tipi senza allarmi. |
 
 I nomi e i percorsi dei file sono quelli scritti da `tabelle_valutazione.py`,
-`tabelle_confronto.py`, `esempi.py`, `grafici.py` ed `esecuzione.py` in `RESULTS_DIR`.
+`tabelle_confronto.py`, `qualita_run.py`, `esempi.py`, `grafici.py` ed
+`esecuzione.py` in `RESULTS_DIR`.
 
 ### Formattazione
 
@@ -352,7 +356,20 @@ formattazione.
 
 ---
 
-## 11. Comandi e test
+## 11. Diagnostica rappresentatività del traffico (`diagnostica_traffico.py`)
+
+Entrypoint: `python3 -m src.esperimento.valutazione.diagnostica_traffico`.
+
+- Stampa Markdown su stdout (nessun file scritto) confrontando `train`, `cal` e
+  la porzione normale di `test` (richieste d'attacco escluse via episodi/UA del
+  contesto).
+- Metriche: eventi/durata/rate, finestre da 1 minuto per IP con quantili e quota
+  attive/vuote, sessioni (`PROGRESSIONE_SESSION_GAP_SEC`), path/metodi, valori
+  distinti dei parametri query, classi di status e stabilità prima/seconda metà.
+- Puramente informativa: nessun gate né exit code diverso da zero per
+  differenze tra run; errore solo se i file mancano.
+
+## 12. Comandi e test
 
 ```bash
 # Valutazione completa D28 (scrive tabelle, esempi, criteri; grafico se matplotlib)
@@ -361,6 +378,9 @@ python3 -m src.esperimento.valutazione.esecuzione
 # Spiega un singolo allarme di una run
 python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 01_base --indice 2
 python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 03_hybrid --elenco
+
+# Diagnostica informativa del traffico normale (Markdown su stdout)
+python3 -m src.esperimento.valutazione.diagnostica_traffico
 
 # Solo la verifica dei criteri e bootstrap tramite API
 python3 -c "from src.esperimento.valutazione.esecuzione import esegui_valutazione; \

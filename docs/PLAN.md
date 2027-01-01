@@ -587,7 +587,7 @@ Il file `deploy/Dockerfile.consegna` è l'artefatto inviato al docente via email
 
 - T9.4 Struttura: domanda di fondo; ambiente; traffico e attacchi; rilevatori; valutazione; spiegazione degli allarmi; limiti; riproducibilità; elusione solo se l'estensione facoltativa è inclusa. Appendici e riferimenti alla fine.
 
-- T9.5 Conteggio parole: massimo 4.000, escluse appendici e riferimenti. Il comando `python3 -m src.admin.conteggio` lo verifica e segnala se si supera.
+- T9.5 Conteggio parole: massimo 4.000 sul solo sorgente `docs/relazione.md`, escluse appendici e riferimenti; tabelle compilate e altri file non contano. `python3 -m src.admin.conteggio` (e `--sorgente`) applica questo limite; con `--compilata` resta disponibile il vecchio conteggio della relazione compilata.
 
 **Controllo.** PDF generato dal comando. Nessun numero è scritto a mano. Il conteggio parole è sotto il limite.
 

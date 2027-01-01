@@ -760,6 +760,10 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
             percorso = Path(tmp) / "allarmi_esempi.md"
             scrivi_esempi_allarmi(percorso, esempi, ["sqli"])
             testo = percorso.read_text(encoding="utf-8")
+        self.assertIn("Gli esempi sono scelti in modo deterministico", testo)
+        self.assertIn("il primo allarme di ogni tipo presente", testo)
+        self.assertIn("verità di riferimento", testo)
+        self.assertIn("rilevatori e spiegatori non leggono", testo)
         self.assertIn(intestazione, testo)
         sezione = testo.split(intestazione, 1)[1].split("\n## ", 1)[0]
         self.assertEqual(sezione.count("### Allarme con punteggio più alto"), 3)

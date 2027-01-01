@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from src.esperimento.attacchi.challenges_lib.gruppi import GROUPS as CHALLENGE_GROUPS
+from src.esperimento.attacchi.varianti_lib.dati import DIFFICOLTA, FAMIGLIE
 from src.esperimento.dataset import load_config
 from src.esperimento.formattazione import formatta_metrica, formatta_probabilita
 from src.esperimento.rilevatori import rilevatore_03_hybrid as hybrid
@@ -1602,6 +1604,7 @@ class TestIntegrazioneD28(unittest.TestCase):
             "confronto_challenge",
             "confronto_gobuster",
             "confronto_figura",
+            "qualita_run",
         ):
             percorso = Path(risultati[nome])
             self.assertTrue(percorso.is_file())
@@ -1617,27 +1620,29 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("## Tabella di valutazione", testo_val)
         self.assertIn("(nessuno)", testo_val)
         self.assertNotIn("Nota: falsi allarmi/1000", testo_val)
-        self.assertIn(
-            "Rilevatori: 1 = `01_base`, 2 = `02_char_distribution`, "
-            "3 = `03_hybrid`, 4 = `04_isolation_forest`.",
-            testo_val,
-        )
+        self.assertNotIn("Rilevatori:", testo_val)
         self.assertIn(r"\begin{tabulary}{\linewidth}", testo_val)
         self.assertNotIn(r"\begin{longtable}", testo_val)
         self.assertIn(
             r"\textbf{rilevatore} & \textbf{soglie adottate} & ", testo_val
         )
         self.assertRegex(testo_val, r"p\{0\.\d+\\linewidth\}")
-        for numero in ("1", "2", "3", "4"):
-            self.assertRegex(testo_val, rf"(?m)^{numero} & ")
-        self.assertNotIn("02_char_distribution &", testo_val)
+        for nome in (
+            "01_base",
+            "02_char_distribution",
+            "03_hybrid",
+            "04_isolation_forest",
+        ):
+            self.assertIn(nome.replace("_", "\\_") + " &", testo_val)
+        self.assertNotRegex(testo_val, r"(?m)^\d+ & ")
         self.assertIn("recall episodi (mancati/totale)", testo_val)
         self.assertRegex(testo_val, r"\(\d+/\d+ mancati\)")
-        self.assertIn("ore esposte", testo_val)
-        self.assertIn("falsi incidenti/ora cal", testo_val)
+        self.assertIn("ore esposte (h)", testo_val)
+        self.assertIn("falsi incidenti/ora in calibrazione", testo_val)
+        self.assertIn("n.d.", testo_val)
         self.assertNotIn("budget", testo_val.lower())
         self.assertIn(r"IC 95\%", testo_val)
-        self.assertIn("ritardo (s) media/mediana/p95", testo_val)
+        self.assertIn("ritardo episodi rilevati (s) media/mediana/p95", testo_val)
         self.assertRegex(testo_val, r"\[\d+\.\d+–\d+\.\d+\]")
         self.assertRegex(testo_val, r"\(\d+/\d+ incidenti\)")
         self.assertIn(
@@ -1646,17 +1651,24 @@ class TestIntegrazioneD28(unittest.TestCase):
         )
         self.assertEqual(testo_prec.count(r"\begin{tabulary}"), 1)
         self.assertIn(
-            r"\textbf{rilevatore} & \textbf{precision incidenti} & ", testo_prec
+            r"\textbf{rilevatore} & \textbf{precisione incidenti (veri/totale) [IC 95\%]} & ",
+            testo_prec,
         )
-        self.assertIn("precision allarmi", testo_prec)
-        self.assertIn("falsi allarmi/1000 richieste normali", testo_prec)
+        self.assertIn("precisione allarmi (veri/allarmi)", testo_prec)
+        self.assertIn("falsi allarmi/1000 richieste normali (falsi/normali)", testo_prec)
         self.assertIn(r"IC 95\%", testo_prec)
         self.assertRegex(testo_prec, r"\(\d+/\d+\)")
+        self.assertIn("Precisione sugli incidenti", testo_prec)
         self.assertNotIn("Nota: falsi allarmi/1000", testo_prec)
         self.assertNotIn(r"\begin{longtable}", testo_prec)
-        for numero in ("1", "2", "3", "4"):
-            self.assertRegex(testo_prec, rf"(?m)^{numero} & ")
-        self.assertNotIn("02_char_distribution &", testo_prec)
+        for nome in (
+            "01_base",
+            "02_char_distribution",
+            "03_hybrid",
+            "04_isolation_forest",
+        ):
+            self.assertIn(nome.replace("_", "\\_") + " &", testo_prec)
+        self.assertNotRegex(testo_prec, r"(?m)^\d+ & ")
         for metriche in risultati["metriche_test"].values():
             self.assertIn("falsi_allarmi_per_1000_richieste_normali", metriche)
             self.assertIn("precision_allarmi", metriche)
@@ -1669,6 +1681,53 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("calibrato_su_val", testo_val)
         self.assertRegex(testo_val, r"\\texttt\{soglia=[0-9]")
         self.assertRegex(testo_val, r"\\texttt\{soglie=\(enumerazione=[0-9]")
+        testo_qualita = Path(risultati["qualita_run"]).read_text(encoding="utf-8")
+        self.assertIn(
+            "Table: Controllo qualità della run di test: copertura degli episodi "
+            "e stato delle richieste.",
+            testo_qualita,
+        )
+        self.assertIn(
+            "| categoria | episodi attesi | episodi eseguiti | episodi mancanti |",
+            testo_qualita,
+        )
+        attesi_matrice = (
+            len(FAMIGLIE)
+            * len(DIFFICOLTA)
+            * int(self.config["EPISODI_PER_CELLA"])
+            * 2
+        )
+        attesi_challenge = sum(len(gruppo) for gruppo in CHALLENGE_GROUPS.values())
+        attesi_gobuster = int(self.config["GENERALIZZAZIONE_EPISODI"])
+        self.assertIn(
+            f"| matrice | {attesi_matrice} | 6 | {attesi_matrice - 6} |",
+            testo_qualita,
+        )
+        self.assertIn(
+            f"| challenge | {attesi_challenge} | 1 | {attesi_challenge - 1} |",
+            testo_qualita,
+        )
+        self.assertIn(
+            f"| gobuster | {attesi_gobuster} | 1 | {attesi_gobuster - 1} |",
+            testo_qualita,
+        )
+        self.assertIn("| **totale** |", testo_qualita)
+        self.assertIn("risposte 5xx o timeout", testo_qualita)
+        self.assertIn("0 (0.0%)", testo_qualita)
+        self.assertIn("Durata run: 3600.0 s.", testo_qualita)
+        self.assertIn("Finestra warmup: dev (10.0 s)", testo_qualita)
+        for proibita in (
+            "budget",
+            "macro",
+            "baseline",
+            "opaco",
+            "armonizzato",
+            "fuori confronto",
+        ):
+            self.assertNotIn(proibita, testo_qualita.lower())
+        for proibita in ("budget", "macro", "baseline"):
+            self.assertNotIn(proibita, testo_val.lower())
+            self.assertNotIn(proibita, testo_prec.lower())
         testo_criteri = Path(risultati["criteri_accettazione"]).read_text(
             encoding="utf-8"
         )
@@ -1721,6 +1780,10 @@ class TestIntegrazioneD28(unittest.TestCase):
         )
         self.assertNotIn("budget", testo_difficolta.lower())
         self.assertIn("ha il recall per episodio più alto.", testo_difficolta)
+        self.assertIn(
+            "Recall per difficoltà = quota di episodi rilevati", testo_difficolta
+        )
+        self.assertIn("unità: 1/h", testo_difficolta)
         self.assertIn("micro-media", testo_difficolta)
         self.assertIn("finestra/IP", testo_difficolta)
         self.assertIn("request_id", testo_difficolta)
@@ -1732,6 +1795,7 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("vincitore=", testo_difficolta)
         self.assertNotIn("FA/ora=", testo_difficolta)
         self.assertIn("Table: Recall per famiglia di attacco.", testo_famiglie)
+        self.assertIn("Recall = quota di episodi rilevati per famiglia", testo_famiglie)
         self.assertIn("| 04_isolation_forest |", testo_famiglie)
         self.assertIn(
             "Table: Recall per categoria OWASP sulle challenge.", testo_challenge
@@ -1741,11 +1805,17 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertRegex(testo_challenge, r"\[\d+\.\d+–\d+\.\d+\]")
         self.assertRegex(testo_challenge, r"\(\d+/\d+\)")
         self.assertIn(
+            "Recall = quota di episodi rilevati (da 0 a 1)", testo_challenge
+        )
+        self.assertIn(
             "Table: Riepilogo degli episodi gobuster nella run di test.",
             testo_gobuster,
         )
         self.assertIn("| 04_isolation_forest |", testo_gobuster)
         self.assertIn("ritardo gobuster (s) media/mediana/p95", testo_gobuster)
+        self.assertIn("«n.d.» = non applicabile", testo_gobuster)
+        self.assertIn("IC di Poisson", testo_gobuster)
+        self.assertNotIn("ritardo gobuster (s) media/mediana/p95 |\n| rilevatore", testo_gobuster)
         self.assertNotIn("budget", testo_gobuster.lower())
         for testo in (
             testo_difficolta,
