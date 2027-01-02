@@ -1,4 +1,4 @@
-"""Metriche storiche D22 senza prefissi IP, usate da sweep e tabelle.
+"""Metriche storiche D22 senza prefissi IP, usate da spiegabilità e tabelle.
 
 Il contratto D28 resta nelle altre funzioni del package."""
 from __future__ import annotations
@@ -16,10 +16,11 @@ from .caricamento import (
     _richieste_per_episodio,
     carica_registro_attacchi,
 )
-from .dati import _SPIEGABILITA, tipo_episodio
+from .dati import _SPIEGABILITA, ORDINE_DIFFICOLTA, tipo_episodio
 from .incidenti import (
     _allarme_copre_episodio,
     _episodio_rilevato,
+    raggruppa_incidenti,
 )
 
 
@@ -163,6 +164,48 @@ def _conteggi_valuta(
     return matrice, falsi, ore, rilevati
 
 
+def _dettagli_sweep(
+    allarmi: list[Allarme],
+    episodi: list[dict[str, str]],
+    ore: float,
+    config: dict[str, str],
+) -> dict[str, Any]:
+    """Falsi incidenti/ora e recall per difficoltà con la copertura D22."""
+    gap = int(config["INCIDENT_GAP_SEC"])
+    incidenti = raggruppa_incidenti(allarmi, gap)
+    falsi_incidenti = sum(
+        1
+        for gruppo in incidenti
+        if not any(
+            _allarme_copre_episodio(allarme, episodio)
+            for allarme in gruppo
+            for episodio in episodi
+        )
+    )
+    tier: dict[str, dict[str, int]] = {
+        nome: {"rilevati": 0, "totali": 0} for nome in ORDINE_DIFFICOLTA
+    }
+    for episodio in episodi:
+        nome = str(episodio.get("difficolta", ""))
+        if nome not in tier:
+            continue
+        tier[nome]["totali"] += 1
+        if any(_allarme_copre_episodio(allarme, episodio) for allarme in allarmi):
+            tier[nome]["rilevati"] += 1
+    return {
+        "falsi_incidenti": falsi_incidenti,
+        "falsi_incidenti_ora": falsi_incidenti / ore,
+        "rilevati_tier": {nome: voce["rilevati"] for nome, voce in tier.items()},
+        "totali_tier": {nome: voce["totali"] for nome, voce in tier.items()},
+        "recall_tier": {
+            nome: (
+                voce["rilevati"] / voce["totali"] if voce["totali"] else None
+            )
+            for nome, voce in tier.items()
+        },
+    }
+
+
 def valuta(
     allarmi: list[Allarme],
     config: dict[str, str],
@@ -172,14 +215,14 @@ def valuta(
     run: str | None = None,
     *,
     dettagli: bool = False,
-) -> dict[str, float | bool | int]:
+) -> dict[str, Any]:
     """Compatibilità D22: riepilogo per sweep."""
     run = _run_predefinita(config, run)
     episodi, falsi_conteggio, ore, episodi_rilevati = _conteggi_valuta(
         allarmi, config, root, run
     )
     falsi = falsi_conteggio / ore
-    risultato: dict[str, float | bool | int] = {
+    risultato: dict[str, Any] = {
         "falsi_allarmi_ora": falsi,
         "recall_episodio": episodi_rilevati / len(episodi),
     }
@@ -192,6 +235,7 @@ def valuta(
                 "episodi_totali": len(episodi),
             }
         )
+        risultato.update(_dettagli_sweep(allarmi, episodi, ore, config))
     if spiegabile is not None:
         risultato["ritardo"] = (
             ritardo

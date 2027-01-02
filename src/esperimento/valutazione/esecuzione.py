@@ -17,7 +17,6 @@ from src.esperimento.rilevatori.comuni import Allarme
 from .bootstrap import (
     _episodi_appaiati,
     bootstrap_appaiato,
-    verifica_criteri,
 )
 from .caricamento import (
     ContestoRun,
@@ -28,7 +27,14 @@ from .caricamento import (
 from .compatibilita import spiegabilita
 from .dati import RILEVATORI_MATRICE, ROOT
 from .esempi import genera_esempi_allarmi
-from .grafici import disegna_confronto_punti_operativi
+from .grafici import (
+    disegna_confronto_falsi_incidenti,
+    disegna_confronto_famiglie,
+    disegna_confronto_mancati,
+    disegna_confronto_recall,
+    disegna_confronto_ritardo,
+)
+from .grafici_isolation_forest import disegna_analisi_isolation_forest
 from .metriche import aggrega_run, metriche_per_tipo, valuta_run
 from .qualita_run import scrivi_qualita_run
 from .soglie import (
@@ -39,9 +45,8 @@ from .soglie import (
 from .tabelle_confronto import scrivi_tabelle_confronto
 from .tabelle_valutazione import (
     scrivi_bootstrap_appaiato,
-    scrivi_criteri_accettazione,
     scrivi_tabelle_valutazione,
-    stampa_criteri,
+    stampa_bootstrap,
 )
 
 
@@ -192,7 +197,6 @@ def esegui_valutazione(
         "metriche_challenge": {},
         "metriche_gobuster": {},
         "bootstrap": {},
-        "criteri": {},
     }
 
     for nome, nome_modulo, modulo in RILEVATORI_MATRICE:
@@ -237,17 +241,11 @@ def esegui_valutazione(
     risultati["episodi_appaiati"] = episodi_appaiati
     bootstrap_hard = bootstrap_appaiato(episodi_appaiati, cfg, "hard")
     risultati["bootstrap"] = {"hard": bootstrap_hard}
-    risultati["criteri"] = verifica_criteri(
-        risultati["metriche_test"], bootstrap_hard, cfg
-    )
     tabella_valutazione, tabella_precisione = scrivi_tabelle_valutazione(
         risultati, cfg, base
     )
     risultati["tabella_valutazione"] = str(tabella_valutazione)
     risultati["tabella_precisione"] = str(tabella_precisione)
-    risultati["criteri_accettazione"] = str(
-        scrivi_criteri_accettazione(risultati, cfg, base)
-    )
     risultati["bootstrap_appaiato"] = str(
         scrivi_bootstrap_appaiato(risultati, cfg, base)
     )
@@ -269,28 +267,56 @@ def esegui_valutazione(
     risultati["allarmi_esempi"] = str(
         genera_esempi_allarmi(risultati, test_contexts, cfg, base)
     )
+    risultati["figura_isolation_forest"] = str(
+        disegna_analisi_isolation_forest(
+            risultati,
+            train_events,
+            test_contexts,
+            cfg,
+            base / cfg["RESULTS_DIR"],
+        )
+    )
     return risultati
 
 
 def main() -> int:
-    """Entrypoint: esegue la valutazione D28 e stampa tabelle e criteri."""
+    """Entrypoint: esegue la valutazione D28 e stampa tabelle e bootstrap."""
     base = ROOT
     config = load_config(base / "config" / "config.env")
     risultati = esegui_valutazione(config, base)
-    risultati["figura_confronto"] = str(
-        disegna_confronto_punti_operativi(risultati, config, base)
+    risultati["figura_famiglie"] = str(
+        disegna_confronto_famiglie(risultati, config, base)
     )
-    stampa_criteri(risultati)
+    risultati["figura_recall"] = str(
+        disegna_confronto_recall(risultati, config, base)
+    )
+    risultati["figura_falsi_incidenti"] = str(
+        disegna_confronto_falsi_incidenti(risultati, config, base)
+    )
+    risultati["figura_mancati"] = str(
+        disegna_confronto_mancati(risultati, config, base)
+    )
+    risultati["figura_ritardo"] = str(
+        disegna_confronto_ritardo(risultati, config, base)
+    )
+    stampa_bootstrap(risultati)
     print(risultati["tabella_valutazione"])
     print(risultati["tabella_precisione"])
-    print(risultati["criteri_accettazione"])
     print(risultati["bootstrap_appaiato"])
     print(risultati["confronto_difficolta"])
     print(risultati["confronto_famiglie"])
     print(risultati["confronto_challenge"])
     print(risultati["confronto_gobuster"])
     print(risultati["confronto_figura"])
-    print(risultati["figura_confronto"])
+    for chiave in (
+        "figura_recall",
+        "figura_falsi_incidenti",
+        "figura_mancati",
+        "figura_ritardo",
+        "figura_famiglie",
+        "figura_isolation_forest",
+    ):
+        print(risultati[chiave])
     return 0
 
 

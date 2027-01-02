@@ -1,4 +1,4 @@
-"""Bootstrap appaiato sugli episodi e verifica dei criteri D28."""
+"""Bootstrap appaiato sugli episodi: stima descrittiva di delta, IC e p-value."""
 from __future__ import annotations
 
 import random
@@ -97,50 +97,6 @@ def bootstrap_appaiato(
         "resamples": resamples,
         "seed": seed,
     }
-
-
-def _recall_tier(metriche: dict[str, Any], tier: str) -> float:
-    return float(metriche.get("recall_tier", {}).get(tier, 0.0))
-
-
-def verifica_criteri(
-    metriche: dict[str, dict[str, Any]],
-    bootstrap_hard: dict[str, Any],
-    config: dict[str, str],
-) -> dict[str, Any]:
-    """Verifica e restituisce i criteri D28 sui quattro rilevatori della matrice."""
-    hybrid = metriche["03_hybrid"]
-
-    def recall_tier_altro(nome: str, tier: str) -> float:
-        return _recall_tier(metriche.get(nome, {}), tier)
-
-    max_hard = max(
-        recall_tier_altro(nome, "difficile") for nome in _ALTRI_RILEVATORI
-    )
-    delta_hard = _recall_tier(hybrid, "difficile") - max_hard
-    margine_hard = float(config["MARGINE_HARD_MIN"])
-    degrado_max = float(config["DEGRADO_MAX"])
-
-    def confronto_livello(tier: str) -> dict[str, Any]:
-        migliore = max(recall_tier_altro(nome, tier) for nome in _ALTRI_RILEVATORI)
-        recall_hybrid = _recall_tier(hybrid, tier)
-        return {
-            "delta": recall_hybrid - migliore,
-            "soglia": -degrado_max,
-            "esito": recall_hybrid >= migliore - degrado_max,
-        }
-
-    criteri: dict[str, Any] = {
-        "hard": {
-            "delta": delta_hard,
-            "soglia": margine_hard,
-            "esito": delta_hard >= margine_hard,
-            "bootstrap": bootstrap_hard,
-        },
-        "easy": confronto_livello("facile"),
-        "medium": confronto_livello("media"),
-    }
-    return criteri
 
 
 def _episodi_appaiati(

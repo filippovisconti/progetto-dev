@@ -23,7 +23,7 @@ from src.esperimento.dataset import load_config
 from src.esperimento.formattazione import formatta_metrica, formatta_probabilita
 from src.esperimento.rilevatori import rilevatore_03_hybrid as hybrid
 from src.esperimento.rilevatori.comuni import Allarme, arrotonda_score
-from src.esperimento.valutazione.bootstrap import bootstrap_appaiato, verifica_criteri
+from src.esperimento.valutazione.bootstrap import bootstrap_appaiato
 from src.esperimento.valutazione.caricamento import carica_contesto
 from src.esperimento.valutazione.dati import (
     COLONNE_ATTACCO,
@@ -52,10 +52,10 @@ from src.esperimento.valutazione.soglie import (
     scegli_punto_operativo,
 )
 from src.esperimento.valutazione.tabelle_valutazione import (
+    _cella_falsi_incidenti,
     _formatta_soglie,
-    _leggi_falsi_incidenti,
     _righe_discussione,
-    stampa_criteri,
+    stampa_bootstrap,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -120,8 +120,6 @@ CONFIG_MIN: dict[str, str] = {
     "INCIDENT_GAP_SEC": "300",
     "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0",
     "MAX_FA_PER_HOUR": "1.0",
-    "MARGINE_HARD_MIN": "0.15",
-    "DEGRADO_MAX": "0.05",
     "SEED_BOOTSTRAP": "707",
     "BOOTSTRAP_RESAMPLES": "100",
     "BOOTSTRAP_ALPHA": "0.05",
@@ -173,6 +171,15 @@ class TestIntervalli(unittest.TestCase):
         self.assertAlmostEqual(sup0, -math.log(0.025) / 3.7, places=10)
         self.assertLessEqual(inf, 1 / 3.7)
         self.assertGreaterEqual(sup, 1 / 3.7)
+
+    def test_poisson_esatto_tasso_alto(self) -> None:
+        # Regressione: il limite inferiore deve essere in conteggi attesi,
+        # non in tassi; con 57 eventi in 7.98 ore il limite non può crollare.
+        inf, sup = intervallo_poisson(57, 7.98, 0.05)
+        self.assertAlmostEqual(inf, 5.39, places=1)
+        self.assertAlmostEqual(sup, 9.25, places=1)
+        self.assertLess(inf, 57 / 7.98)
+        self.assertGreater(sup, 57 / 7.98)
 
     def test_poisson_argomenti_non_validi(self) -> None:
         with self.assertRaises(ValueError):
@@ -369,7 +376,7 @@ class TestMetricheAllarmi(unittest.TestCase):
         self.assertAlmostEqual(metriche["precision_allarmi"], 0.6)
         self.assertAlmostEqual(metriche["minuti_per_falso_incidente"], 120.0)
         self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
-        # Le metriche usate dai criteri restano invariate.
+        # Le metriche di riferimento restano invariate.
         self.assertAlmostEqual(metriche["falsi_incidenti_ora"], 0.5)
         self.assertAlmostEqual(metriche["precision_incidenti"], 0.5)
 
@@ -433,19 +440,19 @@ class TestMetricheAllarmi(unittest.TestCase):
         self.assertEqual(sum(metriche["episodi_mancati_tier"].values()), 2)
         self.assertAlmostEqual(metriche["recall_episodio"], 1 / 3)
 
-    def test_lettura_umana_falsi_incidenti(self) -> None:
-        self.assertEqual(
-            _leggi_falsi_incidenti(
-                {"falsi_incidenti_ora": 4.0533, "minuti_per_falso_incidente": 14.8},
-            ),
-            "4.05 (1 ogni 14.8 min)",
-        )
-        self.assertEqual(
-            _leggi_falsi_incidenti(
-                {"falsi_incidenti_ora": 0.0, "minuti_per_falso_incidente": None},
-            ),
-            "0.00 (nessuno)",
-        )
+    def test_falsi_incidenti_senza_lettura_in_minuti(self) -> None:
+        metriche = {
+            "falsi_incidenti_ora": 4.0533,
+            "falsi_incidenti_ora_ic_inf": 1.0,
+            "falsi_incidenti_ora_ic_sup": 9.0,
+            "incidenti_falsi": 2,
+            "incidenti": 3,
+        }
+        testo = _cella_falsi_incidenti(metriche)
+        self.assertTrue(testo.startswith("4.05 "))
+        self.assertIn("(2/3 incidenti)", testo)
+        self.assertNotIn("ogni", testo)
+        self.assertNotIn("min", testo)
 
     def test_formattazione_due_decimali_non_cambia_precisione_interna(self) -> None:
         config = dict(CONFIG_MIN)
@@ -981,90 +988,6 @@ class TestBootstrapECriteri(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "senza id_episodio"):
             bootstrap_appaiato([{**episodio, "id_episodio": ""}], CONFIG_MIN, "hard")
 
-    def test_verifica_criteri(self) -> None:
-        articolo: dict[str, dict[str, Any]] = {
-            "01_base": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4},
-            },
-            "02_char_distribution": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7},
-            },
-            "03_hybrid": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9},
-            },
-            "04_isolation_forest": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.9, "media": 0.85, "difficile": 0.5},
-            },
-        }
-        boot = {
-            "delta": 0.0,
-            "ic_inf": 0.0,
-            "ic_sup": 0.1,
-            "p_value": 0.5,
-            "n_episodi": 4,
-        }
-        criteri = verifica_criteri(articolo, boot, CONFIG_MIN)
-        self.assertTrue(criteri["hard"]["esito"])
-        self.assertTrue(criteri["easy"]["esito"])
-        self.assertTrue(criteri["medium"]["esito"])
-        self.assertNotIn("macro", criteri)
-        self.assertNotIn("budget", criteri)
-
-    def test_criteri_includono_04_tra_i_concorrenti(self) -> None:
-        articolo: dict[str, dict[str, Any]] = {
-            "01_base": {"recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4}},
-            "02_char_distribution": {
-                "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7}
-            },
-            "03_hybrid": {
-                "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9}
-            },
-            "04_isolation_forest": {
-                "recall_tier": {"facile": 0.99, "media": 0.95, "difficile": 0.95}
-            },
-        }
-        # 03_hybrid perde su easy e medium; lo stesso 04 entra tra i confronti.
-        articolo["03_hybrid"] = {
-            "recall_tier": {"facile": 0.85, "media": 0.86, "difficile": 0.9}
-        }
-        boot = {"delta": 0.0, "ic_inf": 0.0, "ic_sup": 0.1, "p_value": 0.5}
-        criteri = verifica_criteri(articolo, boot, CONFIG_MIN)
-        self.assertFalse(criteri["hard"]["esito"])
-        self.assertFalse(criteri["easy"]["esito"])
-        self.assertFalse(criteri["medium"]["esito"])
-        self.assertNotIn("macro", criteri)
-
-    def test_criteri_ignorano_falsi_incidenti(self) -> None:
-        articolo: dict[str, dict[str, Any]] = {
-            "01_base": {
-                "falsi_incidenti_ora": 99.0,
-                "recall_tier": {"facile": 0.5, "media": 0.5, "difficile": 0.4},
-            },
-            "02_char_distribution": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.9, "media": 0.8, "difficile": 0.7},
-            },
-            "03_hybrid": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.96, "media": 0.86, "difficile": 0.9},
-            },
-            "04_isolation_forest": {
-                "falsi_incidenti_ora": 0.5,
-                "recall_tier": {"facile": 0.9, "media": 0.85, "difficile": 0.5},
-            },
-        }
-        boot = {"delta": 0.0, "ic_inf": 0.0, "ic_sup": 0.1, "p_value": 0.5, "n_episodi": 4}
-        criteri = verifica_criteri(articolo, boot, CONFIG_MIN)
-        for chiave in ("hard", "easy", "medium"):
-            self.assertTrue(criteri[chiave]["esito"])
-        self.assertNotIn("macro", criteri)
-        self.assertNotIn("budget", criteri)
-
-
 class TestHybrid(unittest.TestCase):
     def test_candidati_per_componente_e_determinismo(self) -> None:
         sequenza = ["/login", "/a", "/b", "/c"]
@@ -1597,7 +1520,6 @@ class TestIntegrazioneD28(unittest.TestCase):
         for nome in (
             "tabella_valutazione",
             "tabella_precisione",
-            "criteri_accettazione",
             "bootstrap_appaiato",
             "confronto_difficolta",
             "confronto_famiglie",
@@ -1618,7 +1540,7 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertNotIn("Precisione e falsi allarmi", testo_val)
         self.assertEqual(testo_val.count(r"\begin{tabulary}"), 1)
         self.assertNotIn("## Tabella di valutazione", testo_val)
-        self.assertIn("(nessuno)", testo_val)
+        self.assertNotIn("1 ogni", testo_val)
         self.assertNotIn("Nota: falsi allarmi/1000", testo_val)
         self.assertNotIn("Rilevatori:", testo_val)
         self.assertIn(r"\begin{tabulary}{\linewidth}", testo_val)
@@ -1626,18 +1548,18 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertIn(
             r"\textbf{rilevatore} & \textbf{soglie adottate} & ", testo_val
         )
-        self.assertRegex(testo_val, r"p\{0\.\d+\\linewidth\}")
+        self.assertNotRegex(testo_val, r"p\{0\.\d+\\linewidth\}")
         for nome in (
             "01_base",
             "02_char_distribution",
             "03_hybrid",
             "04_isolation_forest",
         ):
-            self.assertIn(nome.replace("_", "\\_") + " &", testo_val)
-        self.assertNotRegex(testo_val, r"(?m)^\d+ & ")
+            self.assertIn(nome.split("_", 1)[0] + " &", testo_val)
+            self.assertNotIn(nome.replace("_", "\\_") + " &", testo_val)
         self.assertIn("recall episodi (mancati/totale)", testo_val)
         self.assertRegex(testo_val, r"\(\d+/\d+ mancati\)")
-        self.assertIn("ore esposte (h)", testo_val)
+        self.assertNotIn("ore esposte (h)", testo_val)
         self.assertIn("falsi incidenti/ora in calibrazione", testo_val)
         self.assertIn("n.d.", testo_val)
         self.assertNotIn("budget", testo_val.lower())
@@ -1667,8 +1589,8 @@ class TestIntegrazioneD28(unittest.TestCase):
             "03_hybrid",
             "04_isolation_forest",
         ):
-            self.assertIn(nome.replace("_", "\\_") + " &", testo_prec)
-        self.assertNotRegex(testo_prec, r"(?m)^\d+ & ")
+            self.assertIn(nome.split("_", 1)[0] + " &", testo_prec)
+            self.assertNotIn(nome.replace("_", "\\_") + " &", testo_prec)
         for metriche in risultati["metriche_test"].values():
             self.assertIn("falsi_allarmi_per_1000_richieste_normali", metriche)
             self.assertIn("precision_allarmi", metriche)
@@ -1676,11 +1598,12 @@ class TestIntegrazioneD28(unittest.TestCase):
             self.assertIn("episodi_totali", metriche)
             self.assertIn("episodi_non_rilevati", metriche)
             self.assertNotIn("allarmi_per_1000_richieste_normali", metriche)
-        self.assertIn("calibrato su calibrazione", testo_val)
+        self.assertNotIn("regola fissa", testo_val)
+        self.assertNotIn("calibrato su calibrazione", testo_val)
         self.assertNotIn("calibrato_su_cal", testo_val)
         self.assertNotIn("calibrato_su_val", testo_val)
         self.assertRegex(testo_val, r"\\texttt\{soglia=[0-9]")
-        self.assertRegex(testo_val, r"\\texttt\{soglie=\(enumerazione=[0-9]")
+        self.assertRegex(testo_val, r"\\texttt\{enumerazione=[0-9]")
         testo_qualita = Path(risultati["qualita_run"]).read_text(encoding="utf-8")
         self.assertIn(
             "Table: Controllo qualità della run di test: copertura degli episodi "
@@ -1728,35 +1651,17 @@ class TestIntegrazioneD28(unittest.TestCase):
         for proibita in ("budget", "macro", "baseline"):
             self.assertNotIn(proibita, testo_val.lower())
             self.assertNotIn(proibita, testo_prec.lower())
-        testo_criteri = Path(risultati["criteri_accettazione"]).read_text(
-            encoding="utf-8"
-        )
         testo_boot = Path(risultati["bootstrap_appaiato"]).read_text(
             encoding="utf-8"
         )
-        self.assertNotIn("budget", testo_criteri.lower())
-        self.assertNotIn("falsi incidenti", testo_criteri)
-        self.assertIn("| hard |", testo_criteri)
-        self.assertIn("| easy |", testo_criteri)
-        self.assertIn("| medium |", testo_criteri)
-        self.assertNotIn("macro", testo_criteri)
-        self.assertIn(
-            "Table: Criteri di accettazione e relativo esito.", testo_criteri
-        )
-        self.assertNotIn("### Criteri di accettazione", testo_criteri)
-        self.assertNotIn("Table: Verifica con bootstrap", testo_criteri)
-        self.assertIn(
-            "Table: Verifica con bootstrap appaiato a cluster per ciclo della matrice.",
-            testo_boot,
-        )
-        self.assertIn("cluster (n)", testo_boot)
-        self.assertIn("ciclo (2)", testo_boot)
+        self.assertIn("Negli episodi difficili il bootstrap appaiato", testo_boot)
+        self.assertIn("cluster di tipo ciclo", testo_boot)
+        self.assertIn("ciclo", testo_boot)
         self.assertNotIn("run (2)", testo_boot)
         self.assertNotIn("macro", testo_boot)
         self.assertIn("`bootstrap=", testo_boot)
         self.assertIn("`resample=", testo_boot)
         self.assertIn("`alpha=", testo_boot)
-        self.assertNotIn("Table: Criteri di accettazione", testo_boot)
         for nome in ("01_base", "02_char_distribution"):
             self.assertEqual(risultati["metriche_test"][nome]["falsi_allarmi_ora"], 0.0)
         testo_difficolta = Path(risultati["confronto_difficolta"]).read_text(
@@ -1794,9 +1699,9 @@ class TestIntegrazioneD28(unittest.TestCase):
         self.assertIn("difficile ", testo_difficolta)
         self.assertNotIn("vincitore=", testo_difficolta)
         self.assertNotIn("FA/ora=", testo_difficolta)
-        self.assertIn("Table: Recall per famiglia di attacco.", testo_famiglie)
-        self.assertIn("Recall = quota di episodi rilevati per famiglia", testo_famiglie)
-        self.assertIn("| 04_isolation_forest |", testo_famiglie)
+        self.assertIn("![Recall per famiglia di attacco", testo_famiglie)
+        self.assertIn("(results/confronto_famiglie.pdf){width=90%}", testo_famiglie)
+        self.assertNotIn("Table: Recall per famiglia di attacco.", testo_famiglie)
         self.assertIn(
             "Table: Recall per categoria OWASP sulle challenge.", testo_challenge
         )
@@ -1830,7 +1735,6 @@ class TestIntegrazioneD28(unittest.TestCase):
         for chiave in (
             "tabella_valutazione",
             "tabella_precisione",
-            "criteri_accettazione",
             "bootstrap_appaiato",
             "confronto_difficolta",
             "confronto_famiglie",
@@ -1841,14 +1745,14 @@ class TestIntegrazioneD28(unittest.TestCase):
         ):
             contenuto = Path(risultati[chiave]).read_text(encoding="utf-8")
             self.assertNotIn("budget", contenuto.lower())
-        self.assertIn(
-            "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
-            "rilevatori 01_base, 02_char_distribution, 03_hybrid e "
-            "04_isolation_forest; al centro i falsi incidenti/ora (totali) e in basso "
-            "i mancati rilevamenti per difficoltà, con intervalli di confidenza al 95%]"
-            "(results/confronto_punti_operativi.pdf){width=100%}",
-            testo_figura,
-        )
+        for nome_file in (
+            "confronto_recall.pdf",
+            "confronto_falsi_incidenti.pdf",
+            "confronto_mancati.pdf",
+            "confronto_ritardo.pdf",
+        ):
+            self.assertIn(f"(results/{nome_file}){{width=90%}}", testo_figura)
+        self.assertNotIn("confronto_punti_operativi", testo_figura)
         self.assertNotIn("| parametro |", testo_figura)
         self.assertNotIn("| 95.00 |", testo_figura)
         # Determinismo tra esecuzioni: stesse metriche e tabelle.
@@ -1862,8 +1766,8 @@ class TestIntegrazioneD28(unittest.TestCase):
         )
         output = io.StringIO()
         with redirect_stdout(output):
-            stampa_criteri(risultati)
-        self.assertIn("| hard |", output.getvalue())
+            stampa_bootstrap(risultati)
+        self.assertIn("Negli episodi difficili", output.getvalue())
         self.assertNotIn("macro", output.getvalue())
 
     def test_carica_contesto_unisce_log_e_registro(self) -> None:

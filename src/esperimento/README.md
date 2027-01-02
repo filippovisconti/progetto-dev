@@ -11,7 +11,7 @@ package contiene anche i moduli CLI eseguibili direttamente (`valutazione/esecuz
 | --- | --- | --- |
 | `dataset.py` | Unica pipeline di caricamento delle run: configurazione, parsing/sanificazione del log Nginx, deduplica, warmup, manifest, finestre. | questo file |
 | `impostazioni.py` | Default dei parametri Python (soglie, percentili, bootstrap, sweep, elusione), sovrascrivibili da `config/config.env`. | questo file |
-| `formattazione.py` | Formattazione condivisa di metriche, probabilità e celle LaTeX usata da tabelle, criteri ed esempi. | questo file |
+| `formattazione.py` | Formattazione condivisa di metriche, probabilità e celle LaTeX usata da tabelle ed esempi. | questo file |
 | `rilevatori/` | I quattro rilevatori della matrice: `01_base`, `02_char_distribution`, `03_hybrid`, `04_isolation_forest`, più helper comuni (`comuni.py`) e spiegazione (`spiegazione.py`). | [rilevatori/README.md](rilevatori/README.md) |
 | `traffico/` | Generazione del traffico normale con Locust: profili, identità simulata, IP dal pool unico. | [traffico/README.md](traffico/README.md) |
 | `attacchi/` | Campagna D25–D30: matrice 36 episodi, 24 challenge, varianti, gobuster, registri. | [attacchi/README.md](attacchi/README.md) |
@@ -72,9 +72,9 @@ a finestra vede gli eventi divisi per IP. I rilevatori a richiesta
 ### 4. Valutazione
 
 `src/esperimento/valutazione/` è l'unico package che legge i registri e applica
-D28: matching per singolo episodio, incidenti con `INCIDENT_GAP_SEC` (300 s),
-punto operativo su `cal` sotto il budget di falsi incidenti/ora, metriche per
-tier/famiglia/categoria, intervalli esatti, bootstrap appaiato e criteri. Tutto
+il protocollo di valutazione: matching per singolo episodio, incidenti con `INCIDENT_GAP_SEC` (300 s),
+punto operativo su `cal` sotto il limite di falsi incidenti/ora, metriche per
+tier/famiglia/categoria, intervalli esatti e bootstrap appaiato. Tutto
 in [valutazione/README.md](valutazione/README.md).
 
 ### 5. Spiegazione ed elusione
@@ -185,10 +185,8 @@ valutazione ed elusione; `config/config.env` (e il sibling
 | `SEED_BOOTSTRAP` | `707` | seed del bootstrap appaiato |
 | `BOOTSTRAP_RESAMPLES` | `2000` | ricampionamenti bootstrap |
 | `BOOTSTRAP_ALPHA` | `0.05` | livello di confidenza / alpha |
-| `MARGINE_HARD_MIN` | `0.15` | margine minimo del criterio `hard` |
-| `DEGRADO_MAX` | `0.05` | degrado massimo ammesso su `easy`/`medium` |
 | `MAX_REPORT_WORDS` | `4000` | limite parole del sorgente `docs/relazione.md` |
-| `SWEEP_BASE_MAD_K`, `SWEEP_CHAR_DISTRIBUTION_SMOOTHING_ALPHA` | griglie CSV | sweep dei parametri |
+| `SWEEP_BASE_MAD_K`, `SWEEP_CHAR_DISTRIBUTION_SMOOTHING_ALPHA`, `SWEEP_MAX_FALSE_INCIDENTS_PER_HOUR` | griglie CSV | sweep dei parametri e del budget di falsi incidenti/ora |
 | `ELUSIONE_DRIFT_STEPS`, `ELUSIONE_STEP_MULTIPLIER` | `10`, `1.15` | esperimento di elusione |
 | `ISOLATION_FOREST_VAL_PERCENTILE` | `99.5` | calibrazione del quarto rilevatore |
 
@@ -213,12 +211,11 @@ Non legge i registri attacchi: rende leggibile un `Allarme` già prodotto.
   restituisce un dizionario con i campi `timestamp_utc`, `ip`, `richiesta`,
   `punteggio`, `feature`, `riferimento_normale`, `frase` e i campi comuni a
   tutti i rilevatori.
-- `seleziona_esempi` prende un allarme per tipo di attacco, i primi due falsi
-  allarmi (`N_FALSI_ESEMPI = 2`) e dichiara i tipi senza allarmi;
-  `seleziona_top_score` prende i 3 esempi con punteggio più alto
-  (`N_TOP_SCORE = 3`) con spareggio deterministico.
+- `seleziona_esempi` prende un allarme per tipo di attacco, fino a un massimo di
+  10 tipi in ordine alfabetico (`N_ESEMPI_ATTACCO = 10`), e i primi tre falsi
+  allarmi (`N_FALSI_ESEMPI = 3`), in ordine deterministico.
 - `scrivi_esempi_allarmi` scrive `results/allarmi_esempi.md` con sezioni per tipo
-  di attacco, top score, falsi allarmi e tipi senza allarmi.
+  di attacco e falsi allarmi.
 - Le cifre passano da `src/esperimento/formattazione.py`: metriche a 2 decimali,
   probabilità a 4 decimali con `<0.0001` sotto la precisione di visualizzazione.
 
@@ -281,7 +278,7 @@ bash scripts/01_genera_traffico.sh cal
 bash scripts/01_genera_traffico.sh test
 bash scripts/02_attacchi.sh test    # usato dalla modalità completa
 
-# Valutazione D28 completa (tabelle, criteri, esempi, grafico, elusione a parte)
+# Valutazione completa (tabelle, bootstrap, esempi, grafico, elusione a parte)
 python3 -m src.esperimento.valutazione.esecuzione
 
 # Elusione offline
@@ -291,7 +288,7 @@ python3 -m src.esperimento.valutazione.elusione
 python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 01_base --indice 2
 python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 03_hybrid --elenco
 
-# Sweep parametri (CSV+PNG per parametro; richiede matplotlib)
+# Sweep parametri (CSV+PDF vettoriale per parametro; richiede matplotlib)
 python3 -m src.esperimento.valutazione.sweep_parametri
 
 # Pacchetto di consegna e relazione

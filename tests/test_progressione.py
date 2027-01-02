@@ -52,9 +52,9 @@ class TestProgressione(unittest.TestCase):
             [(0, "B"), (1, "C"), (2, "D")], "10.0.0.2"
         )
         ingressi, normali = progressione.apprendi_flusso(train, CONFIG)
-        # Ogni sessione apre sul proprio primo path: A per il primo IP, B per il
-        # secondo, anche se B compare poi come path interno della prima sessione.
-        self.assertEqual(ingressi, ["A", "B"])
+        # Un path è di ingresso solo se in train compare esclusivamente come
+        # primo evento: B apre la seconda sessione ma è anche interno della prima.
+        self.assertEqual(ingressi, ["A"])
         self.assertEqual(normali, ["A", "B", "C", "D"])
 
     def test_apprendi_flusso_sessione_dopo_gap(self) -> None:
@@ -127,9 +127,9 @@ class TestProgressione(unittest.TestCase):
             [],
         )
 
-    def test_progressione_visti_persistono_tra_finestre(self) -> None:
-        # Uscita nella prima finestra: le successive restano a zero finché la
-        # sessione continua, perché lo stato visti[ip] non si azzera.
+    def test_progressione_nuova_sequenza_dopo_uscita(self) -> None:
+        # Dopo un percorso interno la fase d'ingresso finisce, ma un nuovo tratto
+        # di path non interni riapre una sequenza d'ingresso nella stessa sessione.
         sessione = eventi(
             [(0, "A"), (1, "B"), (2, "C"), (70, "A"), (130, "A")],
             "10.21.0.5",
@@ -137,11 +137,18 @@ class TestProgressione(unittest.TestCase):
         punteggi = progressione.punteggi_progressione(
             sessione, {"B", "C", "D", "E"}, CONFIG
         )
-        for secondi in (60, 120, 180):
-            self.assertEqual(
-                punteggi[(BASE + timedelta(seconds=secondi), "10.21.0.5")],
-                {"secondi_in_ingresso": 0.0, "interni_distinti": 2},
-            )
+        self.assertEqual(
+            punteggi[(BASE + timedelta(seconds=60), "10.21.0.5")],
+            {"secondi_in_ingresso": 0.0, "interni_distinti": 2},
+        )
+        self.assertEqual(
+            punteggi[(BASE + timedelta(seconds=120), "10.21.0.5")],
+            {"secondi_in_ingresso": 50.0, "interni_distinti": 2},
+        )
+        self.assertEqual(
+            punteggi[(BASE + timedelta(seconds=180), "10.21.0.5")],
+            {"secondi_in_ingresso": 110.0, "interni_distinti": 2},
+        )
 
     def test_progressione_un_path_interno_basta(self) -> None:
         # Regressione P2: un solo path interno normale (es. /favicon.ico) deve
@@ -150,9 +157,10 @@ class TestProgressione(unittest.TestCase):
             [(0, "A"), (10, "F"), (70, "A"), (130, "A")], "10.21.0.7"
         )
         punteggi = progressione.punteggi_progressione(sessione, {"F"}, CONFIG)
-        for secondi in (60, 120, 180):
+        attesi = {60: 0.0, 120: 50.0, 180: 110.0}
+        for secondi, atteso in attesi.items():
             voce = punteggi[(BASE + timedelta(seconds=secondi), "10.21.0.7")]
-            self.assertEqual(voce["secondi_in_ingresso"], 0.0)
+            self.assertEqual(voce["secondi_in_ingresso"], atteso)
             self.assertEqual(voce["interni_distinti"], 1)
         con_due = {**CONFIG, "PROGRESSIONE_MIN_INTERIOR": "2"}
         vecchi = progressione.punteggi_progressione(sessione, {"F"}, con_due)

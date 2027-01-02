@@ -286,7 +286,7 @@ class SpiegazioneTest(unittest.TestCase):
             sorted(allarmi, key=spiegazione._chiave_allarme),
         )
 
-    def test_esempi_due_falsi_e_tipi_mancanti(self) -> None:
+    def test_esempi_attacchi_e_falsi_deterministici(self) -> None:
         attacchi = esempi_per_rilevatore()
         esempi = [
             {
@@ -316,20 +316,21 @@ class SpiegazioneTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             percorso = scrivi_esempi_allarmi(
-                Path(tmp) / "allarmi_esempi.md", esempi, ["sqli", "xss", "csrf"]
+                Path(tmp) / "allarmi_esempi.md", esempi
             )
             testo = percorso.read_text(encoding="utf-8")
         self.assertEqual(testo.count("### Tipo `sqli`"), 1)
         self.assertNotIn("### Tipo `xss`", testo)
         self.assertEqual(testo.count("### Falso allarme"), 1)
-        self.assertIn("`csrf`: nessun allarme nei test.", testo)
-        sezione_attacchi = testo.split("## Allarmi per tipo di attacco", 1)[1].split(
+        self.assertNotIn("Tipi di attacco senza allarmi", testo)
+        self.assertNotIn("Allarmi con punteggio più alto", testo)
+        sezione_attacchi = testo.split("**Allarmi per tipo di attacco**", 1)[1].split(
             "\n## ", 1
         )[0]
         self.assertIn("```{=latex}", sezione_attacchi)
         self.assertIn(r"\begin{tabular}", sezione_attacchi)
         self.assertNotIn("- **Rilevatore:**", sezione_attacchi)
-        sezione_falsi = testo.split("## Falsi allarmi", 1)[1]
+        sezione_falsi = testo.split("**Falsi allarmi**", 1)[1]
         self.assertIn("```{=latex}", sezione_falsi)
         self.assertIn(r"\needspace{0.47\textheight}", sezione_falsi)
         self.assertIn(r"\begin{tabular}", sezione_falsi)
@@ -357,11 +358,11 @@ class SpiegazioneTest(unittest.TestCase):
     def test_capitolo_esempi_in_corpo_piu_piccolo_e_ripristino(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             percorso = scrivi_esempi_allarmi(
-                Path(tmp) / "allarmi_esempi.md", [], []
+                Path(tmp) / "allarmi_esempi.md", []
             )
             testo = percorso.read_text(encoding="utf-8")
         self.assertTrue(
-            testo.startswith("```{=latex}\n\\begingroup\\small\n```\n\n# ")
+            testo.startswith("```{=latex}\n\\begingroup\\small\n```\n\n## ")
         )
         self.assertTrue(testo.rstrip().endswith("\\endgroup\n```"))
 
@@ -417,11 +418,9 @@ class SpiegazioneTest(unittest.TestCase):
             for indice, allarme_caso in enumerate(attacchi)
         ]
         with tempfile.TemporaryDirectory() as tmp:
-            primo = scrivi_esempi_allarmi(
-                Path(tmp) / "a.md", esempi, ["sqli"]
-            )
+            primo = scrivi_esempi_allarmi(Path(tmp) / "a.md", esempi)
             secondo = scrivi_esempi_allarmi(
-                Path(tmp) / "b.md", list(reversed(esempi)), ["sqli"]
+                Path(tmp) / "b.md", list(reversed(esempi))
             )
             self.assertEqual(
                 primo.read_text(encoding="utf-8"), secondo.read_text(encoding="utf-8")
@@ -449,7 +448,6 @@ class SpiegazioneTest(unittest.TestCase):
                         "rilevatore": "01_base",
                     }
                 ],
-                ["sqli"],
             )
 
     def test_integrazione_valutazione_usa_eventi_e_classifica(self) -> None:
@@ -528,7 +526,7 @@ class SpiegazioneTest(unittest.TestCase):
         self.assertIn(r"GET \texttt{/\allowbreak{}home}", testo)
         self.assertIn("### Tipo `sqli`", testo)
         self.assertIn("### Falso allarme", testo)
-        self.assertNotIn(r"login?\allowbreak{}id=", testo.split("## Falsi allarmi")[1])
+        self.assertNotIn(r"login?\allowbreak{}id=", testo.split("**Falsi allarmi**")[1])
 
 
 class SpiegazioneNuoveFeatureTest(unittest.TestCase):
@@ -632,7 +630,14 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
                 "score_enumerazione": 54.0,
                 "template_piu_enumerato": "/api/BasketItems/{n}",
                 "valori_distinti_template": 54,
+                "id_numerici_distinti": 54,
+                "contributo_id": 54.0,
                 "template_sconosciuti": 0,
+                "contributo_metodo": 1.0,
+                "metodo_piu_anomalo": "DELETE /api/BasketItems/{n}",
+                "esiti_sospetti": 7,
+                "template_esiti": "/api/BasketItems/{n}",
+                "contributo_esiti": 7.0,
                 "path_esempio": "/api/BasketItems/1",
             },
             {
@@ -651,6 +656,9 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
         self.assertIn("score_enumerazione=54.00", campi["feature"])
         self.assertIn("template_piu_enumerato=/api/BasketItems/{n}", campi["feature"])
         self.assertIn("valori_distinti_template=54", campi["feature"])
+        self.assertIn("id_numerici_distinti=54", campi["feature"])
+        self.assertIn("metodo_piu_anomalo=DELETE /api/BasketItems/{n}", campi["feature"])
+        self.assertIn("contributo_esiti=7.00", campi["feature"])
         self.assertIn("componente=enumerazione", campi["feature"])
         self.assertIn("/api/BasketItems/{n}", campi["frase"])
 
@@ -685,25 +693,41 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
         self.assertIn("n_parametri_sconosciuti=1", campi["feature"])
         self.assertIn("probe", campi["frase"])
 
-    def test_seleziona_top_score_ordine_limite_e_determinismo(self) -> None:
+    def test_seleziona_esempi_limite_e_determinismo(self) -> None:
         esempi = [
             {
-                "allarme": self._allarme_base(sec, score),
+                "allarme": self._allarme_base(sec, 1.0),
                 "richiesta": f"GET /{sec}",
                 "rilevatore": "01_base",
                 "run": "test1",
-                "tipo": "sqli",
+                "tipo": f"t{i:02d}",
                 "attacco": True,
             }
-            for sec, score in ((10, 1.0), (20, 5.0), (30, 5.0), (40, 3.0))
+            for i, sec in enumerate(range(1, 13))
+        ] + [
+            {
+                "allarme": self._allarme_base(sec, 1.0),
+                "richiesta": f"GET /{sec}",
+                "rilevatore": "01_base",
+                "run": "test1",
+                "tipo": "",
+                "attacco": False,
+            }
+            for sec in range(50, 56)
         ]
-        top = esempi_mod.seleziona_top_score(esempi)
-        self.assertEqual([e["allarme"].score for e in top], [5.0, 5.0, 3.0])
-        self.assertEqual(top, esempi_mod.seleziona_top_score(list(reversed(esempi))))
-        self.assertEqual(esempi_mod.seleziona_top_score(esempi, k=0), [])
-        self.assertEqual(esempi_mod.N_TOP_SCORE, 3)
+        attacchi, falsi = esempi_mod.seleziona_esempi(esempi)
+        self.assertEqual(len(attacchi), esempi_mod.N_ESEMPI_ATTACCO)
+        self.assertEqual(len(falsi), esempi_mod.N_FALSI_ESEMPI)
+        self.assertEqual(
+            [esempio["tipo"] for esempio in attacchi],
+            [f"t{i:02d}" for i in range(esempi_mod.N_ESEMPI_ATTACCO)],
+        )
+        self.assertEqual(
+            (attacchi, falsi),
+            esempi_mod.seleziona_esempi(list(reversed(esempi))),
+        )
 
-    def test_file_esempi_contiene_sezione_top_score_e_componente(self) -> None:
+    def test_file_esempi_contiene_componente_e_criteri(self) -> None:
         attacchi = esempi_per_rilevatore()
         esempi = [
             {
@@ -711,7 +735,7 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
                 "richiesta": f"richiesta {i}",
                 "rilevatore": allarme_caso.tentativo,
                 "run": "test1",
-                "tipo": "sqli",
+                "tipo": f"tipo{i}",
                 "attacco": True,
             }
             for i, allarme_caso in enumerate(attacchi)
@@ -749,25 +773,24 @@ class SpiegazioneNuoveFeatureTest(unittest.TestCase):
                 "richiesta": "POST /search",
                 "rilevatore": "03_hybrid",
                 "run": "test1",
-                "tipo": "sqli",
+                "tipo": "rate",
                 "attacco": True,
             }
         )
-        intestazione = (
-            f"## Allarmi con punteggio più alto (top {esempi_mod.N_TOP_SCORE})"
-        )
         with tempfile.TemporaryDirectory() as tmp:
             percorso = Path(tmp) / "allarmi_esempi.md"
-            scrivi_esempi_allarmi(percorso, esempi, ["sqli"])
+            scrivi_esempi_allarmi(percorso, esempi)
             testo = percorso.read_text(encoding="utf-8")
         self.assertIn("Gli esempi sono scelti in modo deterministico", testo)
-        self.assertIn("il primo allarme di ogni tipo presente", testo)
+        self.assertIn("il primo allarme di ogni tipo di attacco", testo)
+        self.assertIn(f"al massimo {esempi_mod.N_ESEMPI_ATTACCO} tipi", testo)
         self.assertIn("verità di riferimento", testo)
         self.assertIn("rilevatori e spiegatori non leggono", testo)
-        self.assertIn(intestazione, testo)
-        sezione = testo.split(intestazione, 1)[1].split("\n## ", 1)[0]
-        self.assertEqual(sezione.count("### Allarme con punteggio più alto"), 3)
-        self.assertEqual(sezione.count(r"\begin{tabular}"), 3)
+        self.assertNotIn("Allarmi con punteggio più alto", testo)
+        self.assertNotIn("Tipi di attacco senza allarmi", testo)
+        sezione = testo.split("**Allarmi per tipo di attacco**", 1)[1].split(
+            "\n## ", 1
+        )[0]
         self.assertIn("99.00", sezione)
         self.assertIn(r"\texttt{03\_hybrid}", sezione)
         self.assertIn(r"\textbf{Componente dominante}", sezione)

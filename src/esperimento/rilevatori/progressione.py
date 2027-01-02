@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Progressione del flusso: tempo trascorso in fase d'ingresso.
+"""Progressione del flusso: tempo trascorso su path non interni.
 
-Da train si apprendono ingressi e path normali tramite `apprendi_flusso`.
-Per ogni finestra e IP si conta il tempo trascorso dal primo evento finché
-non compaiono almeno `PROGRESSIONE_MIN_INTERIOR` path interni distinti. La
-soglia è calibrata solo su val; test produce allarmi per finestra.
+Da train si apprendono ingressi esclusivi e path normali tramite
+`apprendi_flusso`. Per ogni finestra e IP si misura la durata della sequenza
+corrente di richieste a path non interni dopo l'ultimo percorso interno; la sequenza si
+azzera quando compaiono abbastanza path interni o dopo un gap di sessione.
+La soglia è calibrata solo su val; test produce allarmi per finestra.
 """
 from __future__ import annotations
 
@@ -54,7 +55,8 @@ def apprendi_flusso(
     considerare ingresso ogni primo path non assorbe tutto il traffico vario.
     """
     gap_sec = _gap_sessione(config)
-    ingressi: set[str] = set()
+    primi: set[str] = set()
+    non_primi: set[str] = set()
     normali: set[str] = set()
     ultimo_per_ip: dict[str, datetime] = {}
     for evento in ordina_eventi(train):
@@ -64,8 +66,13 @@ def apprendi_flusso(
         normali.add(path)
         ultimo = ultimo_per_ip.get(ip)
         if ultimo is None or (timestamp - ultimo).total_seconds() > gap_sec:
-            ingressi.add(path)
+            primi.add(path)
+        else:
+            non_primi.add(path)
         ultimo_per_ip[ip] = timestamp
+    # Ingresso è solo un path visto esclusivamente come primo evento: un path
+    # che in altre sessioni compare dopo l'ingresso è normale e interno.
+    ingressi = primi - non_primi
     return sorted(ingressi), sorted(normali)
 
 
@@ -94,13 +101,13 @@ def punteggi_progressione(
     interni: set[str],
     config: dict[str, str],
 ) -> dict[tuple[datetime, str], dict[str, Any]]:
-    """Secondi trascorsi in fase d'ingresso per ogni (finestra, IP).
+    """Secondi di permanenza sulla sequenza d'ingresso per ogni (finestra, IP).
 
     Lo stato d'ingresso è per sessione: una pausa più lunga di
     `PROGRESSIONE_SESSION_GAP_SEC` tra due eventi dello stesso IP azzera i path
-    interni visti e fa ripartire il conteggio. Il punteggio misura la striscia
-    d'ingresso corrente dall'inizio della sessione, non dal primo evento in
-    assoluto dell'IP, così una coda lunga non si trascina tra sessioni.
+    interni visti e la sequenza corrente. Il punteggio misura da quanti secondi
+    dura la sequenza corrente di richieste a path non interni, che inizia
+    all'evento che la apre e si chiude quando compaiono abbastanza path interni.
     """
     finestra_sec = int(config["WINDOW_SIZE_SEC"])
     min_interni = int(config["PROGRESSIONE_MIN_INTERIOR"])
@@ -112,10 +119,9 @@ def punteggi_progressione(
         chiave: {"secondi_in_ingresso": 0.0, "interni_distinti": 0}
         for chiave in sorted(inizi)
     }
-    inizio_ingresso: dict[str, datetime] = {}
+    inizio_ingresso: dict[str, datetime | None] = {}
     ultimo_evento: dict[str, datetime] = {}
     visti: dict[str, set[str]] = {}
-    uscito: dict[str, bool] = {}
     # Ordine esplicito per (fine, IP): le finestre di un IP sono cronologiche.
     for chiave in sorted(per_finestra):
         fine, ip = chiave
@@ -127,24 +133,20 @@ def punteggi_progressione(
             ).total_seconds() > gap_sec:
                 # Prima vista o pausa di inattività: nuova sessione d'ingresso.
                 insieme.clear()
-                inizio_ingresso[ip] = ts
-                uscito[ip] = False
+                inizio_ingresso[ip] = None
             ultimo_evento[ip] = ts
             # L'IP è solo chiave di sessione; l'unica feature è il path.
             path = str(event["path"])
             if path in interni:
                 insieme.add(path)
-            if len(insieme) >= min_interni:
-                uscito[ip] = True
-        if uscito.get(ip, False):
-            # Uscita dalla fase d'ingresso: il tempo trascorso non è anomalo.
-            punteggi[chiave] = {
-                "secondi_in_ingresso": 0.0,
-                "interni_distinti": len(insieme),
-            }
-            continue
+                if len(insieme) >= min_interni:
+                    # Uscita dalla fase d'ingresso: la sequenza corrente finisce.
+                    inizio_ingresso[ip] = None
+            elif inizio_ingresso.get(ip) is None:
+                # Un nuovo tratto di path non interni apre una nuova sequenza
+                # d'ingresso, anche dopo un'uscita precedente nella sessione.
+                inizio_ingresso[ip] = ts
         inizio = inizio_ingresso.get(ip)
-        # inizio è None solo per finestre vuote: score zero esplicito.
         secondi = 0.0 if inizio is None else max(0.0, (fine - inizio).total_seconds())
         punteggi[chiave] = {
             "secondi_in_ingresso": arrotonda_score(secondi, config),

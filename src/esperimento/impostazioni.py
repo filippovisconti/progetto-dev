@@ -30,15 +30,19 @@ DEFAULTS: dict[str, str] = {
     "RATE_HISTORY_WINDOWS": "12",
     "RATE_PERSISTENCE_K": "2",
     "RATE_PERSISTENCE_M": "3",
+    # Memoria breve degli ID numerici per l'IDOR lento: tre finestre (3 minuti)
+    # accumulano gli ID crescenti senza trascinare il traffico normale per ore.
+    "ENUMERAZIONE_ID_HISTORY_WINDOWS": "3",
     "MAX_URL_DECODE_PASSES": "2",
     "SCORE_DECIMAL_PLACES": "4",
     # Sweep dei parametri: elenchi separati da virgola.
     "SWEEP_BASE_MAD_K": "3,4,5,6,8",
     "SWEEP_CHAR_DISTRIBUTION_SMOOTHING_ALPHA": "1e-4,5e-4,1e-3,5e-3,1e-2",
+    "SWEEP_MAX_FALSE_INCIDENTS_PER_HOUR": "0.25,0.5,1,2,5",
     # Elusione: passi di deriva e fattore di crescita.
     "ELUSIONE_DRIFT_STEPS": "10",
     "ELUSIONE_STEP_MULTIPLIER": "1.15",
-    # Valutazione e relazione: bootstrap e soglie di accettazione.
+    # Valutazione e relazione: bootstrap e budget di falsi incidenti.
     "CURVA_VAL_PERCENTILE": "95,99,99.5,99.9,99.99",
     "MAX_REPORT_WORDS": "4000",
     "INCIDENT_GAP_SEC": "300",
@@ -46,6 +50,4 @@ DEFAULTS: dict[str, str] = {
     "BOOTSTRAP_RESAMPLES": "2000",
     "BOOTSTRAP_ALPHA": "0.05",
     "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0",
-    "MARGINE_HARD_MIN": "0.15",
-    "DEGRADO_MAX": "0.05",
 }

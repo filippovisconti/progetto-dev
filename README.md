@@ -127,7 +127,6 @@ Esegue rilevatori e valutazione sui dati in `data/`/`results/` e genera:
 
 - `results/tabella_valutazione.md` — tabella di rilevamento con le soglie adottate, falsi incidenti, recall e ritardo;
 - `results/tabella_precisione.md` — tabella di precisione e falsi allarmi;
-- `results/criteri_accettazione.md` — criteri di accettazione ed esito, con confronto di `03_hybrid` verso il migliore tra `01_base`, `02_char_distribution` e `04_isolation_forest`;
 - `results/bootstrap_appaiato.md` — verifica con bootstrap appaiato per ciclo completo di 36 episodi (`-cN`, primo ciclo senza suffisso) sugli episodi di `test`;
 - `results/confronto_difficolta.md` — confronto per difficoltà e falsi allarmi/ora;
 - `results/confronto_famiglie.md` — recall per famiglia di attacco;
@@ -199,7 +198,10 @@ docker run --rm --network none --platform linux/amd64 \
 docker rmi "$GRAFICI_IMAGE"
 ```
 
-Genera `sweep_<tentativo>_<parametro>.csv` e `.png` in `results/` per ogni `SWEEP_*`.
+Genera `sweep_<tentativo>_<parametro>.csv` e `.pdf` in `results/` per ogni `SWEEP_*`
+(con falsi allarmi/ora, falsi incidenti/ora, recall complessivo e per difficoltà),
+più `results/sweep_punti_operativi.md` con il riepilogo del trade-off per budget di
+falsi incidenti/ora.
 Queste figure opzionali sono distinte da `results/confronto_punti_operativi.pdf`, generato
 sempre da `python3 -m src.esperimento.valutazione.esecuzione`.
 
@@ -250,7 +252,7 @@ bash scripts/04_rigenera.sh            # download -> valutazione/tabelle/spiegaz
 bash scripts/04_rigenera.sh --figures # include anche sweep e figure
 ```
 
-- `deploy/Dockerfile.consegna` (`linux/amd64`, digest, utente `lab`, tini, pandoc/xelatex)
+- `deploy/Dockerfile.consegna` (`linux/amd64`, digest, utente `lab`, tini, pandoc/xelatex, `librsvg2-bin`/`rsvg-convert` per gli SVG)
   clona `REPO_URL` al tag `DELIVERY_TAG`, installa `requirements.txt` e lancia
   `scripts/04_rigenera.sh` con volume `/progetto/results`. **Nota rete:** servono accessi HTTPS
   in uscita verso GitHub in build e all'avvio del container per scaricare la release; il
@@ -270,7 +272,7 @@ versioni dirette ma non congela le transitive.
 - per ogni run: `<run>_nginx.log` e `run_<run>.json` (manifest, distribuito in `results/`);
 - per `test`: `registro_attacchi_test.csv` e `registro_richieste_test.csv` (in `data/`).
 
-Le tabelle generate sono in `docs/relazione.md`, con l'esito reale e gli eventuali criteri non soddisfatti.
+Le tabelle generate sono in `docs/relazione.md`, con l'esito reale delle metriche.
 
 ## Architettura, rete e parametri principali
 

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from src.esperimento.formattazione import formatta_metrica
 from src.esperimento.rilevatori import enumerazione
-from src.esperimento.rilevatori.comuni import Allarme
+from src.esperimento.rilevatori.comuni import Allarme, calibra_soglia
 from src.esperimento.valutazione.dati import ContestoRun
 from src.esperimento.valutazione.soglie import filtra_candidati, scegli_punto_operativo
 
@@ -26,12 +26,14 @@ def evento(
     *,
     request_id: str | None = None,
     status: int = 200,
+    method: str = "GET",
     query_pairs: list[tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     return {
         "timestamp_utc": BASE + timedelta(seconds=secondi),
         "ip": ip,
         "path": path,
+        "method": method,
         "request_id": request_id or f"{ip}-{secondi}-{path}",
         "query_pairs": query_pairs or [],
         "status": status,
@@ -136,45 +138,166 @@ class EnumerazioneTest(unittest.TestCase):
         self.assertEqual(filtra_candidati(test, punto["soglie"]), [])
         self.assertEqual(formatta_metrica(float("inf")), "disabilitato")
 
-    def test_un_solo_id_e_401_non_allarmano(self) -> None:
+    def test_un_solo_id_e_401_isolato_non_allarmano(self) -> None:
         train = [evento(0, "/rest/basket/1")]
-        template_train = enumerazione.impara_template(train)
+        vocabolario = enumerazione.impara_vocabolario(train)
         val = [evento(0, "/rest/basket/7", status=401)]
-        test = [
-            evento(0, "/rest/basket/8", status=401),
-            evento(1, "/rest/basket/8", status=401),
-            evento(2, "/rest/basket/8", status=401),
-        ]
+        test = [evento(0, "/rest/basket/8", status=401)]
         val_score = next(
-            iter(enumerazione.punteggi_finestra(val, template_train, CONFIG).values())
+            iter(
+                enumerazione.punteggi_finestra(val, vocabolario, CONFIG).values()
+            )
         )["punteggio"]
         test_score = next(
-            iter(enumerazione.punteggi_finestra(test, template_train, CONFIG).values())
+            iter(
+                enumerazione.punteggi_finestra(test, vocabolario, CONFIG).values()
+            )
         )["punteggio"]
-        self.assertEqual(val_score, 1.0)
-        self.assertEqual(test_score, 1.0)
-        contesto = ContestoRun(
-            run="val", eventi=[], manifest={}, ore=1.0, episodi=[], richieste=[]
-        )
-        punto = scegli_punto_operativo(
-            [allarme_enumerazione(val_score)], contesto, CONFIG
-        )
-        filtrati = filtra_candidati(
-            [allarme_enumerazione(test_score)], punto["soglie"]
-        )
-        self.assertEqual(filtrati, [])
+        # Un 401 isolato (un solo evento, un solo ID) è normale rumore: il
+        # punteggio resta sotto la soglia calibrata sull'analogo di cal.
+        self.assertEqual(val_score, 2.5)
+        self.assertEqual(test_score, 2.5)
+        soglia = calibra_soglia([val_score], 99.5)
+        self.assertLessEqual(test_score, soglia)
 
-    def test_stato_401_non_cambia_punteggio(self) -> None:
-        train = [evento(0, "/api/Users")]
-        template_train = enumerazione.impara_template(train)
-        senza_401 = [evento(0, "/api/Products"), evento(1, "/api/Products/1")]
-        con_401 = [
-            evento(0, "/api/Products", status=401),
-            evento(1, "/api/Products/1", status=401),
+    def test_id_crescenti_lenti_usano_la_memoria_breve(self) -> None:
+        train = [evento(0, "/rest/basket/1")]
+        vocabolario = enumerazione.impara_vocabolario(train)
+        events = [
+            evento(0, "/rest/basket/1"),
+            evento(60, "/rest/basket/2"),
+            evento(120, "/rest/basket/3"),
+        ]
+        completo = enumerazione.punteggi_finestra(events, vocabolario, CONFIG)
+        fine = BASE + timedelta(seconds=180)
+        voce = completo[(fine, "10.0.0.1")]
+        self.assertEqual(voce["id_numerici_distinti"], 3)
+        self.assertEqual(voce["contributo_id"], 3.0)
+        self.assertEqual(voce["template_sconosciuti"], 0)
+        # Con memoria di una sola finestra il terzo ID sarebbe isolato.
+        corta = enumerazione.punteggi_finestra(
+            events,
+            vocabolario,
+            {**CONFIG, "ENUMERAZIONE_ID_HISTORY_WINDOWS": "1"},
+        )
+        self.assertEqual(corta[(fine, "10.0.0.1")]["id_numerici_distinti"], 1)
+        # Causalità: le finestre passate e sufficienti bastano a determinare il
+        # punteggio corrente (nessuna influenza del futuro).
+        parziale = enumerazione.punteggi_finestra(events[:2], vocabolario, CONFIG)
+        self.assertEqual(parziale[(BASE + timedelta(seconds=120), "10.0.0.1")],
+                         completo[(BASE + timedelta(seconds=120), "10.0.0.1")])
+
+    def test_coppia_metodo_template_sconosciuta_o_rara(self) -> None:
+        train = [
+            evento(i, "/api/BasketItems/1", method="GET") for i in range(9)
+        ] + [evento(9, "/api/BasketItems/1", method="DELETE")]
+        vocabolario = enumerazione.impara_vocabolario(train)
+        comune = evento(0, "/api/BasketItems/2", method="GET")
+        rara = evento(0, "/api/BasketItems/2", method="DELETE")
+        sconosciuta = evento(0, "/api/BasketItems/2", method="PATCH")
+
+        def voce(ev: dict[str, object]) -> dict[str, object]:
+            return next(
+                iter(
+                    enumerazione.punteggi_finestra(
+                        [ev], vocabolario, CONFIG
+                    ).values()
+                )
+            )
+
+        v_comune, v_rara, v_sconosciuta = voce(comune), voce(rara), voce(sconosciuta)
+        self.assertLess(v_comune["contributo_metodo"], v_rara["contributo_metodo"])
+        self.assertLess(v_rara["contributo_metodo"], v_sconosciuta["contributo_metodo"])
+        self.assertEqual(v_rara["contributo_metodo"], 0.5)
+        self.assertEqual(v_sconosciuta["contributo_metodo"], 1.0)
+        self.assertEqual(v_rara["coppie_metodo_sconosciute"], 0)
+        self.assertEqual(v_sconosciuta["coppie_metodo_sconosciute"], 1)
+        self.assertEqual(
+            v_sconosciuta["metodo_piu_anomalo"], "PATCH /api/BasketItems/{n}"
+        )
+
+    def test_picco_401_403_404_concentrato_e_404_normale(self) -> None:
+        train = [evento(0, "/rest/products/1", status=200)]
+        vocabolario = enumerazione.impara_vocabolario(train)
+        val = [
+            evento(60 * i, "/rest/products/1", status=404) for i in range(1, 5)
+        ]
+        val_scores = [
+            voce["punteggio"]
+            for voce in enumerazione.punteggi_finestra(
+                val, vocabolario, CONFIG
+            ).values()
+        ]
+        soglia = calibra_soglia(val_scores, 99.5)
+        normale = [
+            evento(60 * i, "/rest/products/2", status=404) for i in range(1, 5)
+        ]
+        normale_scores = [
+            voce["punteggio"]
+            for voce in enumerazione.punteggi_finestra(
+                normale, vocabolario, CONFIG
+            ).values()
+        ]
+        # Ogni 404 isolato in una finestra diversa resta sotto la soglia di cal.
+        self.assertTrue(all(score <= soglia for score in normale_scores))
+        picco_events = [
+            evento(i, "/rest/products/2", status=status)
+            for i, status in enumerate([401, 403, 404, 401, 403])
+        ]
+        picco = next(
+            iter(
+                enumerazione.punteggi_finestra(
+                    picco_events, vocabolario, CONFIG
+                ).values()
+            )
+        )
+        self.assertEqual(picco["esiti_sospetti"], 5)
+        self.assertEqual(picco["template_esiti"], "/rest/products/{n}")
+        self.assertEqual(picco["contributo_esiti"], 5.0)
+        self.assertGreater(picco["punteggio"], soglia)
+        # Il 404 normale "distrutto" appreso in train non è un attacco: conta
+        # solo l'eccesso oltre la quota appresa (2/10 = 0.2 per richiesta).
+        train_404 = [
+            evento(i, "/rest/basket/1", status=200) for i in range(8)
+        ] + [evento(i + 8, "/rest/basket/1", status=404) for i in range(2)]
+        vocab_404 = enumerazione.impara_vocabolario(train_404)
+        finestra = [
+            evento(i, "/rest/basket/2", status=status)
+            for i, status in enumerate([200, 200, 200, 200, 404])
+        ]
+        voce_normale = next(
+            iter(
+                enumerazione.punteggi_finestra(
+                    finestra, vocab_404, CONFIG
+                ).values()
+            )
+        )
+        self.assertEqual(voce_normale["contributo_esiti"], 0.0)
+
+    def test_vocabolario_appreso_solo_da_train(self) -> None:
+        train = [evento(0, "/api/Products")]
+        vocabolario = enumerazione.impara_vocabolario(train)
+        coppie_prima = dict(vocabolario.coppie_metodo_template)
+        esiti_prima = dict(vocabolario.esiti_template)
+        events = [evento(0, "/api/Products", method="DELETE", status=404)]
+        enumerazione.punteggi_finestra(events, vocabolario, CONFIG)
+        self.assertEqual(vocabolario.coppie_metodo_template, coppie_prima)
+        self.assertEqual(vocabolario.esiti_template, esiti_prima)
+        self.assertNotIn(("DELETE", "/api/Products"), vocabolario.coppie_metodo_template)
+
+    def test_determinismo_con_nuovi_segnali(self) -> None:
+        train = [evento(0, "/rest/basket/1")]
+        vocabolario = enumerazione.impara_vocabolario(train)
+        events = [
+            evento(0, "/rest/basket/1", method="GET", status=200),
+            evento(1, "/rest/basket/2", method="DELETE", status=404),
+            evento(2, "/rest/basket/3", method="PATCH", status=401),
         ]
         self.assertEqual(
-            enumerazione.punteggi_finestra(senza_401, template_train, CONFIG),
-            enumerazione.punteggi_finestra(con_401, template_train, CONFIG),
+            enumerazione.punteggi_finestra(events, vocabolario, CONFIG),
+            enumerazione.punteggi_finestra(
+                list(reversed(events)), vocabolario, CONFIG
+            ),
         )
 
     def test_determinismo_e_una_finestra_per_ip(self) -> None:

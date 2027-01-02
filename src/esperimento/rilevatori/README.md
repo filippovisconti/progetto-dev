@@ -237,34 +237,23 @@ File: `progressione.py`
 Su `train`, ordinato:
 
 - per ogni IP si guardano i path in ordine;
-- il **primo path** visto da un IP è considerato path di ingresso;
-- i path che compaiono **dopo il primo evento** di almeno un IP sono considerati path interni;
-- `interni` = tutti i path visti in train meno i path che sono comparsi solo come primo evento di un IP.
+- è path di ingresso solo quello visto **esclusivamente** come primo evento di tutte le sessioni;
+- `interni` = tutti i path visti in train meno i path di ingresso esclusivi.
 
-In pratica: un path che normalmente viene visitato solo come punto d'ingresso non è "interno"; tutto ciò che si visita dopo l'ingresso lo è.
+In pratica un path che in qualche sessione compare dopo il primo evento è interno: la scansione o l'accesso a risorse fuori dai path normali apre una sequenza d'ingresso, mentre un ritorno su un path interno la chiude.
 
 #### Punteggio (`punteggi_progressione`)
 
 Si scorre la sequenza di finestre `(fine, ip)` in ordine cronologico. Per ogni IP:
 
-- si tiene l'ultimo timestamp visto e un insieme di path interni visti nella sessione;
-- se è il primo evento dell'IP o è passato più di `PROGRESSIONE_SESSION_GAP_SEC` (**300 s**) dall'ultimo evento, inizia una **nuova sessione**:
-  - svuota l'insieme dei path interni visti
-  - imposta `inizio_ingresso = timestamp dell'evento`
-  - azzera `uscito`
+- si tiene l'ultimo timestamp visto, un insieme di path interni visti nella sessione e l'inizio dell'eventuale sequenza d'ingresso corrente;
+- se è il primo evento dell'IP o è passato più di `PROGRESSIONE_SESSION_GAP_SEC` (**300 s**) dall'ultimo evento, inizia una **nuova sessione**, svuotando l'insieme dei path interni e azzerando la sequenza;
 - per ogni evento della finestra:
-  - se il path è in `interni`, lo aggiunge all'insieme;
-  - se l'insieme raggiunge `PROGRESSIONE_MIN_INTERNI` (default **1**), l'IP è considerato **uscito** dalla fase di ingresso.
-- Se l'IP è uscito, il punteggio della finestra è **0**.
-- Se non è uscito, il punteggio è:
+  - se il path è in `interni`, lo aggiunge all'insieme e, quando l'insieme raggiunge `PROGRESSIONE_MIN_INTERNI` (default **1**), chiude la sequenza d'ingresso;
+  - altrimenti, se non c'è una sequenza aperta, la apre al timestamp dell'evento.
+- Se non c'è una sequenza d'ingresso aperta, il punteggio è **0**; altrimenti il punteggio è il tempo trascorso dalla sua apertura alla fine della finestra.
 
-  \[
-  \text{secondi\_in\_ingresso} = \max(0,\ \text{fine finestra} - \text{inizio\_ingresso})
-  \]
-
-  cioè quanti secondi sono passati dall'inizio della sessione fino alla fine della finestra, senza aver ancora raggiunto abbastanza path interni.
-
-L'idea: un client normale, dopo l'ingresso, visita rapidamente pagine interne. Un client che resta a lungo nella fase di ingresso (es. scansione di path di primo livello) accumula punteggio crescente.
+L'idea: un client normale alterna rapidamente percorsi interni e non interni; un client che insiste a lungo su percorsi non interni accumula punteggio crescente, anche dopo aver visitato pagine interne in precedenza.
 
 Nota: lo score usa la **fine della finestra**, non il timestamp del singolo evento; e lo stato della sessione prosegue tra finestre finché il gap tra eventi consecutivi resta ≤ 300 s.
 
@@ -319,27 +308,39 @@ Ogni segmento del path composto solo da cifre viene sostituito con `{n}`:
 - `/api/Products/123` → `/api/Products/{n}`
 - `/rest/basket/8` → `/rest/basket/{n}`
 
-#### Apprendimento template
+#### Apprendimento del vocabolario normale
 
-`impara_template(train)` raccoglie l'insieme dei template di path visti in `train`.
+`impara_vocabolario(train)` apprende SOLO da `train` (nessuna etichetta):
+l'insieme dei template di path, il conteggio delle coppie `(metodo, template)`
+e la quota di esiti `401/403/404` per template. `impara_template(train)` resta
+come scorciatoia per i soli template.
 
 #### Punteggio per finestra/IP
 
 Per ogni finestra attiva e IP:
 
-1. raggruppa i **path distinti** della finestra per template;
-2. sceglie il template con più path distinti (a parità, ordine lessicografico per determinismo);
+1. raggruppa i **path distinti** della finestra per template e li unisce alla
+   memoria breve delle ultime `ENUMERAZIONE_ID_HISTORY_WINDOWS` finestre dello
+   stesso IP (default 3): così anche l'IDOR lento accumula ID crescenti;
+2. sceglie il template con più ID/path distinti (a parità, ordine lessicografico per determinismo);
 3. conta i template presenti nella finestra che **non** compaiono in train;
-4. punteggio:
+4. somma il massimo numero di valori distinti sul parametro query più enumerato;
+5. somma il contributo delle coppie `(metodo, template)` della finestra:
+   `1/(1 + conteggio_train)`, quindi massimo (1) per le coppie sconosciute,
+   decrescente per quelle rare e piccolo per quelle comuni;
+6. somma l'eccesso massimo per template di esiti `401/403/404` rispetto al
+   valore atteso dalla quota normale appresa in train.
 
    \[
-   \text{score} = \#\text{path distinti nel template più popoloso} + \#\text{template sconosciuti}
+   \text{score} = \#\text{ID distinti} + \#\text{template sconosciuti} + \#\text{query distinti}
+     + \text{contributo metodo} + \text{contributo esiti}
    \]
 
-Quindi il componente rileva due cose:
-
-- enumerazione di ID numerici sotto lo stesso template (es. `/api/Products/1`, `/2`, `/3`, ...);
-- comparsa di template di path mai visti in train.
+Tutti i contributi restano esposti come feature separate; la soglia operativa
+è sempre calibrata su `cal`, quindi un 404 normale isolato o il normale
+"distrutto" non vengono scartati con regole hard-coded. Il componente rileva
+così enumerazione di ID (anche lenta), template e metodi anomali, e picchi di
+esiti di errore concentrati.
 
 ### 5.5 Calibrazione e unione dei componenti
 

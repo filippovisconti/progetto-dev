@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 
 from src.esperimento.dataset import parse_duration
 from src.esperimento.rilevatori import rilevatore_01_base as base
+from src.esperimento.rilevatori import rilevatore_02_char_distribution as char_dist
 from src.esperimento.rilevatori.comuni import Allarme
 from src.esperimento.valutazione import sweep_parametri as sweep
 from src.esperimento.valutazione.compatibilita import (
@@ -24,7 +25,12 @@ from src.esperimento.valutazione.compatibilita import (
     scegli_vincitore,
     valuta,
 )
-from src.esperimento.valutazione.dati import COLONNE_ATTACCO
+from src.esperimento.valutazione.dati import COLONNE_ATTACCO, ContestoRun
+from src.esperimento.valutazione.metriche import (
+    aggrega_run,
+    metriche_per_tipo,
+    valuta_run,
+)
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -34,6 +40,9 @@ CONFIG_TEST: dict[str, str] = {
     "LOG_FILE_PATTERN": "<run>_nginx.log",
     "MANIFEST_FILE_PATTERN": "run_<run>.json",
     "MAX_FA_PER_HOUR": "1.0",
+    "BOOTSTRAP_ALPHA": "0.05",
+    "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0",
+    "INCIDENT_GAP_SEC": "300",
     "REQUEST_LOG_PATTERN": "registro_richieste_<run>.csv",
     "RESULTS_DIR": "results",
     "RUNS_TEST": "test1",
@@ -115,6 +124,23 @@ def scrivi_contesto(
         )
         scrittore.writeheader()
         scrittore.writerows(righe)
+
+def contesto_test(
+    root: Path, eventi_test: list[dict[str, Any]], *, run: str = "test1"
+) -> ContestoRun:
+    """Contesto di test completo in memoria, coerente con la fixture sintetica."""
+    manifest = json.loads(
+        (root / "results" / f"run_{run}.json").read_text(encoding="utf-8")
+    )
+    return ContestoRun(
+        run=run,
+        eventi=eventi_test,
+        manifest=manifest,
+        ore=ORE_NORMALI,
+        episodi=carica_registro(root),
+        richieste=[],
+    )
+
 
 def allarme(
     secondi: int,
@@ -373,11 +399,21 @@ class TestSweepParametri(unittest.TestCase):
             train = [evento(i * 5, f"tr-{i}") for i in range(12)]
             val = [evento(100 + i * 5, f"va-{i}") for i in range(8)]
             test_per_run = {
-                "test1": [evento(200 + i * 5, f"te1-{i}") for i in range(4)],
-                "test2": [evento(200 + i * 5, f"te2-{i}") for i in range(4)],
+                "test1": contesto_test(
+                    root,
+                    [evento(200 + i * 5, f"te1-{i}") for i in range(4)],
+                    run="test1",
+                ),
+                "test2": contesto_test(
+                    root,
+                    [evento(200 + i * 5, f"te2-{i}") for i in range(4)],
+                    run="test2",
+                ),
             }
             with (
-                patch.object(sweep, "valuta", wraps=sweep.valuta) as valuta_spia,
+                patch.object(
+                    sweep, "valuta_run", wraps=sweep.valuta_run
+                ) as valuta_spia,
                 patch.object(sweep, "disegna_grafico"),
             ):
                 sweep.esegui_sweep(
@@ -388,7 +424,7 @@ class TestSweepParametri(unittest.TestCase):
                     root,
                     coppie=((base, "BASE_MAD_K"),),
                 )
-            runs_chiamate = [call.kwargs["run"] for call in valuta_spia.call_args_list]
+            runs_chiamate = [call.args[1].run for call in valuta_spia.call_args_list]
             self.assertEqual(runs_chiamate, ["test1", "test2"])
             self.assertNotIn("test", runs_chiamate)
 
@@ -399,23 +435,41 @@ class TestSweepParametri(unittest.TestCase):
             train = [evento(i * 5, f"tr-{i}") for i in range(12)]
             val = [evento(100 + i * 5, f"va-{i}") for i in range(8)]
             test = [evento(200 + i * 5, f"te-{i}") for i in range(4)]
+            contesto = contesto_test(root, test)
             atteso = []
             for valore in sweep.parse_griglia(CONFIG_TEST["SWEEP_BASE_MAD_K"]):
                 configurazione = dict(CONFIG_TEST)
                 configurazione["BASE_MAD_K"] = valore
                 allarmi = base.rileva(train, val, test, configurazione)
-                metriche = valuta(allarmi, configurazione, root)
+                metriche_run = aggrega_run(
+                    [valuta_run(allarmi, contesto, configurazione)], configurazione
+                )
+                metriche = metriche_per_tipo(
+                    metriche_run, "matrice", configurazione
+                )
+                tier = metriche["recall_tier"]
                 atteso.append(
                     [
                         "BASE_MAD_K",
                         valore,
                         str(metriche["falsi_allarmi_ora"]),
+                        str(metriche["falsi_incidenti_ora"]),
                         str(metriche["recall_episodio"]),
+                        *(str(tier[nome]) if nome in tier else "" for nome in (
+                            "facile",
+                            "media",
+                            "difficile",
+                        )),
                     ]
                 )
             with patch.object(sweep, "disegna_grafico") as disegna:
                 sweep.esegui_sweep(
-                    CONFIG_TEST, train, val, test, root, coppie=((base, "BASE_MAD_K"),)
+                    CONFIG_TEST,
+                    train,
+                    val,
+                    contesto,
+                    root,
+                    coppie=((base, "BASE_MAD_K"),),
                 )
             nome = "sweep_rilevatore_01_base_BASE_MAD_K"
             percorso = root / "results" / f"{nome}.csv"
@@ -423,11 +477,100 @@ class TestSweepParametri(unittest.TestCase):
                 righe = list(csv.reader(handle))
             self.assertEqual(
                 righe[0],
-                ["parametro", "valore", "falsi_allarmi_ora", "recall_episodio"],
+                [
+                    "parametro",
+                    "valore",
+                    "falsi_allarmi_ora",
+                    "falsi_incidenti_ora",
+                    "recall_episodio",
+                    "recall_facile",
+                    "recall_media",
+                    "recall_difficile",
+                ],
             )
             self.assertEqual(righe[1:], atteso)
             disegna.assert_called_once()
-            self.assertEqual(disegna.call_args.args[0], root / "results" / f"{nome}.png")
+            self.assertEqual(disegna.call_args.args[0], root / "results" / f"{nome}.pdf")
+
+    def test_sweep_punto_operativo_ricalibra_e_scrive_tabella(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = dict(CONFIG_TEST)
+            config["SWEEP_MAX_FALSE_INCIDENTS_PER_HOUR"] = "0.5,5"
+            config["CHAR_DISTRIBUTION_VAL_PERCENTILE"] = "99.5"
+            config["CHAR_DISTRIBUTION_SMOOTHING_ALPHA"] = "1e-3"
+            scrivi_contesto(root)
+            train = [evento(i * 5, f"tr-{i}") for i in range(12)]
+            val = [evento(100 + i * 5, f"va-{i}") for i in range(8)]
+            test = [evento(200 + i * 5, f"te-{i}") for i in range(4)]
+            contesto = contesto_test(root, test)
+            cal_context = ContestoRun(
+                run="cal",
+                eventi=val,
+                manifest={},
+                ore=1.0,
+                episodi=[],
+                richieste=[],
+            )
+            with (
+                patch.object(
+                    sweep, "prepara_rilevatore", wraps=sweep.prepara_rilevatore
+                ) as prepara,
+                patch.object(
+                    sweep, "valuta_run", wraps=sweep.valuta_run
+                ) as valuta_spia,
+                patch.object(sweep, "disegna_grafico"),
+            ):
+                sweep.esegui_sweep(
+                    config,
+                    train,
+                    val,
+                    contesto,
+                    root,
+                    coppie=((char_dist, "MAX_FALSE_INCIDENTS_PER_HOUR"),),
+                    cal_context=cal_context,
+                )
+            self.assertEqual(prepara.call_count, 2)
+            contesti_valutati = [
+                call.args[1] for call in valuta_spia.call_args_list
+            ]
+            self.assertTrue(
+                all(c.manifest and c.episodi and c.eventi for c in contesti_valutati)
+            )
+            percorso_csv = (
+                root
+                / "results"
+                / "sweep_rilevatore_02_char_distribution_"
+                "MAX_FALSE_INCIDENTS_PER_HOUR.csv"
+            )
+            with percorso_csv.open(encoding="utf-8", newline="") as handle:
+                righe = list(csv.DictReader(handle))
+            self.assertEqual([riga["valore"] for riga in righe], ["0.5", "5"])
+            self.assertEqual(righe[0]["parametro"], "MAX_FALSE_INCIDENTS_PER_HOUR")
+            testo = (root / "results" / "sweep_punti_operativi.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("| rilevatore | obiettivo falsi incidenti/ora |", testo)
+            self.assertIn("| 02 | 0.5 |", testo)
+            self.assertIn("| 02 | 5 |", testo)
+
+    def test_sweep_punto_operativo_richiede_cal_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = dict(CONFIG_TEST)
+            config["SWEEP_MAX_FALSE_INCIDENTS_PER_HOUR"] = "1"
+            scrivi_contesto(root)
+            eventi = [evento(i * 5, f"e-{i}") for i in range(4)]
+            contesto = contesto_test(root, eventi)
+            with self.assertRaisesRegex(ValueError, "cal_context"):
+                sweep.esegui_sweep(
+                    config,
+                    eventi,
+                    eventi,
+                    contesto,
+                    root,
+                    coppie=((char_dist, "MAX_FALSE_INCIDENTS_PER_HOUR"),),
+                )
 
     @unittest.skipUnless(
         importlib.util.find_spec("matplotlib") is not None,
@@ -435,14 +578,16 @@ class TestSweepParametri(unittest.TestCase):
     )
     def test_disegna_grafico(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = Path(tmp) / "sweep.png"
+            percorso = Path(tmp) / "sweep.pdf"
             righe = [
-                ("BASE_MAD_K", "3", 2.0, 0.5),
-                ("BASE_MAD_K", "4", 1.0, 1.0),
+                sweep.RigaSweep("BASE_MAD_K", "3", 2.0, 1.0, 0.5, 0.5, 0.4, None),
+                sweep.RigaSweep("BASE_MAD_K", "4", 1.0, 0.5, 1.0, 1.0, 1.0, 1.0),
             ]
             sweep.disegna_grafico(percorso, "BASE_MAD_K", righe)
             self.assertTrue(percorso.is_file())
-            self.assertTrue(percorso.read_bytes().startswith(b"\x89PNG"))
+            contenuto = percorso.read_bytes()
+            self.assertTrue(contenuto.startswith(b"%PDF"))
+            self.assertNotIn(b"/Subtype /Image", contenuto)
 
 
 if __name__ == "__main__":

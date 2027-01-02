@@ -14,7 +14,7 @@ sorga `scripts/lib.sh`. `lib.sh` non va eseguito direttamente: se eseguito senza
 - Docker con plugin Compose e supporto `linux/amd64`.
 - Python 3 (usato dagli script per manifest, scadenze e calcoli di tempo).
 - `gh` autenticato (`gh auth login`) solo per `03_pubblica.sh`.
-- `pandoc` con `xelatex` solo per il PDF in `04_rigenera.sh`.
+- `pandoc` con `xelatex` (`texlive-xetex` e `texlive-fonts-recommended`) e `rsvg-convert` (`librsvg2-bin`) per gli SVG, solo per il PDF in `04_rigenera.sh`.
 
 ## Sequenza completa
 

@@ -34,18 +34,19 @@ data/registro_richieste_<run>.csv ──┴─> caricamento.carica_contesto
 | `soglie.py` | Sceglie il punto operativo su `cal` sotto il budget di falsi incidenti/ora e calcola la curva recall–falsi incidenti/ora. |
 | `metriche.py` | Metriche D28 di una run (`valuta_run`), riepilogo per tier/famiglia/categoria, aggregazione su più run (`aggrega_run`). |
 | `intervalli.py` | Intervalli di confidenza esatti: Garwood per tassi Poisson, Clopper-Pearson per proporzioni. |
-| `bootstrap.py` | Bootstrap appaiato a cluster per ciclo degli episodi difficili e verifica dei criteri D28 (`hard`, `easy`, `medium`). |
+| `bootstrap.py` | Bootstrap appaiato a cluster per ciclo degli episodi difficili (stima descrittiva, senza soglie di accettazione). |
 | `compatibilita.py` | Metriche storiche D22 senza prefissi IP, usate da sweep e tabelle; helper di lettura e di spiegabilità. |
 | `esecuzione.py` | Orchestrazione completa della valutazione e entrypoint CLI (`python3 -m src.esperimento.valutazione.esecuzione`). |
-| `tabelle_valutazione.py` | Tabelle di valutazione, precisione, criteri e bootstrap in `results/`. |
-| `tabelle_confronto.py` | Confronti per difficoltà, famiglie, challenge, `gobuster`, figura e didascalie LaTeX. |
+| `tabelle_valutazione.py` | Tabelle di valutazione, precisione e bootstrap in prosa in `results/`. |
+| `tabelle_confronto.py` | Confronti per difficoltà, richiamo alla figura famiglie, challenge, `gobuster`, figura e didascalie LaTeX. |
 | `qualita_run.py` | Controllo qualità della run `test` in `results/qualita_run.md`: copertura episodi, risposte 5xx/timeout, durata e warmup (informativo, non è un gate). |
 | `esempi.py` | Selezione degli allarmi rappresentativi e scrittura di `results/allarmi_esempi.md`. |
-| `grafici.py` | Grafico vettoriale `results/confronto_punti_operativi.pdf` (matplotlib, opzionale). |
+| `grafici.py` | Grafici vettoriali `results/confronto_punti_operativi.pdf` e `results/confronto_famiglie.pdf` (matplotlib). |
+| `grafici_elusione.py` | Grafici radar vettoriali `results/elusione_recall.pdf` e `results/elusione_falsi_incidenti.pdf` (matplotlib). |
 | `spiega.py` | CLI `python3 -m src.esperimento.valutazione.spiega`: spiega un singolo allarme di una run. |
 | `diagnostica_traffico.py` | CLI informativa `python3 -m src.esperimento.valutazione.diagnostica_traffico`: rappresentatività del traffico normale tra `train`/`cal`/`test`. |
-| `elusione.py` | Esperimento offline di rotazione IP e diluizione temporale (`results/elusione.md`). |
-| `sweep_parametri.py` | Sweep di un parametro alla volta su `train`/`cal`/`test`. |
+| `elusione.py` | Esperimento offline di rotazione IP e diluizione temporale, con radar e sintesi in `results/elusione.md`. |
+| `sweep_parametri.py` | Sweep degli iperparametri e del budget di falsi incidenti/ora su `train`/`cal`/`test` con contesti completi e metriche D28 ufficiali (`valuta_run`+`aggrega_run`+`metriche_per_tipo`), CSV, PDF vettoriali e tabella riepilogativa. |
 
 ---
 
@@ -189,18 +190,18 @@ se non ci sono falsi incidenti). Il livello di confidenza è `BOOTSTRAP_ALPHA`
 ### Intervalli (`intervalli.py`)
 
 - `intervallo_poisson(eventi, ore, alpha)`: IC esatto di **Garwood** per un tasso
-  di eventi su ore esposte.
-- `intervallo_binomiale(successi, totali, alpha)`: IC esatto di **Clopper-Pearson**.
-- Nessuna dipendenza esterna: la CDF gamma/chi-quadro è implementata in Python e
-  invertita con bisezione deterministica (`_radice_decrescente`), così l'esito non
-  dipende da librerie o versioni.
+  di eventi su ore esposte, con `scipy.stats.chi2.ppf`.
+- `intervallo_binomiale(successi, totali, alpha)`: IC esatto di **Clopper-Pearson**,
+  con `scipy.stats.beta.ppf`.
+- Le CDF e i quantili vengono da `scipy`, fissato in `requirements.txt`: niente
+  bisezione o funzioni speciali reimplementate a mano.
 
 Gli intervalli esatti sono preferiti alle approssimazioni normali perché con pochi
 eventi (o zero) l'approssimazione normale darebbe limiti invalidi o troppo stretti.
 
 ---
 
-## 6. Bootstrap appaiato e criteri D28 (`bootstrap.py`)
+## 6. Bootstrap appaiato (`bootstrap.py`)
 
 ### Bootstrap
 
@@ -217,20 +218,11 @@ delta ≤ 0, arrotondata a 4 decimali e mostrata come `<0.0001` se sotto la
 precisione di visualizzazione). Servono almeno 2 cluster, altrimenti errore
 esplicito.
 
-### Criteri di accettazione
+### Bootstrap descrittivo
 
-`verifica_criteri(metriche, bootstrap_hard, config)` restituisce tre criteri,
-tutti necessari, con esito binario:
-
-| Criterio | Confronto | Soglia |
-| --- | --- | --- |
-| `hard` | recall `03_hybrid` su episodi difficili − migliore tra `01_base`, `02_char_distribution`, `04_isolation_forest` | `≥ MARGINE_HARD_MIN` (default 0.15) |
-| `easy` | recall `03_hybrid` su episodi facili − migliore tra `01_base`, `02_char_distribution`, `04_isolation_forest` sugli stessi | `≥ -DEGRADO_MAX` (default −0.05) |
-| `medium` | recall `03_hybrid` su episodi medi − migliore tra `01_base`, `02_char_distribution`, `04_isolation_forest` sugli stessi | `≥ -DEGRADO_MAX` (default −0.05) |
-
-Per `hard` il criterio include anche il risultato del bootstrap appaiato. I nomi
-dei criteri e le soglie sono fissati prima di guardare `test`: nessuna soglia
-viene scelta a posteriori.
+Il bootstrap non applica soglie di accettazione: la tabella riporta delta e
+intervallo come stime descrittive del confronto tra `03_hybrid` e il migliore tra
+`01_base`, `02_char_distribution` e `04_isolation_forest`.
 
 ---
 
@@ -249,13 +241,13 @@ viene scelta a posteriori.
      soglie congelati (`punteggi_test` / `allarmi_per_contesti`);
    - si calcolano le metriche D28 (`valuta_run`, `metriche_per_tipo`) per test,
      gobuster e challenge.
-3. Si calcola il bootstrap appaiato sugli episodi difficili e si verificano i
-   criteri D28.
+3. Si calcola il bootstrap appaiato sugli episodi difficili come stima
+   descrittiva, senza verifiche di accettazione.
 4. `scrivi_tabelle_valutazione` scrive le tabelle principali; poi
-   `scrivi_criteri_accettazione`, `scrivi_bootstrap_appaiato`,
-   `scrivi_tabelle_confronto`, `genera_esempi_allarmi`.
+   `scrivi_bootstrap_appaiato`, `scrivi_tabelle_confronto`,
+   `genera_esempi_allarmi`.
 5. `main()` invoca anche `disegna_confronto_punti_operativi` (se matplotlib è
-   disponibile) e stampa i criteri e `tabella_valutazione`.
+   disponibile) e stampa il bootstrap e `tabella_valutazione`.
 
 I rilevatori senza `punteggi` (ossia `01_base`) non producono candidati di
 calibrazione: la loro voce di curva è gestita da `_voce_curva_senza_candidati`.
@@ -275,7 +267,13 @@ Il modulo mantiene le metriche storiche D22 senza i vecchi prefissi IP:
 - `spiegabilita(nome_modulo)` restituisce `(spiegabile, motivo)` da
   `_SPIEGABILITA` in `dati.py`.
 - `valuta(...)` è l'helper che `sweep_parametri.py` usa per ottenere in un colpo
-  solo metriche e dettagli su una run.
+  solo metriche e dettagli su una run, inclusi falsi incidenti/ora e recall per
+  difficoltà (`dettagli=True`).
+
+Lo sweep raccoglie una riga per valore con `falsi_allarmi_ora`,
+`falsi_incidenti_ora`, `recall_episodio` e recall per difficoltà; per il budget
+`MAX_FALSE_INCIDENTS_PER_HOUR` ricalibra il punto operativo su `cal` a ogni valore
+e scrive anche `results/sweep_punti_operativi.md`.
 
 Queste funzioni esistono per continuità con le tabelle storiche e per lo sweep;
 la metrica ufficiale resta quella a incidenti di `metriche.py`.
@@ -290,16 +288,15 @@ la metrica ufficiale resta quella a incidenti di `metriche.py`.
 | --- | --- |
 | `tabella_valutazione.md` | Tabella principale per rilevatore (nome esplicito): soglie adottate, ore esposte (h), falsi incidenti/ora con IC e conteggio falsi/totale incidenti, tasso in calibrazione, recall episodi con mancati/totale e IC, ritardo medio/mediano/p95 in secondi (`n.d.` senza episodi rilevati) e nota unica di metodo. |
 | `tabella_precisione.md` | Precisione sugli incidenti (con IC e veri/totale), precisione sugli allarmi (veri/allarmi), falsi allarmi/1000 richieste normali (falsi/normali), falsi allarmi/ora con IC e conteggio, con nota di metodo. |
-| `criteri_accettazione.md` | Esito dei criteri `hard`, `easy`, `medium`. |
-| `bootstrap_appaiato.md` | Delta osservato, intervallo bootstrap e p-value per il confronto difficile. |
+| `bootstrap_appaiato.md` | Delta osservato e intervallo bootstrap per il confronto difficile (stima descrittiva). |
 | `confronto_difficolta.md` | Confronto per difficoltà degli episodi, con nota su quota di recall e unità dei falsi allarmi/ora. |
-| `confronto_famiglie.md` | Recall per famiglia di attacco, con nota sulla quota di episodi rilevati. |
+| `confronto_famiglie.md` | Richiamo alla figura vettoriale `confronto_famiglie.pdf` con il recall per famiglia di attacco. |
 | `confronto_challenge.md` | Esiti sulle challenge, con nota su IC esatto e conteggi rilevati/totale. |
 | `confronto_gobuster.md` | Riepilogo episodi gobuster, con note su IC, conteggi, unità e `n.d.` quando il ritardo non è applicabile. |
 | `confronto_figura.md` | Didascalia e riferimento alla figura vettoriale. |
 | `confronto_punti_operativi.pdf` | Grafico delle prestazioni al punto operativo per difficoltà (matplotlib). |
 | `qualita_run.md` | Copertura di episodi attesi/eseguiti/mancanti per matrice, challenge e gobuster, risposte 5xx/timeout, durata e finestra warmup; non modifica i dati e non è un gate. |
-| `allarmi_esempi.md` | Esempi spiegati: criteri di selezione deterministici e distinzione tra verità di riferimento (solo per selezione/visualizzazione) e spiegatori/rilevatori che non leggono i registri; un allarme per tipo, fino a due falsi allarmi, tipi senza allarmi. |
+| `allarmi_esempi.md` | Esempi spiegati: criteri di selezione deterministici e distinzione tra verità di riferimento (solo per selezione/visualizzazione) e spiegatori/rilevatori che non leggono i registri; un allarme per tipo (fino a dieci tipi in ordine alfabetico) e tre falsi allarmi. |
 
 I nomi e i percorsi dei file sono quelli scritti da `tabelle_valutazione.py`,
 `tabelle_confronto.py`, `qualita_run.py`, `esempi.py`, `grafici.py` ed
@@ -307,7 +304,7 @@ I nomi e i percorsi dei file sono quelli scritti da `tabelle_valutazione.py`,
 
 ### Formattazione
 
-Tabelle, criteri ed esempi usano `src/esperimento/formattazione.py`:
+Tabelle ed esempi usano `src/esperimento/formattazione.py`:
 
 - metriche, tassi, punteggi e soglie: 2 decimali (`formatta_metrica`);
 - p-value, probabilità e parametri di smoothing: 4 decimali con `<0.0001` sotto la
@@ -317,7 +314,8 @@ Tabelle, criteri ed esempi usano `src/esperimento/formattazione.py`:
 
 ### Grafici (`grafici.py`)
 
-`disegna_confronto_punti_operativi(risultati, config, base)` disegna per i quattro
+`disegna_confronto_famiglie(risultati, config, base)` disegna il recall per famiglia
+di attacco e salva `results/confronto_famiglie.pdf`; `disegna_confronto_punti_operativi(risultati, config, base)` disegna per i quattro
 rilevatori della matrice le serie di recall per difficoltà e salva
 `results/confronto_punti_operativi.pdf`. Se `matplotlib` non è installato, la
 chiamata viene saltata da `esecuzione.main()` con un messaggio, mentre la
@@ -327,9 +325,9 @@ didascalia di `confronto_figura.md` viene comunque scritta.
 
 `genera_esempi_allarmi(risultati, test_contexts, cfg, base)` raccoglie gli allarmi
 di test e seleziona gli esempi con `seleziona_esempi`:
-- un allarme per ogni tipo di attacco presente;
-- i primi due falsi allarmi (`N_FALSI_ESEMPI = 2`);
-- i tipi di attacco senza alcun allarme (dichiarati esplicitamente).
+- un allarme per ogni tipo di attacco presente, fino a dieci tipi in ordine
+  alfabetico (`N_ESEMPI_ATTACCO = 10`);
+- i primi tre falsi allarmi (`N_FALSI_ESEMPI = 3`) in ordine deterministico.
 
 Ogni esempio riporta timestamp, IP, richiesta, feature che hanno contribuito,
 confronto col riferimento normale e frase in italiano. Il file è scritto in
@@ -372,7 +370,7 @@ Entrypoint: `python3 -m src.esperimento.valutazione.diagnostica_traffico`.
 ## 12. Comandi e test
 
 ```bash
-# Valutazione completa D28 (scrive tabelle, esempi, criteri; grafico se matplotlib)
+# Valutazione completa D28 (scrive tabelle, esempi e bootstrap; grafico se matplotlib)
 python3 -m src.esperimento.valutazione.esecuzione
 
 # Spiega un singolo allarme di una run
@@ -382,16 +380,16 @@ python3 -m src.esperimento.valutazione.spiega --run test --rilevatore 03_hybrid 
 # Diagnostica informativa del traffico normale (Markdown su stdout)
 python3 -m src.esperimento.valutazione.diagnostica_traffico
 
-# Solo la verifica dei criteri e bootstrap tramite API
+# Solo bootstrap tramite API
 python3 -c "from src.esperimento.valutazione.esecuzione import esegui_valutazione; \
-from pathlib import Path; r=esegui_valutazione(root=Path('.')); print(r['criteri'])"
+from pathlib import Path; r=esegui_valutazione(root=Path('.')); print(r['bootstrap'])"
 ```
 
 Prerequisiti: log, manifest e registri delle run configurate in
 `config/config.env` (`RUNS_TRAIN`, `RUNS_CAL`, `RUNS_TEST`), più `matplotlib` solo
 per il PDF. I test del package sono in `tests/test_fase6_valutazione.py`,
 `tests/test_spiega.py`, `tests/test_grafici.py` e coprono matching, incidenti,
-punto operativo, intervalli, bootstrap, criteri, tabelle e spiegazione.
+punto operativo, intervalli, bootstrap, tabelle e spiegazione.
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py'

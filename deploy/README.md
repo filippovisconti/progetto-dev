@@ -34,8 +34,8 @@ con l'indice multi-arch.
 - `ARG PYTHON_SLIM_IMAGE` e `FROM --platform=linux/amd64`: l'immagine base
   arriva da `config/config.env` tramite build-arg passato da `00_prepara.sh`,
   senza digest cablati nel file.
-- Installa `git`, `lmodern`, `pandoc`, `tini`, `texlive-xetex`,
-  `texlive-lang-italian`.
+- Installa `git`, `librsvg2-bin`, `lmodern`, `pandoc`, `tini`,
+  `texlive-fonts-recommended`, `texlive-xetex`, `texlive-lang-italian`.
 - Crea l'utente non root `lab`, lavora in `/progetto`, prepara `data/` e
   `results/` di proprietà di `lab` (le directory sono escluse dal contesto ma
   servono scrivibili), installa `requirements.txt` e copia il repository.
@@ -81,8 +81,9 @@ docker build --platform linux/amd64 \
   `docker build --platform linux/amd64 -t progetto .`; il `FROM
   --platform=linux/amd64` fissa la piattaforma anche senza `--platform`.
 - Base `python:3.13-slim` con digest fissato nel file (eccezione ammessa D19),
-  poi installa `git`, `lmodern`, `pandoc`, `tini`, `util-linux`,
-  `texlive-xetex`, `texlive-lang-italian`.
+  poi installa `git`, `librsvg2-bin`, `lmodern`, `pandoc`, `tini`,
+  `util-linux`, `texlive-fonts-recommended`, `texlive-xetex`,
+  `texlive-lang-italian`.
 - Espone `/progetto/results` come `VOLUME` e all'avvio: clona il repository
   indicato da `REPO_URL` al tag `DELIVERY_TAG` in una directory temporanea,
   copia il codice in `/progetto` (senza toccare il mount di `results`),

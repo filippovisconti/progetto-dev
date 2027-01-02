@@ -106,8 +106,10 @@ def _tabella_latex(
         ),
         r"\midrule",
     ]
-    for riga in righe:
+    for indice, riga in enumerate(righe):
         uscita.append(" & ".join(_cella_latex(cella) for cella in riga) + r" \\")
+        if indice < len(righe) - 1:
+            uscita.append(r"\midrule")
     uscita.extend(
         [r"\bottomrule", r"\end{tabulary}", r"\par\smallskip", "```"]
     )

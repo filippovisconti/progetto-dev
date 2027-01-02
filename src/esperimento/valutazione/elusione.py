@@ -24,7 +24,6 @@ from typing import Any
 from src.esperimento.dataset import lista_run, load_config, parse_utc
 from src.esperimento.formattazione import (
     METRIC_DECIMAL_PLACES,
-    _tabella_latex,
     formatta_metrica,
 )
 from src.esperimento.rilevatori.comuni import Allarme, filtra_candidati
@@ -40,6 +39,11 @@ from src.esperimento.valutazione.esecuzione import (
     prepara_train_cal,
     punteggi_test,
     soglie_punto,
+)
+from src.esperimento.valutazione.grafici_elusione import (
+    NOME_FILE_RADAR_FALSI,
+    NOME_FILE_RADAR_RECALL,
+    disegna_radar_elusione,
 )
 from src.esperimento.valutazione.metriche import (
     aggrega_run,
@@ -297,117 +301,42 @@ def _formatta_report(
         ),
         "",
     ]
-    metriche = {
-        (
-            str(riga["scenario"]),
-            str(riga["rilevatore"]),
-            str(riga["componente"]),
-        ): riga["metriche"]
-        for riga in righe
-    }
-    identificativi = list(
-        dict.fromkeys(
-            (str(riga["rilevatore"]), str(riga["componente"])) for riga in righe
-        )
-    )
-
-    def metriche_riga(
-        scenario: str, rilevatore: str, componente: str
-    ) -> dict[str, Any]:
-        try:
-            return metriche[(scenario, rilevatore, componente)]
-        except KeyError as errore:
-            raise ValueError(
-                f"elusione: riga mancante {scenario}/{rilevatore}/{componente}"
-            ) from errore
-
-    def cella_recall(valori: dict[str, Any]) -> str:
-        return (
-            f"{formatta_metrica(float(valori['recall_episodio']))} "
-            f"({int(valori['episodi_rilevati'])}/{int(valori['episodi_totali'])})"
-        )
-
-    righe_recall: list[list[str]] = []
-    righe_falsi: list[list[str]] = []
-    for rilevatore, componente in identificativi:
-        base = metriche_riga("originale", rilevatore, componente)
-        rotazione = metriche_riga("rotazione_ip", rilevatore, componente)
-        diluizione = metriche_riga("diluizione_temporale", rilevatore, componente)
-        righe_recall.append(
-            [
-                rilevatore,
-                componente,
-                cella_recall(base),
-                cella_recall(rotazione),
-                _formatta_delta(
-                    float(rotazione["recall_episodio"])
-                    - float(base["recall_episodio"])
-                ),
-                cella_recall(diluizione),
-                _formatta_delta(
-                    float(diluizione["recall_episodio"])
-                    - float(base["recall_episodio"])
-                ),
-            ]
-        )
-        righe_falsi.append(
-            [
-                rilevatore,
-                componente,
-                formatta_metrica(float(base["falsi_incidenti_ora"])),
-                formatta_metrica(float(rotazione["falsi_incidenti_ora"])),
-                _formatta_delta(
-                    float(rotazione["falsi_incidenti_ora"])
-                    - float(base["falsi_incidenti_ora"])
-                ),
-                formatta_metrica(float(diluizione["falsi_incidenti_ora"])),
-                _formatta_delta(
-                    float(diluizione["falsi_incidenti_ora"])
-                    - float(base["falsi_incidenti_ora"])
-                ),
-            ]
-        )
-
     linee.extend(
         [
             (
-                "Per entrambe le tabelle Δ = scenario − originale: un Δ negativo "
-                "del recall indica peggioramento, un Δ positivo dei falsi "
-                "incidenti/ora indica peggioramento; le variazioni sono assolute."
+                "I due grafici radar mostrano i rilevatori e i componenti di "
+                "`03_hybrid` nei tre scenari: ogni asse corrisponde a un "
+                "rilevatore o componente, ogni poligono a uno scenario, e per i "
+                "falsi incidenti/ora ogni asse è normalizzato al proprio massimo "
+                "con il valore originale tra parentesi."
             ),
             "",
+            "```{=latex}",
+            r"\begin{figure}[H]",
+            r"\centering",
+            r"\begin{minipage}[t]{0.49\linewidth}",
+            r"\centering",
+            (
+                r"\includegraphics[width=\linewidth]"
+                f"{{results/{NOME_FILE_RADAR_RECALL}}}"
+            ),
+            r"\caption{Recall per rilevatore e componente nei tre scenari.}",
+            r"\end{minipage}\hfill",
+            r"\begin{minipage}[t]{0.49\linewidth}",
+            r"\centering",
+            (
+                r"\includegraphics[width=\linewidth]"
+                f"{{results/{NOME_FILE_RADAR_FALSI}}}"
+            ),
+            (
+                r"\caption{Falsi incidenti/ora per rilevatore e componente, "
+                r"normalizzati per asse.}"
+            ),
+            r"\end{minipage}",
+            r"\end{figure}",
+            "```",
+            "",
         ]
-    )
-    intestazioni = [
-        "rilevatore",
-        "componente",
-        "originale",
-        "rotazione IP",
-        "Δ rotazione",
-        "diluizione",
-        "Δ diluizione",
-    ]
-    linee.extend(
-        _tabella_latex(
-            intestazioni,
-            righe_recall,
-            (
-                "Recall per rilevatore e componente: originale, rotazione degli IP "
-                "e diluizione temporale, con variazione assoluta."
-            ),
-            colonne="@{}LLLLLLL@{}",
-        )
-    )
-    linee.extend(
-        _tabella_latex(
-            intestazioni,
-            righe_falsi,
-            (
-                "Falsi incidenti/ora per rilevatore e componente: originale, "
-                "rotazione degli IP e diluizione temporale, con variazione assoluta."
-            ),
-            colonne="@{}LLLLLLL@{}",
-        )
     )
     linee.extend(
         [
@@ -420,7 +349,12 @@ def _formatta_report(
                 "dall'IP né dal timestamp, quindi rotazione degli IP e diluizione "
                 "temporale non lo aggirano. L'elusione del payload richiederebbe "
                 "offuscamento o l'uso di parametri noti, fuori dallo scope di "
-                "questo esperimento."
+                "questo esperimento. L'aumento della progressione in entrambe le "
+                "trasformazioni dipende dal fatto che la rotazione assegna agli "
+                "attacchi indirizzi sintetici esterni al pool di Locust, privi del "
+                "traffico normale che interrompe la sequenza di richieste a percorsi "
+                "non interni, mentre la diluizione temporale allunga la durata di "
+                "quella sequenza dentro la sessione."
             ),
             "",
         ]
@@ -429,7 +363,7 @@ def _formatta_report(
 
 
 def _sintesi_elusione(righe: list[dict[str, Any]]) -> str:
-    """Riassume dai numeri delle righe l'effetto di rotazione e diluizione."""
+    """Riassume a parole l'effetto di rotazione e diluizione, senza valori."""
     def recall(scenario: str, rilevatore: str, componente: str) -> float:
         for riga in righe:
             if (
@@ -450,54 +384,75 @@ def _sintesi_elusione(righe: list[dict[str, Any]]) -> str:
                 return float(riga["metriche"]["falsi_incidenti_ora"])
         raise ValueError(f"elusione: riga complessiva mancante {scenario}/{rilevatore}")
 
-    componenti = ("payload", "rate", "progressione", "enumerazione")
-    base03 = recall("originale", "03_hybrid", "-")
-    rot03 = recall("rotazione_ip", "03_hybrid", "-")
-    dil03 = recall("diluizione_temporale", "03_hybrid", "-")
-
-    def descrivi_rilevatore(nome: str, componente: str) -> str:
-        valori = [
-            recall(scenario, nome, componente)
+    def valori_recall(rilevatore: str, componente: str) -> list[float]:
+        return [
+            recall(scenario, rilevatore, componente)
             for scenario in ("originale", "rotazione_ip", "diluizione_temporale")
         ]
-        # Controllo esplicito: se i tre scenari coincidono si dichiara
-        # l'invarianza, altrimenti il report riporta i valori reali.
-        if valori[0] == valori[1] == valori[2]:
-            return f"{nome} mantiene un recall di {valori[0]:.2f} in tutti gli scenari"
+
+    def direzione(variazione: float) -> str:
+        # Sotto la precisione di lettura del report (due decimali) il cambio
+        # viene presentato come stabile, senza riportare cifre.
+        if abs(variazione) < 0.02:
+            return "stabile"
+        return "aumenta" if variazione > 0 else "diminuisce"
+
+    def andamento(soggetto: str, valori: list[float]) -> str:
+        rotazione = direzione(valori[1] - valori[0])
+        diluizione = direzione(valori[2] - valori[0])
+        if rotazione == diluizione == "stabile":
+            return f"{soggetto} resta stabile in tutti gli scenari"
+        if rotazione == diluizione:
+            return f"{soggetto} {rotazione} in entrambe le trasformazioni"
+        if rotazione == "stabile":
+            return (
+                f"{soggetto} resta stabile con la rotazione degli IP e "
+                f"{diluizione} con la diluizione temporale"
+            )
+        if diluizione == "stabile":
+            return (
+                f"{soggetto} {rotazione} con la rotazione degli IP e "
+                "resta stabile con la diluizione temporale"
+            )
         return (
-            f"{nome} passa da {valori[0]:.2f} (originale) a "
-            f"{valori[1]:.2f} (rotazione IP) e {valori[2]:.2f} (diluizione)"
+            f"{soggetto} {rotazione} con la rotazione degli IP e "
+            f"{diluizione} con la diluizione temporale"
         )
 
-    frase_01 = descrivi_rilevatore("01_base", "-")
-    frase_02 = descrivi_rilevatore("02_char_distribution", "payload")
-    frase_04 = descrivi_rilevatore("04_isolation_forest", "-")
-    parti = [
-        (
-            f"Rispetto alla condizione di originale, il recall complessivo di "
-            f"03_hybrid passa da {base03:.2f} a {rot03:.2f} con rotazione degli IP "
-            f"e a {dil03:.2f} con diluizione temporale; i falsi incidenti/ora "
-            f"passano da {falsi_ora('originale', '03_hybrid'):.2f} a "
-            f"{falsi_ora('rotazione_ip', '03_hybrid'):.2f} e "
-            f"{falsi_ora('diluizione_temporale', '03_hybrid'):.2f}."
-        ),
-        (
-            "I componenti di 03_hybrid ottengono i seguenti recall (originale, "
-            "rotazione IP, diluizione temporale): "
-            + "; ".join(
-                f"{comp} {recall('originale', '03_hybrid', comp):.2f}, "
-                f"{recall('rotazione_ip', '03_hybrid', comp):.2f}, "
-                f"{recall('diluizione_temporale', '03_hybrid', comp):.2f}"
-                for comp in componenti
-            )
-            + "."
-        ),
-        (
-            f"{frase_01}; {frase_02}; {frase_04}. Il componente payload opera "
-            "per richiesta e non dipende da IP né da tempo."
-        ),
+    valori_03 = valori_recall("03_hybrid", "-")
+    valori_falsi = [
+        falsi_ora(scenario, "03_hybrid")
+        for scenario in ("originale", "rotazione_ip", "diluizione_temporale")
     ]
-    return "\n\n".join(parti)
+    frase_complessiva = (
+        f"{andamento('Il recall complessivo di `03_hybrid`', valori_03)}. "
+        f"{andamento('Il tasso di falsi incidenti/ora di `03_hybrid`', valori_falsi)}."
+    )
+    componenti = (
+        ("payload", "payload"),
+        ("rate", "rate"),
+        ("progressione", "progressione"),
+        ("enumerazione", "enumerazione"),
+    )
+    frasi_componenti = "; ".join(
+        andamento(
+            f"`{nome}`",
+            valori_recall("03_hybrid", componente),
+        )
+        for nome, componente in componenti
+    )
+    frase_componenti = f"Tra i componenti di `03_hybrid`, {frasi_componenti}."
+    singoli = (
+        ("01_base", "-"),
+        ("02_char_distribution", "payload"),
+        ("04_isolation_forest", "-"),
+    )
+    frasi_singoli = "; ".join(
+        andamento(f"`{nome}`", valori_recall(nome, componente))
+        for nome, componente in singoli
+    )
+    frase_singoli = f"Tra i rilevatori singoli, {frasi_singoli}."
+    return "\n\n".join([frase_complessiva, frase_componenti, frase_singoli])
 
 
 def esegui_elusione(
@@ -521,9 +476,15 @@ def esegui_elusione(
     report = _formatta_report(righe, test_runs)
     results_dir = base / cfg["RESULTS_DIR"]
     results_dir.mkdir(parents=True, exist_ok=True)
+    radar = disegna_radar_elusione(righe, results_dir)
     percorso = results_dir / "elusione.md"
     percorso.write_text(report, encoding="utf-8")
-    return {"report": str(percorso), "righe": righe}
+    return {
+        "report": str(percorso),
+        "righe": righe,
+        "radar_recall": str(radar[0]),
+        "radar_falsi": str(radar[1]),
+    }
 
 
 def main() -> int:

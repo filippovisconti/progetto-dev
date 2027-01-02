@@ -25,15 +25,6 @@ def _formatta_soglie(punto: dict[str, Any]) -> str:
     return formatta_metrica(float(punto["soglia"]))
 
 
-def _leggi_falsi_incidenti(metriche: dict[str, Any]) -> str:
-    """Affianca al tasso la lettura umana: un falso incidente ogni N minuti."""
-    valore = formatta_metrica(float(metriche["falsi_incidenti_ora"]))
-    minuti = metriche["minuti_per_falso_incidente"]
-    if minuti is None:
-        return f"{valore} (nessuno)"
-    return f"{valore} (1 ogni {float(minuti):.1f} min)"
-
-
 def _livello_ic(config: dict[str, str]) -> str:
     """Livello percentuale dell'IC, derivato da BOOTSTRAP_ALPHA."""
     return f"{100.0 * (1.0 - float(config['BOOTSTRAP_ALPHA'])):.0f}%"
@@ -47,13 +38,14 @@ def _formatta_ic(inf: Any, sup: Any) -> str:
 
 
 def _cella_falsi_incidenti(metriche: dict[str, Any]) -> str:
-    """Tasso, IC, lettura umana e conteggio assoluto dei falsi incidenti."""
+    """Tasso, IC e conteggio assoluto dei falsi incidenti."""
     ic = _formatta_ic(
         metriche.get("falsi_incidenti_ora_ic_inf"),
         metriche.get("falsi_incidenti_ora_ic_sup"),
     )
     conteggio = f"{metriche['incidenti_falsi']}/{metriche['incidenti']}"
-    return f"{_leggi_falsi_incidenti(metriche)} {ic} ({conteggio} incidenti)"
+    valore = formatta_metrica(float(metriche["falsi_incidenti_ora"]))
+    return f"{valore} {ic} ({conteggio} incidenti)"
 
 
 def _cella_recall(metriche: dict[str, Any]) -> str:
@@ -232,33 +224,22 @@ def _righe_discussione(risultati: dict[str, Any]) -> list[str]:
     return righe
 
 
-def _righe_criteri(criteri: dict[str, Any]) -> list[str]:
-    righe = ["| criterio | valore | soglia | esito |", "| --- | --- | --- | --- |"]
-    for nome in ("hard", "easy", "medium"):
-        voce = criteri[nome]
-        righe.append(
-            f"| {nome} | {formatta_metrica(float(voce['delta']))} | "
-            f"{formatta_metrica(float(voce['soglia']))} | "
-            f"{formatta_metrica(bool(voce['esito']))} |"
-        )
-    return righe
-
-
 def _righe_bootstrap(bootstrap: dict[str, Any]) -> list[str]:
-    righe = [
-        "| modalità | delta | IC inf | IC sup | p-value | episodi | cluster (n) |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for modalita in ("hard",):
-        voce = bootstrap[modalita]
-        righe.append(
-            f"| {modalita} | {formatta_metrica(float(voce['delta']))} | "
-            f"{formatta_metrica(float(voce['ic_inf']))} | "
-            f"{formatta_metrica(float(voce['ic_sup']))} | "
-            f"{formatta_probabilita(float(voce['p_value']))} | {voce['n_episodi']} | "
-            f"{voce.get('cluster', '—')} ({voce.get('n_cluster', '—')}) |"
+    """Frase discorsiva con delta, intervallo e dimensione del confronto."""
+    voce = bootstrap["hard"]
+    delta = formatta_metrica(float(voce["delta"]))
+    ic_inf = formatta_metrica(float(voce["ic_inf"]))
+    ic_sup = formatta_metrica(float(voce["ic_sup"]))
+    cluster = voce.get("cluster", "—")
+    n_cluster = voce.get("n_cluster", "—")
+    return [
+        (
+            "Negli episodi difficili il bootstrap appaiato per ciclo stima una "
+            f"differenza di recall di {delta}, con intervallo centrale al 95% "
+            f"tra {ic_inf} e {ic_sup}, su {voce['n_episodi']} episodi "
+            f"raggruppati in {n_cluster} cluster di tipo {cluster}."
         )
-    return righe
+    ]
 
 
 def scrivi_tabelle_valutazione(
@@ -273,7 +254,6 @@ def scrivi_tabelle_valutazione(
     intestazioni_rilevamento = [
         "rilevatore",
         "soglie adottate",
-        "ore esposte (h)",
         f"falsi incidenti/ora [IC {livello}]",
         "falsi incidenti/ora in calibrazione",
         f"recall episodi (mancati/totale) [IC {livello}]",
@@ -291,25 +271,14 @@ def scrivi_tabelle_valutazione(
     for nome, _modulo, _ in RILEVATORI_MATRICE:
         metriche = risultati["metriche_test"][nome]
         punto = risultati["rilevatori"][nome]["punto_operativo"]
-        tipo_visualizzato = (
-            "calibrato su calibrazione"
-            if punto["tipo"] == "calibrato_su_cal"
-            else punto["tipo"]
-        )
         if "soglie" in punto:
-            descrizione = f"{tipo_visualizzato} `soglie=({_formatta_soglie(punto)})`"
+            descrizione = f"`{_formatta_soglie(punto)}`"
         else:
-            descrizione = f"{tipo_visualizzato} `soglia={_formatta_soglie(punto)}`"
-        if punto["tipo"] == "regola_fissa":
-            descrizione = (
-                f"regola fissa `soglia={formatta_metrica(float(punto['soglia']))}`"
-                f" ({punto['motivo']})"
-            )
+            descrizione = f"`soglia={_formatta_soglie(punto)}`"
         righe_rilevamento.append(
             [
-                nome,
+                nome.split("_", 1)[0],
                 descrizione,
-                formatta_metrica(float(metriche["ore"])),
                 _cella_falsi_incidenti(metriche),
                 formatta_metrica(float(punto["falsi_incidenti_ora_cal"])),
                 _cella_recall(metriche),
@@ -332,7 +301,7 @@ def scrivi_tabelle_valutazione(
         )
         righe_precisione.append(
             [
-                nome,
+                nome.split("_", 1)[0],
                 (
                     f"{formatta_metrica(float(metriche['precision_incidenti']))} "
                     f"{ic_precision_incidenti} "
@@ -350,27 +319,20 @@ def scrivi_tabelle_valutazione(
             ]
         )
     righe_uscita: list[str] = []
-    colonne_rilevamento = (
-        r"@{}l>{\raggedright\arraybackslash}p{0.28\linewidth}"
-        + "L" * (len(intestazioni_rilevamento) - 2)
-        + "@{}"
-    )
     righe_uscita.extend(
         _tabella_latex(
             intestazioni_rilevamento,
             righe_rilevamento,
             "Rilevamento degli attacchi con le soglie adottate.",
-            colonne_rilevamento,
         )
     )
     nota_metodo = (
         "«—» = valore non definito; «n.d.» = non applicabile (nessun episodio "
         "rilevato, quindi il ritardo non è definito). Falsi incidenti/ora: falsi "
-        f"incidenti per ora di traffico normale, IC {livello} esatto (Poisson) tra "
+        f"incidenti per ora di traffico normale, IC {livello} esatto tra "
         "parentesi quadre e tra parentesi tonde falsi/totale incidenti; la colonna "
-        "«in calibrazione» riporta lo stesso tasso misurato sul set di calibrazione "
-        "(«1 ogni N min» = tempo medio tra falsi incidenti). "
-        "Recall episodi: micro-media sugli episodi (quota 0–1), IC Clopper-Pearson "
+        "«in calibrazione» riporta lo stesso tasso misurato sul set di calibrazione. "
+        "Recall episodi: micro-media sugli episodi (quota 0–1), IC esatto "
         "e tra parentesi episodi mancati/totale. Ritardo in secondi sui soli episodi "
         "rilevati. Per 03_hybrid le soglie sono per componente: payload = punteggio "
         "di 02_char_distribution, progressione = secondi in ingresso, rate = "
@@ -395,7 +357,7 @@ def scrivi_tabelle_valutazione(
     )
     nota_precisione = (
         f"Precisione sugli incidenti = incidenti veri/totale incidenti, con IC "
-        f"{livello} esatto (Clopper-Pearson); precisione sugli allarmi = allarmi "
+        f"{livello} esatto; precisione sugli allarmi = allarmi "
         "associati a un incidente vero/totale allarmi. Tra parentesi i conteggi "
         "assoluti. «—» = valore non definito (denominatore nullo)."
     )
@@ -406,31 +368,6 @@ def scrivi_tabelle_valutazione(
     return percorso, percorso_precisione
 
 
-def scrivi_criteri_accettazione(
-    risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
-) -> Path:
-    """Scrive `results/criteri_accettazione.md`."""
-    base = _base(root)
-    cartella = base / config["RESULTS_DIR"]
-    cartella.mkdir(parents=True, exist_ok=True)
-    percorso = cartella / "criteri_accettazione.md"
-    righe: list[str] = ["```{=latex}", r"\smallskip", "```", ""]
-    righe.extend(_righe_criteri(risultati["criteri"]))
-    righe.extend(
-        [
-            "",
-            "Table: Criteri di accettazione e relativo esito.",
-            "",
-            "```{=latex}",
-            r"\smallskip",
-            "```",
-            "",
-        ]
-    )
-    percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
-    return percorso
-
-
 def scrivi_bootstrap_appaiato(
     risultati: dict[str, Any], config: dict[str, str], root: Path | None = None
 ) -> Path:
@@ -439,31 +376,23 @@ def scrivi_bootstrap_appaiato(
     cartella = base / config["RESULTS_DIR"]
     cartella.mkdir(parents=True, exist_ok=True)
     percorso = cartella / "bootstrap_appaiato.md"
-    righe: list[str] = ["```{=latex}", r"\smallskip", "```", ""]
-    righe.extend(_righe_bootstrap(risultati["bootstrap"]))
+    righe = list(_righe_bootstrap(risultati["bootstrap"]))
     righe.extend(
         [
             "",
-            "Table: Verifica con bootstrap appaiato a cluster per ciclo della matrice.",
-            "",
-            "```{=latex}",
-            r"\smallskip",
-            "```",
-            "",
+            (
+                "Le impostazioni del ricampionamento sono "
+                f"seed `bootstrap={config['SEED_BOOTSTRAP']}`, "
+                f"`resample={config['BOOTSTRAP_RESAMPLES']}` e "
+                f"`alpha={formatta_probabilita(float(config['BOOTSTRAP_ALPHA']))}`."
+            ),
         ]
-    )
-    righe.append(
-        f"Seed `bootstrap={config['SEED_BOOTSTRAP']}`, "
-        f"`resample={config['BOOTSTRAP_RESAMPLES']}`, "
-        f"`alpha={formatta_probabilita(float(config['BOOTSTRAP_ALPHA']))}`."
     )
     percorso.write_text("\n".join(righe) + "\n", encoding="utf-8")
     return percorso
 
 
-def stampa_criteri(risultati: dict[str, Any]) -> None:
-    """Stampa i criteri D28 verificati (usato dalla CLI)."""
-    for riga in _righe_criteri(risultati["criteri"]):
-        print(riga)
+def stampa_bootstrap(risultati: dict[str, Any]) -> None:
+    """Stampa la frase del bootstrap (usato dalla CLI)."""
     for riga in _righe_bootstrap(risultati["bootstrap"]):
         print(riga)

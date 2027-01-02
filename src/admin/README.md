@@ -14,7 +14,7 @@ un modulo eseguibile direttamente con `python3 -m`.
 ## `compila_relazione.py`
 
 Compila `docs/relazione.md` sostituendo i marcatori che richiamano frammenti
-prodotti dalla pipeline (tabelle, criteri, figura) e scrive
+prodotti dalla pipeline (tabelle, bootstrap, figura) e scrive
 `results/relazione_compilata.md`.
 
 - Riconosce due marcatori:

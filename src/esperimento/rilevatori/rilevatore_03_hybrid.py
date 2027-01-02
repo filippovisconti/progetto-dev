@@ -304,9 +304,19 @@ def _candidati_eventi(
                 "punteggio": 0.0,
                 "template_piu_enumerato": "",
                 "valori_distinti_template": 0,
+                "id_numerici_distinti": 0,
+                "contributo_id": 0.0,
                 "template_sconosciuti": 0,
+                "contributo_template_sconosciuti": 0.0,
                 "parametro_piu_enumerato": "",
                 "valori_distinti_parametro": 0,
+                "contributo_query": 0.0,
+                "coppie_metodo_sconosciute": 0,
+                "metodo_piu_anomalo": "",
+                "contributo_metodo": 0.0,
+                "esiti_sospetti": 0,
+                "template_esiti": "",
+                "contributo_esiti": 0.0,
                 "path_esempio": "",
             },
         )
@@ -340,6 +350,30 @@ def _candidati_eventi(
                         ),
                         "valori_distinti_parametro": int(
                             enum_info["valori_distinti_parametro"]
+                        ),
+                        "id_numerici_distinti": int(
+                            enum_info.get("id_numerici_distinti", 0)
+                        ),
+                        "contributo_id": float(enum_info.get("contributo_id", 0.0)),
+                        "contributo_template_sconosciuti": float(
+                            enum_info.get("contributo_template_sconosciuti", 0.0)
+                        ),
+                        "contributo_query": float(
+                            enum_info.get("contributo_query", 0.0)
+                        ),
+                        "coppie_metodo_sconosciute": int(
+                            enum_info.get("coppie_metodo_sconosciute", 0)
+                        ),
+                        "metodo_piu_anomalo": str(
+                            enum_info.get("metodo_piu_anomalo", "")
+                        ),
+                        "contributo_metodo": float(
+                            enum_info.get("contributo_metodo", 0.0)
+                        ),
+                        "esiti_sospetti": int(enum_info.get("esiti_sospetti", 0)),
+                        "template_esiti": str(enum_info.get("template_esiti", "")),
+                        "contributo_esiti": float(
+                            enum_info.get("contributo_esiti", 0.0)
                         ),
                         "path_esempio": str(enum_info["path_esempio"]),
                     }
@@ -378,9 +412,9 @@ def prepara_punteggi(
     ingressi, normali = apprendi_flusso(train, config)
     interni = set(normali) - set(ingressi)
     componenti_val = _componenti_eventi(val, payload_val, interni, config)
-    template_enumerazione = enumerazione.impara_template(train)
+    vocabolario_enumerazione = enumerazione.impara_vocabolario(train)
     enumerazione_val = enumerazione.punteggi_finestra(
-        val, template_enumerazione, config
+        val, vocabolario_enumerazione, config
     )
     # Campioni ordinati una sola volta: persistenza e riferimenti deterministici.
     campioni_val = _campioni_val(componenti_val)
@@ -394,7 +428,7 @@ def prepara_punteggi(
         "interni": interni,
         "campioni_val": campioni_val,
         "n_val": n_val,
-        "template_enumerazione": template_enumerazione,
+        "vocabolario_enumerazione": vocabolario_enumerazione,
     }
 
 
@@ -409,7 +443,7 @@ def punteggi_test(
     )
     componenti_test = _componenti_eventi(test, payload_test, stato["interni"], config)
     enumerazione_test = enumerazione.punteggi_finestra(
-        test, stato["template_enumerazione"], config
+        test, stato["vocabolario_enumerazione"], config
     )
     return _candidati_eventi(
         componenti_test,

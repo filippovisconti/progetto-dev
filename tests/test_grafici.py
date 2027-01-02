@@ -105,28 +105,83 @@ class GraficiTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             grafici._serie_metriche({"metriche_test": metriche})
 
-    def test_didascalia_segue_i_rilevatori_disegnati(self) -> None:
-        testo = tabelle_confronto._didascalia_figura({"metriche_test": _metriche_finite()})
+    def test_didascalie_seguono_i_rilevatori_disegnati(self) -> None:
+        righe = tabelle_confronto._didascalie_figura(
+            {"metriche_test": _metriche_finite()}
+        )
+        testo = "\n".join(righe)
         self.assertIn(
             "rilevatori 01_base, 02_char_distribution, 03_hybrid e "
-            "04_isolation_forest;",
+            "04_isolation_forest",
             testo,
         )
         self.assertIn("intervalli di confidenza al 95%", testo)
+        self.assertIn("Ritardo di rilevamento per episodio", testo)
+        for nome_file in (
+            grafici.NOME_FILE_RECALL,
+            grafici.NOME_FILE_FALSI,
+            grafici.NOME_FILE_MANCATI,
+            grafici.NOME_FILE_RITARDO,
+        ):
+            self.assertIn(f"results/{nome_file}", testo)
         self.assertNotIn("budget", testo.lower())
+        self.assertNotIn(grafici.NOME_FILE_RECALL + ")", testo.replace("){width=90%}", ""))
 
     @unittest.skipUnless(
         importlib.util.find_spec("matplotlib") is not None,
         "matplotlib non installato in locale",
     )
-    def test_disegna_confronto_punti_operativi(self) -> None:
-        config = {"RESULTS_DIR": "results", "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0"}
+    def test_disegna_quattro_confronti(self) -> None:
+        metriche = _metriche_finite()
+        for nome, dati in metriche.items():
+            dati.update(
+                {
+                    "ritardo_medio": 3.0 + len(nome),
+                    "ritardo_mediano": 1.0 + len(nome) / 2,
+                    "ritardo_p95": 9.0 + len(nome),
+                    "episodi_rilevati": 20,
+                }
+            )
+        config = {"RESULTS_DIR": "results"}
+        funzioni = (
+            (grafici.disegna_confronto_recall, grafici.NOME_FILE_RECALL),
+            (
+                grafici.disegna_confronto_falsi_incidenti,
+                grafici.NOME_FILE_FALSI,
+            ),
+            (grafici.disegna_confronto_mancati, grafici.NOME_FILE_MANCATI),
+            (grafici.disegna_confronto_ritardo, grafici.NOME_FILE_RITARDO),
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            percorso = grafici.disegna_confronto_punti_operativi(
-                {"metriche_test": _metriche_finite()}, config, Path(tmp)
+            for funzione, nome_file in funzioni:
+                percorso = funzione(
+                    {"metriche_test": metriche}, config, Path(tmp)
+                )
+                self.assertEqual(percorso, Path(tmp) / "results" / nome_file)
+                self.assertTrue(percorso.is_file())
+                self.assertTrue(percorso.read_bytes().startswith(b"%PDF-"))
+                self.assertGreater(percorso.stat().st_size, 1000)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("matplotlib") is not None,
+        "matplotlib non installato in locale",
+    )
+    def test_disegna_confronto_famiglie(self) -> None:
+        metriche = _metriche_finite()
+        for nome in metriche:
+            metriche[nome]["recall_famiglia"] = {
+                "accesso-idor": 0.25,
+                "autenticazione": 0.5,
+                "injection": 0.75,
+                "scanning-rate": 1.0,
+            }
+        config = {"RESULTS_DIR": "results"}
+        with tempfile.TemporaryDirectory() as tmp:
+            percorso = grafici.disegna_confronto_famiglie(
+                {"metriche_test": metriche}, config, Path(tmp)
             )
             self.assertEqual(
-                percorso, Path(tmp) / "results" / grafici.NOME_FILE_CONFRONTO
+                percorso, Path(tmp) / "results" / grafici.NOME_FILE_FAMIGLIE
             )
             self.assertTrue(percorso.is_file())
             self.assertTrue(percorso.read_bytes().startswith(b"%PDF-"))
@@ -143,10 +198,20 @@ class GraficiTest(unittest.TestCase):
         import matplotlib.pyplot as plt
         from matplotlib.text import Text
 
-        config = {"RESULTS_DIR": "results", "MAX_FALSE_INCIDENTS_PER_HOUR": "1.0"}
+        config = {"RESULTS_DIR": "results"}
+        metriche = _metriche_finite()
+        for dati in metriche.values():
+            dati.update(
+                {
+                    "ritardo_medio": 3.0,
+                    "ritardo_mediano": 1.0,
+                    "ritardo_p95": 9.0,
+                    "episodi_rilevati": 20,
+                }
+            )
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(plt, "close"):
-            grafici.disegna_confronto_punti_operativi(
-                {"metriche_test": _metriche_finite()}, config, Path(tmp)
+            grafici.disegna_confronto_recall(
+                {"metriche_test": metriche}, config, Path(tmp)
             )
             figura = plt.gcf()
             figura.canvas.draw()

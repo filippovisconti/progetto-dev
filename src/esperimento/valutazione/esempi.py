@@ -21,8 +21,8 @@ from .caricamento import (
 from .incidenti import _allarme_copre_episodio
 
 NOME_FILE_ESEMPI = "allarmi_esempi.md"
-N_FALSI_ESEMPI = 2
-N_TOP_SCORE = 3
+N_FALSI_ESEMPI = 3
+N_ESEMPI_ATTACCO = 10
 
 
 def _testo_richiesta_evento(evento: dict[str, Any]) -> str:
@@ -72,12 +72,6 @@ def genera_esempi_allarmi(
     base = _base(root)
     rilevatori = risultati.get("rilevatori", {})
     esempi: list[dict[str, Any]] = []
-    tipi: set[str] = set()
-    for contesto in test_contexts:
-        for episodio in contesto.episodi:
-            tipo = str(episodio.get("tipo_attacco") or episodio.get("famiglia") or "")
-            if tipo:
-                tipi.add(tipo)
     nomi = sorted(rilevatori)
     for indice, contesto in enumerate(test_contexts):
         eventi = ordina_eventi(contesto.eventi)
@@ -126,7 +120,7 @@ def genera_esempi_allarmi(
                     }
                 )
     percorso = base / config["RESULTS_DIR"] / NOME_FILE_ESEMPI
-    return scrivi_esempi_allarmi(percorso, esempi, sorted(tipi))
+    return scrivi_esempi_allarmi(percorso, esempi)
 
 
 def _chiave_esempio(esempio: dict[str, Any]) -> tuple[Any, ...]:
@@ -140,9 +134,8 @@ def _chiave_esempio(esempio: dict[str, Any]) -> tuple[Any, ...]:
 
 def seleziona_esempi(
     esempi: list[dict[str, Any]],
-    tipi_attacco: list[str],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
-    """Un allarme per tipo attacco, i primi due falsi allarmi, tipi senza allarmi."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Un allarme per tipo (al massimo N_ESEMPI_ATTACCO) e i primi falsi allarmi."""
     ordinati = sorted(esempi, key=_chiave_esempio)
     per_tipo: dict[str, dict[str, Any]] = {}
     falsi: list[dict[str, Any]] = []
@@ -152,25 +145,10 @@ def seleziona_esempi(
             per_tipo.setdefault(tipo, esempio)
         elif len(falsi) < N_FALSI_ESEMPI:
             falsi.append(esempio)
-    attacchi = [per_tipo[tipo] for tipo in sorted(per_tipo)]
-    mancanti = sorted(set(tipi_attacco) - set(per_tipo))
-    return attacchi, falsi, mancanti
-
-
-def seleziona_top_score(
-    esempi: list[dict[str, Any]],
-    k: int = N_TOP_SCORE,
-) -> list[dict[str, Any]]:
-    """I k esempi con punteggio più alto, spareggio con la chiave deterministica."""
-    if k <= 0:
-        return []
-    return sorted(
-        esempi,
-        key=lambda esempio: (
-            -float(esempio["allarme"].score),
-            _chiave_esempio(esempio),
-        ),
-    )[:k]
+    # Primi N_ESEMPI_ATTACCO tipi in ordine alfabetico: scelta deterministica e
+    # copertura di tipi diversi invece di ripetere lo stesso tipo.
+    tipi = sorted(per_tipo)[:N_ESEMPI_ATTACCO]
+    return [per_tipo[tipo] for tipo in tipi], falsi
 
 
 def _campi_esempio(esempio: dict[str, Any]) -> dict[str, str]:
@@ -279,7 +257,7 @@ def _tabella_esempio(titolo: str, esempio: dict[str, Any]) -> list[str]:
         r"\needspace{0.47\textheight}",
         "```",
         "",
-        f"### {titolo}",
+        f"### {titolo} {{-}}",
         "",
         "```{=latex}",
         r"\noindent\begingroup\small\renewcommand{\arraystretch}{1.2}%",
@@ -331,34 +309,32 @@ def _tabella_esempio(titolo: str, esempio: dict[str, Any]) -> list[str]:
 def scrivi_esempi_allarmi(
     percorso: Path,
     esempi: list[dict[str, Any]],
-    tipi_attacco: list[str],
 ) -> Path:
     """Scrive il file Markdown degli esempi di allarmi spiegati."""
-    attacchi, falsi, mancanti = seleziona_esempi(esempi, tipi_attacco)
+    attacchi, falsi = seleziona_esempi(esempi)
     righe = [
         "```{=latex}",
         r"\begingroup\small",
         "```",
         "",
-        "# Esempi di allarmi con spiegazione",
+        "## Esempi di allarmi con spiegazione {-}",
         "",
         "Generato da `src/esperimento/spiegazione.py` a partire dagli esiti reali della valutazione.",
         (
-            "Gli esempi sono scelti in modo deterministico: nella sezione per tipo di "
-            "attacco si mostra il primo allarme di ogni tipo presente, nella sezione "
-            f"finale i {N_TOP_SCORE} allarmi con punteggio più alto e fino ai primi "
-            f"{N_FALSI_ESEMPI} falsi allarmi in ordine di rilevamento. La verità di "
-            "riferimento della run (registro attacchi) serve solo a classificare e "
-            "selezionare gli esempi mostrati qui: rilevatori e spiegatori non leggono "
-            "quel registro e la spiegazione confronta le feature dell'allarme con i "
-            "valori di riferimento normali."
+            "Gli esempi sono scelti in modo deterministico: si mostra il primo allarme "
+            f"di ogni tipo di attacco (al massimo {N_ESEMPI_ATTACCO} tipi, in ordine "
+            f"alfabetico) e i primi {N_FALSI_ESEMPI} falsi allarmi in ordine di "
+            "rilevamento. La verità di riferimento della run (registro attacchi) serve "
+            "solo a classificare e selezionare gli esempi mostrati qui: rilevatori e "
+            "spiegatori non leggono quel registro e la spiegazione confronta le feature "
+            "dell'allarme con i valori di riferimento normali."
         ),
         (
             "Ogni voce riporta timestamp, IP, richiesta, feature che hanno contribuito, "
             "confronto con i valori normali e una frase di spiegazione."
         ),
         "",
-        "## Allarmi per tipo di attacco",
+        "**Allarmi per tipo di attacco**",
         "",
     ]
     if attacchi:
@@ -368,17 +344,7 @@ def scrivi_esempi_allarmi(
     else:
         righe.extend(["Nessun allarme classificato come attacco nei test.", ""])
 
-    righe.extend([f"## Allarmi con punteggio più alto (top {N_TOP_SCORE})", ""])
-    top_score = seleziona_top_score(esempi)
-    if top_score:
-        for indice, esempio in enumerate(top_score, start=1):
-            righe.extend(
-                _tabella_esempio(f"Allarme con punteggio più alto {indice}", esempio)
-            )
-    else:
-        righe.extend(["Nessun allarme disponibile.", ""])
-
-    righe.extend(["## Falsi allarmi", ""])
+    righe.extend(["**Falsi allarmi**", ""])
     if falsi:
         for indice, esempio in enumerate(falsi, start=1):
             righe.extend(_tabella_esempio(f"Falso allarme {indice}", esempio))
@@ -389,19 +355,6 @@ def scrivi_esempi_allarmi(
             righe.append("")
     else:
         righe.extend(["Nessun falso allarme nei test.", ""])
-
-    righe.extend(["## Tipi di attacco senza allarmi", ""])
-    if not tipi_attacco:
-        righe.extend(["Nessun tipo di attacco dichiarato nei test.", ""])
-    elif mancanti:
-        for tipo in mancanti:
-            righe.append(f"- `{tipo}`: nessun allarme nei test.")
-        righe.append("")
-    else:
-        righe.append(
-            "Tutti i tipi di attacco presenti nei test hanno almeno un allarme."
-        )
-        righe.append("")
 
     righe.extend(["```{=latex}", r"\endgroup", "```", ""])
     percorso.parent.mkdir(parents=True, exist_ok=True)

@@ -506,57 +506,68 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(testo_primo, testo_secondo)
         self.assertNotIn("##", testo_primo)
         self.assertNotIn("Docker", testo_primo)
-        self.assertIn(r"\begin{tabulary}{\linewidth}", testo_primo)
+        self.assertNotIn(r"\begin{tabulary}", testo_primo)
+        self.assertNotIn("Δ = scenario − originale", testo_primo)
+        self.assertIn(r"\begin{figure}[H]", testo_primo)
+        self.assertIn(r"\includegraphics[width=\linewidth]{results/elusione_recall.pdf}", testo_primo)
         self.assertIn(
-            "Recall per rilevatore e componente: originale, rotazione degli IP "
-            "e diluizione temporale, con variazione assoluta.",
+            r"\includegraphics[width=\linewidth]{results/elusione_falsi_incidenti.pdf}",
             testo_primo,
         )
-        self.assertIn(
-            "Falsi incidenti/ora per rilevatore e componente: originale, "
-            "rotazione degli IP e diluizione temporale, con variazione assoluta.",
-            testo_primo,
-        )
-        self.assertIn("Δ = scenario − originale", testo_primo)
-        self.assertIn("Δ rotazione", testo_primo)
-        self.assertIn("Δ diluizione", testo_primo)
+        self.assertEqual(testo_primo.count(r"{0.49\linewidth}"), 2)
+        self.assertIn("normalizzato al proprio massimo", testo_primo)
+        for chiave in ("radar_recall", "radar_falsi"):
+            percorso_radar = Path(primo[chiave])
+            self.assertTrue(percorso_radar.is_file())
+            self.assertTrue(percorso_radar.read_bytes().startswith(b"%PDF-"))
         self.assertNotIn("baseline", testo_primo.lower())
         for scenario in elusione.SCENARI:
             self.assertIn(scenario.split("_")[0], testo_primo)
         for componente in elusione.COMPONENTI_REPORT:
             self.assertIn(componente, testo_primo)
-        self.assertIn("03\\_hybrid & payload &", testo_primo)
         self.assertIn("offuscamento", testo_primo)
-        self.assertIn("04\\_isolation\\_forest", testo_primo)
-        # Due tabelle (recall e falsi incidenti/ora) con una riga per
-        # rilevatore/componente; nessuno scenario o componente va perso.
-        righe_attese = (
-            "01\\_base & - &",
-            "02\\_char\\_distribution & payload &",
-            "03\\_hybrid & - &",
-            "03\\_hybrid & payload &",
-            "03\\_hybrid & rate &",
-            "03\\_hybrid & progressione &",
-            "03\\_hybrid & enumerazione &",
-            "04\\_isolation\\_forest & - &",
-        )
-        for prefisso in righe_attese:
-            righe = [
-                riga
-                for riga in testo_primo.splitlines()
-                if riga.startswith(prefisso)
-            ]
-            self.assertEqual(len(righe), 2, prefisso)
-            for riga in righe:
-                celle = riga.removesuffix(" \\\\").split(" & ")
-                self.assertEqual(len(celle), 7, riga)
-                for indice in (2, 3, 5):
-                    self.assertTrue(celle[indice], riga)
-                for indice in (4, 6):
-                    self.assertRegex(celle[indice], r"^(?:[+-]\d+\.\d{2}|0\.00)$")
+        self.assertIn("04_isolation_forest", testo_primo)
         # Solo i 2 episodi matrice contano nel recall: il challenge resta fuori.
-        self.assertIn("1.00 (2/2)", testo_primo)
-        self.assertNotIn("3/3", testo_primo)
+        riga_03 = next(
+            riga
+            for riga in primo["righe"]
+            if riga["scenario"] == "originale"
+            and riga["rilevatore"] == "03_hybrid"
+            and riga["componente"] == "-"
+        )
+        self.assertEqual(riga_03["metriche"]["episodi_rilevati"], 2)
+        self.assertEqual(riga_03["metriche"]["episodi_totali"], 2)
+
+    def test_sintesi_qualitativa_senza_valori_numerici(self) -> None:
+        dati = {
+            ("03_hybrid", "-"): (0.90, 1.00, 0.80),
+            ("03_hybrid", "payload"): (0.50, 0.50, 0.50),
+            ("03_hybrid", "rate"): (0.30, 0.20, 0.10),
+            ("03_hybrid", "progressione"): (0.00, 0.90, 0.01),
+            ("03_hybrid", "enumerazione"): (0.40, 0.20, 0.10),
+            ("01_base", "-"): (0.30, 0.30, 0.30),
+            ("02_char_distribution", "payload"): (0.50, 0.50, 0.50),
+            ("04_isolation_forest", "-"): (0.60, 0.70, 0.50),
+        }
+        righe = []
+        for (nome, componente), valori in dati.items():
+            for scenario, valore in zip(elusione.SCENARI, valori):
+                righe.append(
+                    {
+                        "scenario": scenario,
+                        "rilevatore": nome,
+                        "componente": componente,
+                        "metriche": {
+                            "recall_episodio": valore,
+                            "falsi_incidenti_ora": 1.0,
+                        },
+                    }
+                )
+        testo = elusione._sintesi_elusione(righe)
+        self.assertIn("Tra i componenti di `03_hybrid`", testo)
+        self.assertIn("`progressione` aumenta con la rotazione degli IP", testo)
+        self.assertIn("`01_base` resta stabile in tutti gli scenari", testo)
+        self.assertNotRegex(testo, r"\d+\.\d+")
 
     def test_formatta_delta(self) -> None:
         self.assertEqual(elusione._formatta_delta(0.126), "+0.13")

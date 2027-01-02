@@ -13,7 +13,7 @@ Mediana dei valori assoluti degli scostamenti dalla mediana: $\mathrm{MAD} = \op
 Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; NIST/SEMATECH, *e-Handbook*, misure di scala robusta <https://www.itl.nist.gov/div898/handbook/>.
 
 ### z modificato (modified z-score)
-Punteggio robusto che normalizza lo scostamento dalla mediana con la MAD: $z_{\mathrm{rob}} = 0{,}6745\,(x-\operatorname{mediana}(x))/\mathrm{MAD}$. Il fattore porta la MAD sulla scala della deviazione standard gaussiana; il riferimento classico è $|z_{\mathrm{rob}}|>3{,}5$. Nel componente tasso di 03_hybrid si usa questa normalizzazione causale e unilaterale (con floor sulla scala), mentre la soglia operativa resta calibrata empiricamente sul percentile di validazione.
+Punteggio robusto che normalizza lo scostamento dalla mediana con la MAD: $z_{\mathrm{rob}} = 0{,}6745\,(x-\operatorname{mediana}(x))/\mathrm{MAD}$. Il fattore porta la MAD sulla scala della deviazione standard gaussiana; il riferimento classico è $|z_{\mathrm{rob}}|>3{,}5$. Nel componente tasso di 03_hybrid si usa questa normalizzazione causale e unilaterale (con floor sulla scala), mentre la soglia operativa resta calibrata empiricamente sull'insieme di calibrazione (`cal`) con il budget di falsi incidenti per ora.
 Fonti: Leys et al. (2013), DOI <https://doi.org/10.1016/j.jesp.2013.03.013>; Chio e Freeman (2018), cap. 3; materiale del corso `ch03-lab/02_statistical_metrics.py`.
 
 ### Media, varianza e deviazione standard
@@ -24,12 +24,16 @@ Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov
 Forma di distribuzione in cui una parte minoritaria ma non trascurabile delle osservazioni si colloca molto lontano dal centro, con valori elevati di lunghezza o grandi conteggi. Una coda lunga trascina media e varianza verso l'alto e rende poco robusti gli stimatori classici, come accade per richieste con query e path lunghi nel traffico normale.
 Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>; Tukey (1977), *Exploratory Data Analysis*, Addison-Wesley.
 
+### Ipotesi nulla
+Affermazione di partenza di un test statistico, indicata con $H_0$, secondo cui non vi è effetto, differenza o associazione oltre a quanto atteso per pura fluttuazione campionaria; l'ipotesi alternativa $H_1$ esprime invece l'esistenza dell'effetto o della differenza. Il test stima quanto i dati osservati siano compatibili con $H_0$ e il p-value misura tale compatibilità: non dimostra che $H_0$ sia vera, ma indica se i dati forniscano evidenza sufficiente per rifiutarla. Nel progetto l'ipotesi nulla è assenza di differenza nel recall tra due rilevatori (delta pari a zero) nelle verifiche bootstrap, oppure appartenenza di un punteggio alla distribuzione normale di riferimento nei p-value empirici.
+Fonti: NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>; Wasserstein e Lazar (2016), DOI <https://doi.org/10.1080/00031305.2016.1154108>.
+
 ### P-value e p-value empirico
-Un p-value è la probabilità, calcolata sotto un'ipotesi nulla, di osservare una statistica almeno altrettanto estrema di quella misurata; più è piccolo, più l'evidenza contro l'ipotesi nulla è forte. Nella forma empirica la probabilità è stimata senza assumere una distribuzione parametrica: si confronta il punteggio osservato con un campione di riferimento di punteggi normali e si calcola la frazione di valori almeno altrettanto estremi, aggiungendo una correzione per evitare stime nulle. In 03_hybrid il p-value empirico del rate è calcolato rispetto al campione di validazione e alimenta solo il flag diagnostico `rate_persistente` (almeno K delle ultime M finestre attive dell'IP con p-value grezzo sotto α = 1 - `CHAR_DISTRIBUTION_VAL_PERCENTILE`/100); il punteggio che decide l'allarme resta il tasso grezzo, e anche le soglie operative sono calibrate solo sulla validazione.
+Un p-value è la probabilità, calcolata sotto un'ipotesi nulla, di osservare una statistica almeno altrettanto estrema di quella misurata; più è piccolo, più l'evidenza contro l'ipotesi nulla è forte. Nella forma empirica la probabilità è stimata senza assumere una distribuzione parametrica: si confronta il punteggio osservato con un campione di riferimento di punteggi normali e si calcola la frazione di valori almeno altrettanto estremi, aggiungendo una correzione per evitare stime nulle. In 03_hybrid il p-value empirico del rate è calcolato rispetto al campione di calibrazione (`cal`) e alimenta solo il flag diagnostico `rate_persistente` (almeno K delle ultime M finestre attive dell'IP con p-value grezzo sotto α = 1 - `CHAR_DISTRIBUTION_VAL_PERCENTILE`/100); il punteggio che decide l'allarme resta il tasso grezzo, e anche le soglie operative sono calibrate solo sulla calibrazione (`cal`).
 Fonti: North, Curtis e Sham (2002), DOI <https://doi.org/10.1086/341527>; Phipson e Smyth (2010), DOI <https://doi.org/10.2202/1544-6115.1585>; Wasserstein e Lazar (2016), DOI <https://doi.org/10.1080/00031305.2016.1154108>.
 
 ### Significatività statistica
-Un risultato è detto statisticamente significativo quando la sua probabilità di comparire per sola fluttuazione campionaria sotto l'ipotesi nulla è bassa secondo una regola dichiarata. Nel progetto la significatività delle differenze tra rilevatori è valutata con bootstrap appaiato sugli episodi e con intervalli di confidenza, senza sostituire i criteri di budget.
+Un risultato è detto statisticamente significativo quando la sua probabilità di comparire per sola fluttuazione campionaria sotto l'ipotesi nulla è bassa secondo una regola dichiarata. Nel progetto la significatività delle differenze tra rilevatori è valutata con bootstrap appaiato a cluster per ciclo del banco di prova e con intervalli di confidenza; tali stime descrivono l'incertezza campionaria e non sostituiscono la lettura del budget di falsi incidenti per ora e della curva operativa.
 Fonti: Wasserstein e Lazar (2016), DOI <https://doi.org/10.1080/00031305.2016.1154108>; Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>.
 
 ### Statistica min-p e p-value combinato
@@ -41,7 +45,7 @@ Correzione per confronti multipli che trasforma un livello di significatività g
 Fonti: Šidák (1967), *Journal of the American Statistical Association* 62(318), DOI <https://doi.org/10.1080/01621459.1967.10482935>.
 
 ### Correzione di Bonferroni
-Correzione per confronti multipli che moltiplica il p-value minimo per il numero $m$ di componenti, troncando a 1: $p_{\mathrm{corretto}}=\min(1,\,m\,p_{\min})$. È valida anche quando i test sono dipendenti; la versione precedente di 03_hybrid la usava per i tre componenti, mentre la versione attuale calibra una soglia empirica per componente e non ha bisogno di correzioni di molteplicità.
+Correzione per confronti multipli che moltiplica il p-value minimo per il numero $m$ di componenti, troncando a 1: $p_{\mathrm{corretto}}=\min(1,\,m\,p_{\min})$. È valida anche quando i test sono dipendenti; la versione precedente di 03_hybrid la usava sui componenti, mentre la versione attuale calibra una soglia empirica per componente e non ha bisogno di correzioni di molteplicità.
 Fonti: Bland e Altman (1995), *Multiple significance tests: the Bonferroni method*, BMJ 310(6973), DOI <https://doi.org/10.1136/bmj.310.6973.170>.
 
 ### Metodo di Fisher per combinare p-value
@@ -49,19 +53,19 @@ Metodo che combina $m$ p-value indipendenti nella statistica $-2\sum_{i=1}^{m}\l
 Fonti: Fisher (1932), *Statistical Methods for Research Workers*, Oliver & Boyd <https://psychclassics.yorku.ca/Fisher/Methods/>; voce enciclopedica <https://en.wikipedia.org/wiki/Fisher%27s_method>.
 
 ### Bootstrap e bootstrap appaiato
-Il bootstrap stima la variabilità di una statistica ricampionando con reimmissione le unità del campione. Il bootstrap appaiato ricampiona le stesse unità per tutti i metodi messi a confronto, conservando l'appaiamento tra i loro risultati; nel progetto il ricampionamento è a cluster per run: le unità sono gli episodi, raggruppati per run e ricampionati insieme perché condividono traffico e condizioni, così le differenze tra rilevatori sono valutate sugli stessi episodi. Servono almeno due run per stimare l'incertezza.
+Il bootstrap stima la variabilità di una statistica ricampionando con reimmissione le unità del campione. Il bootstrap appaiato ricampiona le stesse unità per tutti i metodi messi a confronto, conservando l'appaiamento tra i loro risultati; nel progetto il ricampionamento è a cluster per ciclo della matrice (`-cN`): le unità interne sono gli episodi, raggruppati per ciclo e ricampionati insieme perché condividono traffico e condizioni, così le differenze tra rilevatori sono valutate sugli stessi episodi. Poiché la run finale è unica, il bootstrap misura il campionamento dei cicli e non la variabilità tra seed o run; con pochi cluster la risoluzione resta finita.
 Fonti: Efron (1979), *The Annals of Statistics* 7(1), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
 
 ### Tier (livello di difficoltà)
 Ciascuno dei livelli facile, media e difficile in cui sono organizzati gli episodi e lungo cui si leggono recall, falsi incidenti e curva operativa.
 Fonti: `docs/PLAN.md` (D25); OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
-### Criteri globali
-Insieme di condizioni di accettazione del progetto sul comportamento del rilevatore nei livelli di difficoltà `hard`, `easy` e `medium`.
-Fonti: `docs/PLAN.md` (D28); `src/esperimento/valutazione/bootstrap.py`.
+### Scostamento tra calibrazione e test
+Differenza tra il tasso di falsi incidenti per ora ottenuto calibrando le soglie su `cal` e quello misurato sulla run `test`, dovuta al cambio di distribuzione tra gli insiemi. Nel progetto non si usano più criteri globali di accettazione: il punto operativo si calibra su `cal` e lo scostamento osservato sul test va dichiarato e letto insieme alla curva dello sweep, senza ritarare le soglie sul test.
+Fonti: `docs/PLAN.md` (D28); `src/esperimento/valutazione/bootstrap.py`; `src/esperimento/valutazione/sweep_parametri.py`.
 
 ### Intervallo di confidenza bootstrap
-Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori e non sostituisce i criteri di accettazione.
+Intervallo costruito dai percentili della distribuzione delle repliche bootstrap di una statistica, oppure dalla distribuzione delle differenze appaiate. Indica l'incertezza campionaria; nel progetto accompagna le differenze di recall tra rilevatori, ricampionando i cicli come cluster, e non sostituisce la lettura del budget di falsi incidenti per ora e della curva operativa.
 Fonti: Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hinkley (1997), DOI <https://doi.org/10.1017/CBO9780511802843>.
 
 ## Rilevamento e modello
@@ -70,9 +74,9 @@ Fonti: Efron (1979), DOI <https://doi.org/10.1214/aos/1176344552>; Davison e Hin
 Sistema che impara una rappresentazione del traffico normale e segnala come anomale le richieste o le finestre che se ne discostano, senza vedere esempi d'attacco in addestramento. Il punteggio di anomalia cresce con lo scostamento; una soglia lo trasforma in allarme.
 Fonti: Chandola, Banerjee e Kumar (2009), *ACM Computing Surveys* 41(3), DOI <https://doi.org/10.1145/1541880.1541882>.
 
-### Rilevatori 01_base, 02_char_distribution e 03_hybrid
-Nomi dei rilevatori confrontati. Il rilevatore 01_base usa lunghezza dell'URI, mediana e MAD del normale. Il rilevatore 02_char_distribution confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale e aggiunge un costo per i nomi di parametro mai visti in train. 03_hybrid combina quattro componenti: payload di 02_char_distribution, progressione delle sessioni, tasso di richieste deviante della finestra e enumerazione di path numerici e template nuovi. Ogni componente ha una soglia empirica calibrata solo sulla validazione, con il budget di falsi incidenti per ora ripartito in parti uguali; l'allarme è l'unione dei componenti sopra la propria soglia. Payload allarma per richiesta, mentre progressione, rate ed enumerazione emettono un solo allarme per finestra/IP.
-Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/esperimento/rilevatori/rilevatore_01_base.py`, `src/esperimento/rilevatori/rilevatore_02_char_distribution.py`, `src/esperimento/rilevatori/rilevatore_03_hybrid.py`, `src/esperimento/rilevatori/progressione.py`, `src/esperimento/rilevatori/enumerazione.py`.
+### Rilevatori 01_base, 02_char_distribution, 03_hybrid e 04_isolation_forest
+Nomi dei rilevatori confrontati. Il rilevatore 01_base usa lunghezza dell'URI, mediana e MAD del normale. Il rilevatore 02_char_distribution confronta la distribuzione dei caratteri dei valori dei parametri con quella appresa dal normale e aggiunge un costo per i nomi di parametro mai visti in train. 03_hybrid combina quattro componenti: payload di 02_char_distribution, progressione delle sessioni, tasso di richieste deviante della finestra ed enumerazione arricchita di identificativi, template, query, coppie metodo-template ed esiti sospetti. Ogni componente ha una soglia empirica calibrata solo su `cal`, con il budget di falsi incidenti per ora ripartito in parti uguali; l'allarme è l'unione dei componenti sopra la propria soglia. Payload allarma per richiesta, mentre progressione, rate ed enumerazione emettono un solo allarme per finestra/IP. Il quarto rilevatore, 04_isolation_forest, opera su finestre con caratteristiche di volume, errori, lunghezza dei parametri, caratteri non alfanumerici, entropia e percorsi distinti; usa un Isolation Forest addestrato solo sulle finestre normali di `train`, calibra la soglia su `cal` e produce un punteggio opaco non scomponibile per caratteristica, per cui non entra negli esempi esplicativi. I Tentativi B e C precedenti restano archiviati in `docs/archivio/backup_b_c.md`.
+Fonti: progetto, `docs/PLAN.md` (D25) e moduli `src/esperimento/rilevatori/rilevatore_01_base.py`, `src/esperimento/rilevatori/rilevatore_02_char_distribution.py`, `src/esperimento/rilevatori/rilevatore_03_hybrid.py`, `src/esperimento/rilevatori/rilevatore_04_isolation_forest.py`, `src/esperimento/rilevatori/progressione.py`, `src/esperimento/rilevatori/enumerazione.py`.
 
 ### Distribuzione dei caratteri (02_char_distribution)
 Frequenza con cui i caratteri o i byte compaiono nei valori dei parametri di una richiesta. Il rilevatore 02_char_distribution apprende la distribuzione tipica del traffico normale e misura quanto quella osservata in una richiesta se ne discosti, segnalando valori con composizione inattesa.
@@ -82,8 +86,8 @@ Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; impleme
 Insieme di rilevatori che osservano segnali di natura diversa (lunghezza, caratteri, sequenze, tasso) e vengono combinati in una decisione comune. La combinazione può richiedere indipendenza tra i componenti, come nel metodo di Fisher, oppure evitarla calibrando una soglia per componente e unendo gli allarmi, come fa 03_hybrid.
 Fonti: Dietterich (2000), *Ensemble Methods in Machine Learning*, DOI <https://doi.org/10.1007/3-540-45014-9_1>; Fisher (1932), *Statistical Methods for Research Workers* <https://psychclassics.yorku.ca/Fisher/Methods/>.
 
-### Addestramento, validazione e test
-Suddivisione dei dati in tre insiemi distinti: il training serve a stimare il modello, la validazione a calibrare soglie e percentili e a scegliere il punto operativo, il test a misurare una sola volta l'esito. Tenere il test fuori da ogni scelta evita il data leakage e rende la stima onesta.
+### Addestramento, calibrazione e test
+Suddivisione dei dati in tre insiemi distinti: `train` serve a stimare il modello, `cal` (calibrazione) a fissare soglie e punto operativo entro il budget di falsi incidenti per ora, `test` a misurare una sola volta l'esito della run finale con la campagna d'attacco. Tenere il test fuori da ogni scelta evita il data leakage e rende la stima onesta.
 Fonti: Hastie, Tibshirani e Friedman (2009), *The Elements of Statistical Learning*, DOI <https://doi.org/10.1007/978-0-387-84858-7>; scikit-learn, *Train and evaluate* <https://scikit-learn.org/stable/modules/model_evaluation.html>.
 
 ### Non parametrico
@@ -99,11 +103,11 @@ Intervallo di tempo scorrevole o fisso in cui sono aggregati gli eventi di un IP
 Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1541882>; convenzione di progetto in `docs/PLAN.md` (D25–D28) e `src/esperimento/dataset.py`.
 
 ### Progressione (componente di 03_hybrid)
-Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint del traffico normale. Gli ingressi sono i path che aprono almeno una sessione in train, dove per ogni IP una nuova sessione inizia quando tra due eventi consecutivi passa più di `PROGRESSIONE_SESSION_GAP_SEC` (300 s); i path che aprono una sessione restano ingressi anche se compaiono poi altrove. La sessione esce dall'ingresso al primo path interno distinto (`PROGRESSIONE_MIN_INTERIOR=1`) e lo stato si azzera dopo un'inattività più lunga di `PROGRESSIONE_SESSION_GAP_SEC` (300 s). Il punteggio sono i secondi dall'inizio della sessione d'ingresso alla fine della finestra corrente, confrontati con la soglia di validazione; il numero di path interni distinti è il contorno della feature.
+Misura di quanto una sessione resti nella fase di ingresso senza raggiungere gli endpoint attesi, appresa dalle sequenze di endpoint del traffico normale. Gli ingressi sono i path che aprono almeno una sessione in train, dove per ogni IP una nuova sessione inizia quando tra due eventi consecutivi passa più di `PROGRESSIONE_SESSION_GAP_SEC` (300 s); i path che aprono una sessione restano ingressi anche se compaiono poi altrove. La sessione esce dall'ingresso al primo path interno distinto (`PROGRESSIONE_MIN_INTERIOR=1`) e lo stato si azzera dopo un'inattività più lunga di `PROGRESSIONE_SESSION_GAP_SEC` (300 s). Il punteggio sono i secondi dall'inizio della sessione d'ingresso alla fine della finestra corrente, confrontati con la soglia di calibrazione; il numero di path interni distinti è il contorno della feature.
 Fonti: Kruegel e Vigna (2003), *Anomaly Detection of Web-based Attacks*; implementazione in `src/esperimento/rilevatori/progressione.py`.
 
 ### Enumerazione (componente di 03_hybrid)
-Componente a finestra che cerca scansioni di identificativi o path: normalizza i path sostituendo i segmenti numerici con `{n}`, collassa a `{n}` i valori numerici dei parametri query e per ogni (finestra, IP) somma il massimo numero di path distinti sullo stesso template, il numero di template mai visti in train e il massimo numero di valori distinti su un parametro query. La soglia è calibrata solo sulla validazione; un solo allarme per finestra/IP e nessun uso dello stato HTTP o dell'IP come feature.
+Componente a finestra che cerca scansioni di identificativi, template e path: normalizza i path sostituendo i segmenti numerici con `{n}`, apprende da `train` un vocabolario di template, coppie `(metodo, template)` ed esiti sospetti 401/403/404 e, per ogni (finestra, IP), somma il massimo numero di identificativi numerici distinti sullo stesso template con una memoria di `ENUMERAZIONE_ID_HISTORY_WINDOWS` finestre, il massimo numero di valori di query distinti, il numero di template mai visti in training, il contributo delle coppie metodo-template sconosciute o rare con peso decrescente `1/(1+conteggio)` e l'eccesso di esiti sospetti per template rispetto alla quota normale appresa in `train`. La soglia è calibrata solo su `cal`; un solo allarme per finestra/IP e nessun uso dell'IP come feature.
 Fonti: progetto, `docs/PLAN.md` (D25) e `src/esperimento/rilevatori/enumerazione.py`; ispirazione a Chio e Freeman (2018), cap. 3.
 
 ### Payload
@@ -111,15 +115,15 @@ Parte di una richiesta HTTP che trasporta dati o codice, ad esempio valori dei p
 Fonti: RFC 9110, *HTTP Semantics*, DOI <https://doi.org/10.17487/RFC9110>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>.
 
 ### Tasso deviante della finestra
-Componente di 03_hybrid che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3) non modifica il punteggio: calcola solo il flag diagnostico `rate_persistente`, vero se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, hanno p-value empirico grezzo sotto α = 1 - `CHAR_DISTRIBUTION_VAL_PERCENTILE`/100; il punteggio del rate resta sempre il tasso grezzo corrente. Anche per il rate la soglia operativa è calibrata su validazione per componente.
+Componente di 03_hybrid che misura l'eccesso di richieste di un IP in una finestra attiva rispetto alla storia precedente dello stesso IP: la prima finestra attiva è di warm-up e vale zero; per le successive si confronta il conteggio con la mediana e la MAD delle ultime `RATE_HISTORY_WINDOWS` finestre attive precedenti, con scala almeno pari alla radice della mediana e punteggio $0{,}6745$ volte lo scarto normalizzato. Il calcolo è causale e unilaterale verso l'alto; le finestre senza richieste non vengono inserite come zeri sintetici. La regola di persistenza `RATE_PERSISTENCE_K`/`RATE_PERSISTENCE_M` (2 su 3) non modifica il punteggio: calcola solo il flag diagnostico `rate_persistente`, vero se almeno K delle ultime M finestre attive disponibili dell'IP, inclusa la corrente, hanno p-value empirico grezzo sotto α = 1 - `CHAR_DISTRIBUTION_VAL_PERCENTILE`/100; il punteggio del rate resta sempre il tasso grezzo corrente. Anche per il rate la soglia operativa è calibrata su `cal` per componente.
 Fonti: progetto, `src/esperimento/rilevatori/rilevatore_03_hybrid.py` e `src/esperimento/rilevatori/comuni.py`; mediana, MAD e z modificato come sopra; persistenza k/m ispirata a Chio e Freeman (2018), cap. 3, e `ch03-lab/03_arima_forecasting.py`.
 
 ### Punteggio, soglia, percentile e calibrazione
-Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della validazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su training o validazione, mai sul test.
+Il punteggio (*score*) è il valore continuo prodotto dal rilevatore. La soglia è il valore che separa allarme e non allarme. Il percentile è la posizione di un valore nella distribuzione ordinata dei punteggi normali: calibrare la soglia su un percentile della calibrazione significa fissarla al valore che lascia sotto di sé quella quota di traffico normale. La calibrazione avviene solo su `cal`, mai sul test.
 Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; NIST/SEMATECH, *e-Handbook* <https://www.itl.nist.gov/div898/handbook/>; `docs/PLAN.md` e `src/esperimento/rilevatori/comuni.py`.
 
 ### Punto operativo
-Coppia soglia-granularità con cui il rilevatore decide in esercizio; per 03_hybrid è un insieme di soglie, una per componente. Nel progetto il punto operativo si sceglie sulla validazione entro il budget di falsi incidenti per ora: per 03_hybrid il budget è ripartito in parti uguali tra i quattro componenti e la verifica sull'unione garantisce il rispetto del budget complessivo. Il test è usato una sola volta per misurarne l'esito.
+Coppia soglia-granularità con cui il rilevatore decide in esercizio; per 03_hybrid è un insieme di soglie, una per componente. Nel progetto il punto operativo si sceglie sulla calibrazione (`cal`) entro il budget di falsi incidenti per ora: per 03_hybrid il budget è ripartito in parti uguali tra i quattro componenti e la verifica sull'unione garantisce il rispetto del budget in calibrazione. Il tasso effettivo misurato sul test può superare il budget per lo scostamento tra calibrazione e test; il test è usato una sola volta per misurarne l'esito e non per ritarare le soglie.
 Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; `docs/PLAN.md` (D28).
 
 ### Warmup (riscaldamento iniziale)
@@ -127,7 +131,7 @@ Fase iniziale di avvio in cui il sistema, il generatore di carico o le cache non
 Fonti: Gregg (2013), *Systems Performance: Enterprise and the Cloud*, Prentice Hall; documentazione Locust <https://docs.locust.io/en/stable/>; implementazione in `src/esperimento/dataset.py`.
 
 ### Data leakage (fuga d'informazione)
-Uso in addestramento, selezione o calibrazione di informazioni provenienti dal test o dal futuro che il modello non avrebbe in esercizio; gonfia i risultati e rende la stima non riproducibile. Nel progetto soglie, percentili e scaler sono stimati solo su training o validazione, e il test non viene mai usato per ritoccare la soglia; coerentemente, normalizzazioni e statistiche di scala si apprendono solo dal training e si applicano al test.
+Uso in addestramento, selezione o calibrazione di informazioni provenienti dal test o dal futuro che il modello non avrebbe in esercizio; gonfia i risultati e rende la stima non riproducibile. Nel progetto soglie e percentile sono stimati su `cal`, normalizzazioni e statistiche di scala solo sul training, e il test non viene mai usato per ritoccare la soglia. coerentemente, normalizzazioni e statistiche di scala si apprendono solo dal training e si applicano al test.
 Fonti: Kaufman et al. (2012), DOI <https://doi.org/10.1145/2382577.2382579>; scikit-learn, *Common pitfalls and recommended practices* <https://scikit-learn.org/stable/common_pitfalls.html>; Chio e Freeman (2018), cap. 3; `ch03-lab/cpu_windows.py`.
 
 ### Seed, determinismo e arrotondamento coerente
@@ -151,6 +155,10 @@ Fonti: Chandola, Banerjee e Kumar (2009), DOI <https://doi.org/10.1145/1541880.1
 ### Incidente
 Unità operativa che raggruppa un gruppo massimale di allarmi dello stesso IP i cui allarmi consecutivi distano non più di `INCIDENT_GAP_SEC` (default in `src/esperimento/impostazioni.py`). In pratica è ciò che un analista esamina come un singolo caso, non il singolo allarme.
 Fonti: NIST SP 800-61 Rev. 2, *Computer Security Incident Handling Guide*, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; Valeur et al. (2004), DOI <https://doi.org/10.1109/TDSC.2004.21>.
+
+### Ciclo della matrice (D15)
+Ripetizione della matrice d'attacco nella stessa run con identificatori nuovi (`-c1`, `-c2`, ...) e varianti namespaced dal seed, anziché rimandare le stesse richieste. La run finale `test` contiene quattro cicli della matrice da trentasei episodi ciascuno; il ciclo è anche il cluster usato dal bootstrap appaiato.
+Fonti: `docs/PLAN.md` (D15 e D25); `src/esperimento/attacchi/campagna.py`; `src/esperimento/valutazione/bootstrap.py`.
 
 ### Episodio d'attacco
 Una singola esecuzione di un attacco, con inizio, fine, famiglia, difficoltà e un identificatore univoco; nella campagna ogni episodio forza un user-agent distinto e viene registrato nel registro degli attacchi. Il matching della valutazione è per singolo episodio.
@@ -185,7 +193,7 @@ Numero di incidenti falsi diviso le ore di traffico normale osservate; esprime i
 Fonti: Axelsson (2000), DOI <https://doi.org/10.1145/357830.357849>; NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md` (D28).
 
 ### Budget di falsi incidenti per ora
-Tetto massimo di falsi incidenti per ora di traffico normale che un punto operativo può produrre per essere accettabile. Il valore di default è in `src/esperimento/impostazioni.py` (`MAX_FALSE_INCIDENTS_PER_HOUR`); il punto operativo si sceglie sulla validazione solo tra quelli entro il tetto.
+Tetto massimo di falsi incidenti per ora di traffico normale che un punto operativo può produrre in calibrazione per essere accettabile. Il valore di default è in `src/esperimento/impostazioni.py` (`MAX_FALSE_INCIDENTS_PER_HOUR`); il punto operativo si sceglie su `cal` solo tra quelli entro il tetto, mentre sul test il tasso effettivo può superarlo per lo scostamento tra calibrazione e test.
 Fonti: `docs/PLAN.md` (D28); `src/esperimento/impostazioni.py`.
 
 ### Intervallo «un falso incidente ogni N minuti»
@@ -205,8 +213,8 @@ Tempo medio che intercorre tra l'inizio dell'episodio d'attacco e il primo allar
 Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; implementazione in `src/esperimento/valutazione/metriche.py` e `src/esperimento/valutazione/incidenti.py`.
 
 ### Curva recall–falsi incidenti per ora
-Curva che riporta il recall per episodio al variare del punto operativo (percentile di soglia) e del corrispondente tasso di falsi incidenti per ora. Mostra il compromesso tra copertura degli attacchi e rumore e permette di leggere il punto scelto sulla validazione rispetto ai punti vicini.
-Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>; `docs/PLAN.md` (D28).
+Curva che riporta il recall per episodio al variare del punto operativo e del corrispondente tasso di falsi incidenti per ora. Mostra il compromesso tra copertura degli attacchi e rumore e permette di leggere il punto scelto su `cal` rispetto ai punti vicini. Nel progetto è prodotta dallo sweep di `src/esperimento/valutazione/sweep_parametri.py`, che varia un parametro alla volta o il budget di falsi incidenti per ora su `train`, `cal` e `test` fissi, ricalibrando le soglie su `cal` a ogni valore e producendo CSV, grafici vettoriali PDF e una tabella riepilogativa dei punti operativi; il test non viene mai usato per scegliere il valore.
+Fonti: Fawcett (2006), DOI <https://doi.org/10.1016/j.patrec.2005.10.010>; Davis e Goadrich (2006), DOI <https://doi.org/10.1145/1143844.1143874>; `docs/PLAN.md` (D28); `src/esperimento/valutazione/sweep_parametri.py`.
 
 ## Infrastruttura e traffico
 
@@ -283,7 +291,7 @@ Generatore di carico distribuito usato per produrre il traffico virtuale degli u
 Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; repository <https://github.com/locustio/locust>.
 
 ### Utente virtuale, campagna di test e run
-Un utente virtuale è un profilo Locust che simula un utente del negozio. Una run è una singola esecuzione del laboratorio con seed e durata fissati. La campagna di test è l'insieme delle run e degli episodi d'attacco eseguiti per la valutazione; ogni run produce log, registro degli attacchi, registro delle richieste e manifest con impronte di integrità.
+Un utente virtuale è un profilo Locust che simula un utente del negozio. Una run è una singola esecuzione del laboratorio con seed e durata fissati. La campagna di test è l'insieme degli episodi d'attacco eseguiti nella run finale `test` (matrice, challenge e gobuster) accanto al traffico normale; `train` e `cal` contengono solo traffico normale. Ogni run produce log e manifest con impronte di integrità, mentre registro degli attacchi e registro delle richieste sono prodotti dalla campagna di test.
 Fonti: documentazione Locust <https://docs.locust.io/en/stable/>; `docs/PLAN.md` (D25–D29); `README.md`.
 
 ### Pool IP unico
@@ -339,11 +347,11 @@ Ogni episodio imposta un user-agent univoco sulle proprie richieste; una fase di
 Fonti: `docs/PLAN.md` (D27); RFC 9110, DOI <https://doi.org/10.17487/RFC9110>.
 
 ### Challenge e configurazioni errate
-Le challenge sono scenari d'attacco aggiuntivi lato server, separati dalla matrice principale perché non omogenei; le configurazioni errate sono esposizioni di impostazioni sbagliate, come permessi o servizi non sicuri, che i rilevatori non coprono. Restano fuori dal confronto principale o sono riportate solo come appendice.
+Le challenge sono scenari d'attacco aggiuntivi lato server eseguiti nella campagna `test` e valutati separatamente dalla matrice perché non omogenei; le configurazioni errate sono esposizioni di impostazioni sbagliate, come permessi o servizi non sicuri, che il segnale HTTP del proxy non permette di riconoscere e che restano scoperte.
 Fonti: OWASP Juice Shop <https://owasp.org/www-project-juice-shop/>; OWASP Top 10, *A05:2021 Security Misconfiguration* <https://owasp.org/Top10/A05_2021-Security_Misconfiguration/>; OWASP Web Security Testing Guide <https://owasp.org/www-project-web-security-testing-guide/>; `docs/PLAN.md`.
 
 ### Spiegazione degli allarmi e triage
-La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il rilevatore 02_char_distribution individua anche il carattere e il parametro a maggior contributo, e per gli esempi la relazione mostra i top-k allarmi per punteggio. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
+La spiegazione è una frase in italiano e un insieme di valori che ricostruiscono perché un allarme è scattato: istante, IP, richiesta, feature contribuenti, valori di riferimento, soglia e componente decisivo; per il rilevatore 02_char_distribution individua anche il carattere e il parametro a maggior contributo. Gli esempi sono scelti in modo deterministico: un allarme per tipo d'attacco, fino a dieci tipi in ordine alfabetico, e i primi tre falsi allarmi; non prevedono una sezione sui tipi senza allarmi né i top-k per punteggio, e `04_isolation_forest` ne resta escluso perché il suo punteggio non è scomponibile. Il triage è l'esame preliminare degli allarmi per separare incidenti veri da falsi incidenti e per decidere cosa approfondire; esempi e generatore restano deterministici e non leggono i registri.
 Fonti: NIST SP 800-61 Rev. 2, DOI <https://doi.org/10.6028/NIST.SP.800-61r2>; `docs/PLAN.md`; `src/esperimento/rilevatori/spiegazione.py`.
 
 ### Audit
@@ -365,19 +373,19 @@ Fonti: Docker Docs <https://docs.docker.com/get-started/docker-concepts/the-basi
 ## Decisioni e parametri del progetto
 
 ### D22 e D28
-D22 e D28 sono identificatori delle decisioni fissate in `docs/PLAN.md`. D22 riguarda la scelta del modello e mantiene la metrica storica di falsi allarmi per ora; D28 definisce la metrica primaria a incidenti: recall per episodio a un budget comune di falsi incidenti per ora, con curva e metriche secondarie. Dove la relazione cita «criterio del budget D28» o «colonna secondaria D22» si riferisce a queste due convenzioni.
+D22 e D28 sono identificatori delle decisioni fissate in `docs/PLAN.md`. D22 riguarda la scelta del modello e mantiene la metrica storica di falsi allarmi per ora; D28 definisce la metrica primaria a incidenti: recall per episodio a un budget comune di falsi incidenti per ora, con curva e metriche secondarie. Nel protocollo attuale non si usano più criteri globali di accettazione: il budget di calibrazione, lo scostamento tra `cal` e `test` e la curva dello sweep si leggono come misure descrittive e operative, non come soglie automatiche di vincita.
 Fonti: `docs/PLAN.md`, sezione decisioni chiuse (D22 e D28).
 
 ### D25–D29
-Identificatori dei vincoli dell'esperimento finale in `docs/PLAN.md`: D25 fissa matrice e componenti del confronto, D26 il pool IP unico, D27 l'attribuzione per richiesta tramite user-agent univoco, D28 la metrica a incidenti, D29 le run definitive e il congelamento del dataset.
+Identificatori dei vincoli dell'esperimento finale in `docs/PLAN.md`: D25 fissa matrice e componenti del confronto (quattro rilevatori, quattro famiglie per tre difficoltà, più challenge e gobuster nella run finale), D26 il pool IP unico, D27 l'attribuzione per richiesta tramite user-agent univoco, D28 la metrica a incidenti, D29 le run `train`/`cal`/`test` con run finale unica e il congelamento del dataset.
 Fonti: `docs/PLAN.md` (D25–D29).
 
 ### `INCIDENT_GAP_SEC`
 Distanza massima, in secondi, tra allarmi consecutivi dello stesso IP perché appartengano allo stesso incidente. Il valore è un parametro di default in `src/esperimento/impostazioni.py`; cambiarlo cambia il raggruppamento e quindi il tasso di falsi incidenti.
 Fonti: `docs/PLAN.md` (D28) e `src/esperimento/impostazioni.py`.
 
-### `WARMUP_DURATION`, `MAX_FALSE_INCIDENTS_PER_HOUR`, `MAX_FA_PER_HOUR`, `SCORE_DECIMAL_PLACES`
-Parametri di configurazione: durata del riscaldamento iniziale da scartare (in `config/config.esperimento.env`); tetto del budget di falsi incidenti per ora, tetto storico dei falsi allarmi per ora di D22, limite parole e numero di decimali di arrotondamento (default in `src/esperimento/impostazioni.py`). I valori stanno nei file di `config/` e nei default di `src/esperimento/impostazioni.py`.
+### `WARMUP_DURATION`, `MAX_FALSE_INCIDENTS_PER_HOUR`, `SCORE_DECIMAL_PLACES`, `ENUMERAZIONE_ID_HISTORY_WINDOWS`, `SWEEP_*`
+Parametri di configurazione: durata del riscaldamento iniziale da scartare (in `config/config.esperimento.env`); tetto del budget di falsi incidenti per ora usato per calibrare le soglie, numero di decimali di arrotondamento, memoria in finestre degli identificativi numerici dell'enumerazione e griglie di sweep dei parametri e del budget (default in `src/esperimento/impostazioni.py`). I valori stanno nei file di `config/` e nei default di `src/esperimento/impostazioni.py`. Il vecchio tetto `MAX_FA_PER_HOUR` di D22 non è più usato come parametro operativo.
 Fonti: `config/config.esperimento.env`; `src/esperimento/impostazioni.py`; `README.md`.
 
 ### Precisione di visualizzazione
@@ -385,7 +393,7 @@ Regola unica condivisa in `src/esperimento/formattazione.py`: metriche, tassi, p
 Fonti: `src/esperimento/formattazione.py`; `src/esperimento/impostazioni.py`; NIST/SEMATECH e-Handbook of Statistical Methods <https://www.itl.nist.gov/div898/handbook/>.
 
 ### Release, manifest e impronte di integrità
-La release è il pacchetto pubblicato con log, manifest delle run, registri e impronte di integrità dei dati. Un manifest elenca file e parametri di una run; un'impronta (hash) permette di verificare che il contenuto scaricato sia identico a quello pubblicato. La rigenerazione scarica i dati, verifica le impronte e riesegue rilevatori, valutazione, tabelle, spiegazioni e compilazione.
+La release è il pacchetto pubblicato con log, manifest delle run, registri e impronte di integrità dei dati. Un manifest elenca file e parametri di una run; un'impronta (hash) permette di verificare che il contenuto scaricato sia identico a quello pubblicato. La rigenerazione scarica gli otto file della release (log e manifest di `train`, `cal`, `test` più i due registri del test), verifica `dati.sha256` e riesegue rilevatori, valutazione, tabelle, spiegazioni e compilazione.
 Fonti: documentazione GitHub Releases <https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases>; NIST FIPS 180-4, *Secure Hash Standard*, DOI <https://doi.org/10.6028/NIST.FIPS.180-4>.
 
 ### Registri di campagna

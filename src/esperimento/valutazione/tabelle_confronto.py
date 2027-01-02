@@ -10,7 +10,14 @@ from src.esperimento.formattazione import formatta_metrica
 from .caricamento import _base
 from .compatibilita import scegli_vincitore
 from .dati import ORDINE_DIFFICOLTA, RILEVATORI_MATRICE
-from .grafici import NOME_FILE_CONFRONTO, _serie_metriche
+from .grafici import (
+    NOME_FILE_FALSI,
+    NOME_FILE_FAMIGLIE,
+    NOME_FILE_MANCATI,
+    NOME_FILE_RECALL,
+    NOME_FILE_RITARDO,
+    _serie_metriche,
+)
 from .tabelle_valutazione import (
     _cella_challenge_categoria,
     _cella_challenge_totale,
@@ -21,18 +28,33 @@ from .tabelle_valutazione import (
 )
 
 
-def _didascalia_figura(risultati: dict[str, Any]) -> str:
-    """Alt-text della figura coerente con i rilevatori effettivamente disegnati."""
+def _didascalie_figura(risultati: dict[str, Any]) -> list[str]:
+    """Alt-text e riferimenti delle quattro figure di confronto."""
     _, nomi = _serie_metriche(risultati)
-    elenco = (
-        f"{', '.join(nomi[:-1])} e {nomi[-1]}" if len(nomi) > 1 else nomi[0]
-    )
-    return (
-        "![Confronto con le soglie adottate: in alto i recall per difficoltà dei "
-        f"rilevatori {elenco}; al centro i falsi incidenti/ora (totali) e in basso "
-        "i mancati rilevamenti per difficoltà, con intervalli di confidenza al 95%]"
-        f"(results/{NOME_FILE_CONFRONTO}){{width=100%}}"
-    )
+    elenco = f"{', '.join(nomi[:-1])} e {nomi[-1]}" if len(nomi) > 1 else nomi[0]
+    return [
+        (
+            "![Recall per difficoltà con le soglie adottate per i rilevatori "
+            f"{elenco}](results/{NOME_FILE_RECALL}){{width=90%}}"
+        ),
+        "",
+        (
+            "![Falsi incidenti/ora con intervalli di confidenza al 95% per i "
+            f"rilevatori {elenco}](results/{NOME_FILE_FALSI}){{width=90%}}"
+        ),
+        "",
+        (
+            "![Mancati rilevamenti per difficoltà con intervalli di confidenza "
+            f"al 95% per i rilevatori {elenco}]"
+            f"(results/{NOME_FILE_MANCATI}){{width=90%}}"
+        ),
+        "",
+        (
+            "![Ritardo di rilevamento per episodio: cerchio per la mediana, "
+            "rombo per la media e barra per il p95; più basso è meglio]"
+            f"(results/{NOME_FILE_RITARDO}){{width=90%}}"
+        ),
+    ]
 
 
 def scrivi_tabelle_confronto(
@@ -84,39 +106,22 @@ def scrivi_tabelle_confronto(
     )
     righe_difficolta = righe
     righe = []
-    # Le famiglie si ricavano dalle righe episodio; ordine alfabetico stabile.
-    famiglie = sorted(
-        {voce for nome in metriche for voce in metriche[nome]["recall_famiglia"]}
-    )
-    righe.append(
-        "| famiglia | " + " | ".join(n for n, _, _ in RILEVATORI_MATRICE) + " |"
-    )
-    righe.append("| --- |" + " --- |" * len(RILEVATORI_MATRICE))
-    for famiglia in famiglie:
-        righe.append(
-            f"| {famiglia} | "
-            + " | ".join(
-                formatta_metrica(
-                    float(metriche[nome]["recall_famiglia"].get(famiglia, 0.0))
-                )
-                for nome, _, _ in RILEVATORI_MATRICE
-            )
-            + " |"
-        )
-    righe.extend(
-        [
-            "",
-            "Table: Recall per famiglia di attacco.",
-            "",
-            "Recall = quota di episodi rilevati per famiglia (da 0 a 1).",
-            "",
-            "```{=latex}",
-            r"\smallskip",
-            "```",
-            "",
-        ]
-    )
-    righe_famiglie = righe
+    righe_famiglie = [
+        "```{=latex}",
+        r"\smallskip",
+        "```",
+        "",
+        (
+            "![Recall per famiglia di attacco dei rilevatori 01_base, "
+            "02_char_distribution, 03_hybrid e 04_isolation_forest]"
+            f"(results/{NOME_FILE_FAMIGLIE}){{width=90%}}"
+        ),
+        "",
+        "```{=latex}",
+        r"\smallskip",
+        "```",
+        "",
+    ]
     righe = []
     livello = _livello_ic(config)
     challenge = risultati["metriche_challenge"]
@@ -162,7 +167,7 @@ def scrivi_tabelle_confronto(
                 "",
                 (
                     f"Recall = quota di episodi rilevati (da 0 a 1); IC {livello} "
-                    "esatto (Clopper-Pearson) tra parentesi quadre; tra parentesi "
+                    "esatto tra parentesi quadre; tra parentesi "
                     "tonde gli episodi rilevati/totale."
                 ),
                 "",
@@ -201,9 +206,9 @@ def scrivi_tabelle_confronto(
             "",
             (
                 f"Recall = quota di episodi rilevati (da 0 a 1), con IC {livello} "
-                "esatto (Clopper-Pearson) e conteggio rilevati/totale tra parentesi "
+                "esatto e conteggio rilevati/totale tra parentesi "
                 "tonde; falsi incidenti/ora = falsi incidenti per ora di traffico "
-                "normale, con IC di Poisson e conteggio falsi/totale incidenti tra "
+                "normale, con IC esatto e conteggio falsi/totale incidenti tra "
                 "parentesi tonde. Ritardo in secondi sui soli episodi rilevati "
                 "(media/mediana/p95); «n.d.» = non applicabile quando il rilevatore "
                 "non rileva alcun episodio gobuster."
@@ -242,7 +247,7 @@ def scrivi_tabelle_confronto(
             r"\smallskip",
             "```",
             "",
-            _didascalia_figura(risultati),
+            *_didascalie_figura(risultati),
             "",
             "```{=latex}",
             r"\smallskip",

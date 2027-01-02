@@ -489,7 +489,7 @@ Gli IP sono un pool unico `10.55.0.0/16` (D26): niente prefisso d'attacco nella 
 
 - T7.1 `src/esperimento/rilevatori/spiegazione.py` produce, per ogni allarme: timestamp, IP, richiesta, feature che hanno contribuito, valore osservato contro il percentile del normale, una frase in italiano semplice.
 
-- T7.2 Esempi salvati in `results/allarmi_esempi.md`, con almeno un allarme per tipo di attacco trovato e due falsi allarmi.
+- T7.2 Esempi salvati in `results/allarmi_esempi.md`, con fino a dieci allarmi di attacco (uno per tipo in ordine deterministico), tre falsi allarmi e nessuna sezione sui tipi senza allarmi.
 
 **Controllo.** Ogni allarme nel file di esempio ha tutti i campi. Un lettore esterno al progetto capisce il perché di ogni allarme.
 
